@@ -1,0 +1,263 @@
+// Courier / Rider app — availability, dispatch requests, step-by-step delivery, wallet & COD settlement view.
+import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
+  bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
+import { createApi } from '/shared/api.js';
+import { showMap, directionsUrl } from '/shared/map.js';
+
+const api = createApi('courier');
+const view = $('#view');
+const top = $('#top');
+const st = { me: null, meta: null, watchId: null, lastSent: 0 };
+let routeCtl = new AbortController();
+const bind = (acts) => bindActions(view, acts, { signal: routeCtl.signal });
+
+function header(title, sub = '') {
+  top.classList.remove('hidden');
+  const p = st.me?.profile;
+  mount(top, html`<div class="row between"><div><h2>${title}</h2>${sub ? html`<div class="tiny" style="opacity:.7">${sub}</div>` : ''}</div>
+    ${p?.approval_status === 'approved' ? html`<span class="badge ${p.online ? 'solid' : 'dark'}" style="${p.online ? '' : 'background:#24242A'}">${p.online ? '● متصل' : '○ غير متصل'}</span>` : ''}</div>`);
+}
+async function refreshMe() { st.me = await api.get('/api/courier/me'); return st.me; }
+
+// Location reporting while online (throttled to 15s).
+function startTracking() {
+  if (st.watchId !== null || !navigator.geolocation) return;
+  st.watchId = navigator.geolocation.watchPosition((pos) => {
+    if (Date.now() - st.lastSent < 15000) return;
+    st.lastSent = Date.now();
+    api.post('/api/courier/location', { lat: pos.coords.latitude, lng: pos.coords.longitude }).catch(() => {});
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 10000 });
+}
+function stopTracking() { if (st.watchId !== null) navigator.geolocation.clearWatch(st.watchId); st.watchId = null; }
+
+// ---------------- Home: availability + requests ----------------
+async function pageHome() {
+  await refreshMe();
+  const { profile: p, position: pos, codLocked, codCap, today, city } = st.me;
+  if (p.approval_status !== 'approved') return pageStatus();
+  header(`أهلاً ${api.user?.name?.split(' ')[0] || ''} 👋`, `${city.name_ar} · ${VEHICLE_AR[p.vehicle_type]}`);
+  const active = (await api.get('/api/courier/active')).order;
+  mount(view, html`
+    <div class="online-card ${p.online ? 'on' : ''}"><div class="grow"><h2>${p.online ? 'أنت متصل الآن' : 'أنت غير متصل'}</h2><p class="small" style="opacity:.85">${p.online ? 'ستصلك طلبات التوصيل القريبة منك' : 'فعّل الاتصال لاستقبال الطلبات'}</p></div>
+      <label class="switch big-switch"><input type="checkbox" id="online" ${p.online ? 'checked' : ''} aria-label="متصل"><span></span></label></div>
+    ${codLocked ? html`<div class="alert danger" style="margin-top:.8rem">🔒 تجاوزت حد النقد المسموح (${moneyText(codCap)}). لن تستقبل طلبات الدفع عند الاستلام حتى تقوم بالتسوية مع الإدارة.</div>` : ''}
+    ${active ? html`<a class="alert dark" href="#/active" style="margin-top:.8rem;display:flex">🛵 لديك مهمة جارية: <b class="num">#${active.code}</b> — ${active.store.name}<span class="grow"></span>متابعة ←</a>` : ''}
+    <div class="grid grid-3" style="margin-top:.8rem;grid-template-columns:repeat(3,1fr)">
+      <div class="stat"><span class="k">رحلات اليوم</span><span class="v num">${today.trips}</span></div>
+      <div class="stat"><span class="k">أرباح اليوم</span><span class="v" style="font-size:1.05rem">${money(today.earned)}</span></div>
+      <div class="stat ${pos.net > 0 ? 'accent' : 'dark'}"><span class="k">${pos.net > 0 ? 'عليك للمنصة' : 'لك عند المنصة'}</span><span class="v" style="font-size:1.05rem">${money(Math.abs(pos.net))}</span></div>
+    </div>
+    <div class="section"><div class="section-head"><h3>طلبات التوصيل المتاحة</h3><button class="btn btn-sm btn-ghost" data-act="reload">↻ تحديث</button></div><div id="reqs"></div></div>`);
+  $('#online').addEventListener('change', async (e) => {
+    try {
+      await api.post('/api/courier/online', { online: e.target.checked });
+      if (e.target.checked) { startTracking(); toast('أنت متصل الآن', 'success'); } else { stopTracking(); toast('تم إيقاف استقبال الطلبات'); }
+      pageHome();
+    } catch (err) { e.target.checked = !e.target.checked; errorToast(err); }
+  });
+  const loadReqs = async () => {
+    const box = $('#reqs');
+    if (!box) return;
+    if (!st.me.profile.online) { mount(box, html`<div class="empty"><div class="big">😴</div>فعّل الاتصال لرؤية الطلبات</div>`); return; }
+    const d = await api.get('/api/courier/requests');
+    mount(box, d.requests.length ? html`${d.requests.map((r) => html`<div class="req">
+      <div class="row between"><b class="num">#${r.code}</b>${statusBadge(r.status)}</div>
+      <div class="route"><span>🏪</span><span><b>${r.store_name}</b><div class="tiny muted">${r.store_address}${r.toStoreKm !== null ? html` · يبعد <span class="num">${r.toStoreKm}</span> كم` : ''}</div></span>
+        <span>🏠</span><span><b>${r.address_label}</b><div class="tiny muted">مسافة التوصيل <span class="num">${r.tripKm}</span> كم</div></span></div>
+      <div class="row between"><div><div class="tiny muted">أجرتك</div><b class="orange" style="font-size:1.15rem">${money(r.payout)}</b></div>
+        <div style="text-align:left"><div class="tiny muted">${PAYMENT_AR[r.payment_method]}</div>${r.cashToCollect ? html`<b>تحصيل ${money(r.cashToCollect)}</b>` : html`<b class="green">مدفوع مسبقاً</b>`}</div></div>
+      ${r.blocked ? html`<div class="alert danger small" style="margin-top:.6rem">🔒 طلب نقدي — يجب التسوية أولاً</div>` : html`<button class="btn btn-primary btn-block" style="margin-top:.7rem" data-act="accept" data-id="${r.id}" ${active ? 'disabled' : ''}>${active ? 'أكمل مهمتك الحالية أولاً' : 'قبول الطلب'}</button>`}
+    </div>`)}` : html`<div class="empty"><div class="big">📭</div>لا توجد طلبات متاحة حالياً<br><span class="small">سنعلمك فور وصول طلب جديد</span></div>`);
+  };
+  await loadReqs();
+  if (st.me.profile.online) startTracking();
+  bind({
+    reload: () => loadReqs(),
+    accept: (el) => busy(el, async () => { await api.post(`/api/courier/requests/${el.dataset.id}/accept`); toast('تم قبول الطلب — توجه إلى المتجر', 'success'); location.hash = '#/active'; }),
+  });
+  const off = api.on((ev, d) => {
+    if (ev === 'dispatch') { if (['PREPARING', 'READY_FOR_PICKUP'].includes(d.status) && !d.courier_id && st.me.profile.online) beep(2); loadReqs(); }
+  });
+  routeCtl.signal.addEventListener('abort', off);
+}
+
+// ---------------- Active delivery workflow ----------------
+async function pageActive() {
+  header('المهمة الحالية');
+  const { order: o } = await api.get('/api/courier/active');
+  if (!o) { mount(view, html`<div class="empty"><div class="big">🛵</div><h3>لا توجد مهمة جارية</h3><p class="small muted" style="margin:.4rem 0 1rem">اقبل طلباً من قائمة الطلبات المتاحة</p><a class="btn btn-primary" href="#/">عرض الطلبات</a></div>`); return; }
+  const stage = ['PICKED_UP'].includes(o.status) ? 3 : o.status === 'ON_THE_WAY' ? 4 : o.courier_status === 'ARRIVED_AT_STORE' ? 2 : 1;
+  const stepTitle = ['', 'توجّه إلى المتجر', 'استلم الطلب', 'توجّه إلى العميل', 'سلّم الطلب'][stage];
+  mount(view, html`
+    <div class="card" style="margin-top:1rem"><div class="row between"><b class="num">#${o.code}</b>${statusBadge(o.status)}</div>
+      <div class="steps">${[1, 2, 3, 4].map((n) => html`<div class="${n <= stage ? 'on' : ''}"></div>`)}</div>
+      <h2>الخطوة ${stage}: ${stepTitle}</h2>
+      <div class="row between" style="margin-top:.6rem"><span class="small muted">أجرتك من هذا الطلب</span><b class="orange">${money(o.payout)}</b></div></div>
+    <div class="map" id="amap" style="margin-top:.8rem"></div>
+    ${stage <= 2 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏪</span><div class="grow"><b>${o.store.name}</b><div class="small muted">${o.store.address}</div></div></div>
+      <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.store.lat, o.store.lng)}">🧭 الاتجاهات</a>${o.store.owner_contact ? html`<a class="btn btn-outline grow" href="tel:${o.store.owner_contact}">📞 المتجر</a>` : ''}</div>
+      <div class="items" style="margin-top:.7rem;border-top:1px dashed var(--gray-200);padding-top:.6rem">${o.items.map((i) => html`<div class="small"><b class="num">${i.qty}×</b> ${i.name}</div>`)}</div></div>` : ''}
+    ${stage >= 3 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏠</span><div class="grow"><b>${o.customer.name}</b><div class="small muted">${o.address_label} — ${o.address_details}</div>${o.notes ? html`<div class="small">💬 ${o.notes}</div>` : ''}</div></div>
+      <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.lat, o.lng)}">🧭 الاتجاهات</a><a class="btn btn-outline grow" href="tel:${o.customer.phone}">📞 العميل</a></div></div>` : ''}
+    <div class="card ${o.payment_method === 'cod' ? 'card-dark' : ''}" style="margin-top:.8rem">${o.payment_method === 'cod' ? html`<div class="row between"><span>💵 حصّل من العميل نقداً</span><b style="font-size:1.3rem" class="orange">${money(o.cashToCollect)}</b></div>` : html`<div class="row between"><span>🏦 الطلب مدفوع مسبقاً (بنكك)</span><b class="green">لا تحصّل شيئاً</b></div>`}</div>
+    <div style="margin:1rem 0">
+      ${stage === 1 ? html`<button class="btn btn-primary btn-lg btn-block" data-act="arrived">📍 وصلت إلى المتجر</button>` : ''}
+      ${stage === 2 ? (o.status === 'READY_FOR_PICKUP' ? html`<button class="btn btn-primary btn-lg btn-block" data-act="pickup">📦 تأكيد استلام الطلب</button>`
+        : html`<div class="alert warn">⏳ المتجر يحضّر الطلب — سيتفعّل زر الاستلام عندما يصبح جاهزاً</div><button class="btn btn-lg btn-block" disabled style="margin-top:.6rem">📦 تأكيد استلام الطلب</button>`) : ''}
+      ${stage === 3 ? html`<button class="btn btn-primary btn-lg btn-block" data-act="depart">🛵 بدء التوصيل للعميل</button>` : ''}
+      ${stage === 4 ? html`<button class="btn btn-success btn-lg btn-block" data-act="deliver">✅ تأكيد التسليم</button>` : ''}
+    </div>`);
+  const me = st.me?.profile;
+  showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean));
+  const step = (path, msg) => (el) => busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/${path}`); toast(msg, 'success'); pageActive(); });
+  bind({
+    arrived: step('arrived', 'تم تأكيد وصولك للمتجر'),
+    pickup: step('pickup', 'تم استلام الطلب'),
+    depart: step('depart', 'تم إبلاغ العميل أنك في الطريق'),
+    deliver: async (el) => {
+      const ok = await confirmDialog({ title: 'تأكيد التسليم', message: o.payment_method === 'cod' ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل.', confirmText: 'تم التسليم' });
+      if (ok) busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/deliver`); toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/'; });
+    },
+  });
+  const off = api.on((ev, d) => { if (ev === 'order' && d.id === o.id) { if (d.status === 'READY_FOR_PICKUP') { beep(2); toast('الطلب جاهز للاستلام', 'orange'); } if (d.status === 'CANCELLED') toast('تم إلغاء الطلب', 'error'); pageActive(); } });
+  routeCtl.signal.addEventListener('abort', off);
+}
+
+// ---------------- Wallet ----------------
+async function pageWallet() {
+  header('المحفظة والتسويات');
+  const w = await api.get('/api/courier/wallet');
+  const { cashHeld, earningsOwed, net } = w.position;
+  const capPct = Math.min(100, Math.round((cashHeld / Math.max(1, w.codCap)) * 100));
+  mount(view, html`
+    <div class="card ${net > 0 ? '' : 'card-dark'}" style="margin-top:1rem;${net > 0 ? 'background:var(--orange);color:#fff' : ''}">
+      <div class="small" style="opacity:.85">${net > 0 ? 'المبلغ المستحق عليك للمنصة' : net < 0 ? 'رصيدك المستحق من المنصة' : 'رصيدك متوازن'}</div>
+      <div style="font-size:2rem;font-weight:800">${money(Math.abs(net))}</div>
+      <div class="small" style="opacity:.85">${net > 0 ? 'سلّم النقد في المكتب أو حوّله عبر بنكك' : net < 0 ? 'ستُحوّل لك عند التسوية القادمة' : '—'}</div></div>
+    <div class="grid grid-2" style="margin-top:.8rem">
+      <div class="stat"><span class="k">💵 نقد محصّل بحوزتك</span><span class="v" style="font-size:1.1rem">${money(cashHeld)}</span></div>
+      <div class="stat"><span class="k">💰 أرباحك غير المصروفة</span><span class="v" style="font-size:1.1rem">${money(earningsOwed)}</span></div></div>
+    <div class="card" style="margin-top:.8rem"><div class="row between small"><span>حد النقد المسموح</span><span>${money(cashHeld)} / ${money(w.codCap)}</span></div>
+      <div class="progress" style="margin-top:.4rem"><i style="width:${capPct}%;${capPct >= 100 ? 'background:var(--red)' : ''}"></i></div>${w.codLocked ? html`<p class="small red bold" style="margin-top:.4rem">🔒 الطلبات النقدية موقوفة حتى التسوية</p>` : ''}</div>
+    <div class="section"><h3>الرحلات</h3>${w.trips.length ? w.trips.map((t) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="num">#${t.code}</b>${t.settlement_id ? html`<span class="badge green">تمت التسوية</span>` : html`<span class="badge amber">غير مسوّاة</span>`}</div>
+      <div class="row between small"><span>${t.store_name} · ${fmtDateTime(t.delivered_at)}</span></div>
+      <div class="row between small" style="margin-top:.2rem"><span>${t.payment_method === 'cod' ? html`حصّلت ${money(t.total)}` : 'مدفوع مسبقاً'}</span><b class="green">+${money(t.courier_fee + t.tip)}</b></div></div>`) : html`<p class="muted small">لا توجد رحلات بعد</p>`}</div>
+    <div class="section"><h3>سجل التسويات</h3>${w.settlements.length ? w.settlements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>${money(s.amount)}</b><span class="tiny muted">${fmtDateTime(s.created_at)}</span></div>
+      <div class="small muted">${{ cash_office: 'تسليم نقدي بالمكتب', bank_transfer: 'تحويل بنكي / بنكك', wallet_offset: 'مقاصة من المحفظة' }[s.method]} · ${s.reference || '—'} · بواسطة ${s.settled_by_name}</div></div>`) : html`<p class="muted small">لا توجد تسويات</p>`}</div>`);
+}
+
+async function pageAccount() {
+  await refreshMe();
+  const p = st.me.profile;
+  header('حسابي');
+  mount(view, html`<div class="card" style="margin-top:1rem"><div class="row"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
+      <div class="grow"><h3>${api.user?.name}</h3><div class="small muted num">${api.user?.phone}</div>${p.rating ? html`<div>${stars(p.rating)} <span class="small num">${p.rating}</span></div>` : ''}</div></div>
+    <hr><dl class="small" style="display:grid;grid-template-columns:120px 1fr;gap:.4rem;margin:0"><dt class="muted">المدينة</dt><dd style="margin:0">${st.me.city.name_ar}</dd><dt class="muted">المركبة</dt><dd style="margin:0">${VEHICLE_AR[p.vehicle_type]} ${p.plate}</dd><dt class="muted">الحالة</dt><dd style="margin:0">${approvalBadge(p.approval_status)}</dd></dl></div>
+    <button class="btn btn-danger btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
+  bind({ logout: async () => { try { if (p.online) await api.post('/api/courier/online', { online: false }); } catch { /* ignore */ } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
+}
+
+// ---------------- Onboarding status ----------------
+function pageStatus() {
+  const p = st.me.profile;
+  header('حالة الطلب');
+  $('#nav').classList.add('hidden');
+  const msg = {
+    pending: html`<div class="empty"><div class="big">⏳</div><h3>طلبك قيد المراجعة</h3><p class="small muted" style="margin-top:.4rem">يراجع فريق توصيلة مستنداتك. سنرسل لك إشعاراً فور تفعيل حسابك.</p></div>`,
+    suspended: html`<div class="empty"><div class="big">⛔</div><h3>حسابك موقوف مؤقتاً</h3><p class="small muted">${p.rejection_reason || ''}</p><p class="small">تواصل مع الدعم: <span class="num">${st.meta.support}</span></p></div>`,
+    rejected: html`<div class="alert danger" style="margin-top:1rem">✕ تم رفض الطلب: <b>${p.rejection_reason}</b></div><h3 style="margin:1rem 0 .6rem">أعد رفع المستندات</h3>${docsForm(p)}`,
+  }[p.approval_status];
+  mount(view, html`${msg}<button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
+  bind({ logout: () => { api.setSession(null); location.hash = '#/login'; } });
+  if (p.approval_status === 'rejected') wireDocs(async (b) => { await api.post('/api/courier/resubmit', b); toast('تم إرسال المستندات', 'success'); await refreshMe(); pageStatus(); });
+}
+
+function docsForm(p = {}) {
+  return html`<form id="df">
+    <div class="field"><label>نوع المركبة</label><select class="input" name="vehicleType" id="veh">${Object.entries(VEHICLE_AR).map(([k, v]) => html`<option value="${k}" ${p.vehicle_type === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+    <div class="field" id="plate-f"><label>رقم اللوحة</label><input class="input" name="plate" value="${p.plate || ''}" maxlength="20"></div>
+    ${[['idDoc', '🪪 صورة الهوية الوطنية', true], ['licenseDoc', '📄 رخصة القيادة', false], ['photo', '🤳 صورة شخصية واضحة', true]].map(([k, t, req]) => html`
+      <div class="doc" style="margin-bottom:.5rem" id="d-${k}"><div class="thumb" id="t-${k}">📷</div><div class="grow"><b>${t}</b> ${req ? html`<span class="badge solid">مطلوب</span>` : html`<span class="badge" id="lic-badge">مطلوب للمركبات</span>`}</div>
+        <label class="btn btn-sm btn-outline"><input type="file" accept="image/*${k !== 'photo' ? ',application/pdf' : ''}" class="sr-only" data-f="${k}">رفع</label></div>`)}
+    <button class="btn btn-primary btn-lg btn-block" id="dsend" style="margin-top:.6rem">إرسال</button></form>`;
+}
+function wireDocs(onSubmit, extra = () => ({})) {
+  const files = {};
+  const sync = () => { const bike = $('#veh').value === 'bicycle'; $('#plate-f').classList.toggle('hidden', bike); $('#d-licenseDoc').classList.toggle('hidden', bike); };
+  sync(); $('#veh').addEventListener('change', sync);
+  $$('[data-f]').forEach((inp) => inp.addEventListener('change', async () => {
+    try {
+      files[inp.dataset.f] = await fileToDataUrl(inp.files[0], { allowPdf: inp.dataset.f !== 'photo', maxDim: 1600 });
+      $(`#t-${inp.dataset.f}`).innerHTML = files[inp.dataset.f].startsWith('data:image') ? `<img src="${files[inp.dataset.f]}" alt="">` : '📄';
+    } catch (e) { errorToast(e); }
+  }));
+  $('#df').addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#dsend'), async () => {
+      const b = { ...formData($('#df')), ...extra(), ...files };
+      await onSubmit(b);
+    });
+  });
+}
+
+function pageLogin() {
+  top.classList.add('hidden'); $('#nav').classList.add('hidden');
+  mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">تطبيق المندوب</h2><p class="muted small" style="margin-bottom:1rem">وصّل الطلبات واكسب دخلاً إضافياً</p>
+    <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
+    <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
+    <p class="small" style="text-align:center;margin-top:1rem">مندوب جديد؟ <a class="orange bold" href="#/register">قدّم الآن</a></p>
+    <div class="alert info small" style="margin-top:1rem">تجريبي: <span class="num">0933000001</span> / <span class="num">Demo@1234</span></div></div>`);
+  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'courier' })); await boot(true); }); });
+}
+
+function pageRegister() {
+  top.classList.add('hidden'); $('#nav').classList.add('hidden');
+  mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">انضم كمندوب توصيل</h2><p class="muted small" style="margin-bottom:1rem">املأ بياناتك وارفع المستندات المطلوبة</p>
+    <form id="rf"><div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div>
+      <div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}"></div>
+      <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
+      <div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${st.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div></form>
+    ${docsForm()}<p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div>`);
+  wireDocs(async (b) => {
+    const rf = $('#rf'); if (!rf.reportValidity()) throw new Error('يرجى تعبئة البيانات الأساسية');
+    if (!b.idDoc || !b.photo) throw new Error('صورة الهوية والصورة الشخصية مطلوبتان');
+    api.setSession(await api.post('/api/auth/register-courier', b));
+    toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
+  }, () => formData($('#rf')));
+}
+
+// ---------------- Boot ----------------
+const authed = (fn) => async (ctx) => {
+  if (!api.token) { location.hash = '#/login'; return; }
+  if (!st.me) await refreshMe();
+  if (st.me.profile.approval_status !== 'approved') { pageStatus(); return; }
+  $('#nav').classList.remove('hidden');
+  await fn(ctx);
+};
+const router = createRouter([
+  ['/', authed(pageHome)], ['/active', authed(pageActive)], ['/wallet', authed(pageWallet)], ['/account', authed(pageAccount)], ['/login', pageLogin], ['/register', pageRegister],
+], { onRoute: (p) => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p)); } });
+
+let booted = false;
+async function boot(fromAuth = false) {
+  st.meta ||= await api.get('/api/meta');
+  if (api.token) {
+    try { await refreshMe(); } catch { api.setSession(null); }
+  }
+  if (!booted) {
+    booted = true;
+    api.on((ev, d) => {
+      if (ev === 'notification') {
+        toast(`🔔 ${d.title}`, 'orange');
+        if (/تفعيل|إيقاف|رفع/.test(d.title)) { st.me = null; router.run(); }
+      }
+    });
+  }
+  if (fromAuth) { if (location.hash === '#/') router.run(); else location.hash = '#/'; return; }
+  if (!api.token && !['#/login', '#/register'].includes(location.hash)) { location.hash = '#/login'; return; }
+  router.run();
+}
+boot();
+
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/courier/sw.js', { scope: '/courier/' }).catch(() => {});

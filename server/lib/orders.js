@@ -1,0 +1,330 @@
+// Order engine: pricing/quotes, promo validation, placement, and an atomic state machine.
+import crypto from 'node:crypto';
+import { q, tx, getSetting } from '../db.js';
+import { bad, conflict, notFound, forbidden } from './http.js';
+import { roadKm, deliveryFee, storeAvailability, etaMinutes } from './geo.js';
+import { publishOrder, notify } from './events.js';
+import { postOrderDelivered, courierPosition } from './ledger.js';
+
+export const STATUS = {
+  PLACED: 'PLACED',
+  PREPARING: 'PREPARING',          // store accepted
+  READY_FOR_PICKUP: 'READY_FOR_PICKUP',
+  PICKED_UP: 'PICKED_UP',
+  ON_THE_WAY: 'ON_THE_WAY',
+  DELIVERED: 'DELIVERED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+};
+export const COURIER_STATUS = { RIDER_ASSIGNED: 'RIDER_ASSIGNED', ARRIVED_AT_STORE: 'ARRIVED_AT_STORE' };
+export const TERMINAL = [STATUS.DELIVERED, STATUS.REJECTED, STATUS.CANCELLED];
+export const ACTIVE = Object.values(STATUS).filter((s) => !TERMINAL.includes(s));
+export const DISPATCHABLE = [STATUS.PREPARING, STATUS.READY_FOR_PICKUP];
+
+export const STATUS_AR = {
+  PLACED: 'بانتظار قبول المتجر', PREPARING: 'قيد التحضير', READY_FOR_PICKUP: 'جاهز للاستلام', PICKED_UP: 'تم الاستلام من المتجر',
+  ON_THE_WAY: 'في الطريق إليك', DELIVERED: 'تم التوصيل', REJECTED: 'رفضه المتجر', CANCELLED: 'ملغي',
+};
+
+/** Validate a promo code against the cart context. Returns { promo, discount }. */
+export function validatePromo(code, { userId, cityId, vertical, subtotal, deliveryFee: fee }) {
+  const promo = q.get('SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE', String(code).trim());
+  if (!promo || !promo.active) throw bad('كود الخصم غير صحيح أو غير مفعل');
+  const now = new Date().toISOString();
+  if (promo.starts_at && now < promo.starts_at) throw bad('كود الخصم لم يبدأ بعد');
+  if (promo.ends_at && now > promo.ends_at) throw bad('انتهت صلاحية كود الخصم');
+  if (promo.city_id && promo.city_id !== cityId) throw bad('كود الخصم غير متاح في هذه المدينة');
+  if (promo.vertical && promo.vertical !== vertical) throw bad('كود الخصم غير صالح لهذا النوع من المتاجر');
+  if (subtotal < promo.min_subtotal) throw bad(`الحد الأدنى لاستخدام الكود ${promo.min_subtotal} ج.س`);
+  if (promo.usage_limit !== null && promo.used_count >= promo.usage_limit) throw bad('تم استنفاد عدد مرات استخدام الكود');
+  if (userId) {
+    const used = q.get("SELECT COUNT(*) AS n FROM orders WHERE customer_id=? AND promo_code=? COLLATE NOCASE AND status NOT IN ('CANCELLED','REJECTED')", userId, promo.code).n;
+    if (used >= promo.per_user_limit) throw bad('لقد استخدمت هذا الكود من قبل');
+  }
+  let discount = 0;
+  if (promo.type === 'percent') discount = Math.floor((subtotal * promo.value) / 100);
+  else if (promo.type === 'fixed') discount = promo.value;
+  else discount = fee;
+  if (promo.max_discount !== null && promo.type !== 'free_delivery') discount = Math.min(discount, promo.max_discount);
+  discount = Math.min(discount, subtotal + fee);
+  return { promo, discount };
+}
+
+/**
+ * Price a cart. Throws 400 with an Arabic reason on any business-rule violation.
+ * @param {{ userId:number, storeId:number, items:{productId:number, qty:number, optionIds:number[], exclusions?:string, note?:string}[], address:{lat:number,lng:number,city_id:number}, promoCode?:string|null, tip?:number, paymentMethod?:string, strictPromo?:boolean }} input
+ */
+export function quote(input) {
+  const store = q.get('SELECT * FROM stores WHERE id = ?', input.storeId);
+  if (!store || store.approval_status !== 'approved') throw notFound('المتجر غير متاح');
+  const city = q.get('SELECT * FROM cities WHERE id = ?', store.city_id);
+  if (!city.active) throw bad('الخدمة غير متاحة حالياً في هذه المدينة');
+  const avail = storeAvailability(store);
+  if (!avail.open) throw bad(avail.reason);
+  if (input.address.city_id !== store.city_id) throw bad('عنوان التوصيل في مدينة مختلفة عن مدينة المتجر');
+  if (!input.items.length) throw bad('السلة فارغة');
+
+  const lines = [];
+  const issues = [];
+  let requiresRx = false;
+  for (const it of input.items) {
+    const p = q.get('SELECT * FROM products WHERE id = ? AND store_id = ?', it.productId, store.id);
+    if (!p || !p.active) { issues.push({ productId: it.productId, reason: 'المنتج لم يعد متوفراً' }); continue; }
+    if (!p.in_stock) { issues.push({ productId: p.id, reason: `${p.name}: نفدت الكمية` }); continue; }
+    const reserved = lines.filter((l) => l.productId === p.id).reduce((s, l) => s + l.qty, 0);
+    if (p.stock_qty !== null && p.stock_qty < it.qty + reserved) { issues.push({ productId: p.id, reason: `${p.name}: الكمية المتوفرة ${p.stock_qty} فقط` }); continue; }
+    if (p.requires_rx) requiresRx = true;
+    // Modifiers
+    const groups = q.all('SELECT * FROM modifier_groups WHERE product_id = ? ORDER BY sort', p.id);
+    const chosen = [];
+    let delta = 0;
+    const optionIds = [...new Set(it.optionIds || [])];
+    for (const g of groups) {
+      const opts = q.all('SELECT * FROM modifier_options WHERE group_id = ? AND active = 1', g.id);
+      const picked = opts.filter((o) => optionIds.includes(o.id));
+      if (picked.length < g.min_select) throw bad(`${p.name}: يرجى اختيار ${g.name}`);
+      if (picked.length > g.max_select) throw bad(`${p.name}: الحد الأقصى في "${g.name}" هو ${g.max_select}`);
+      for (const o of picked) { chosen.push({ id: o.id, group: g.name, name: o.name, price: o.price_delta }); delta += o.price_delta; }
+    }
+    const known = new Set(chosen.map((c) => c.id));
+    if (optionIds.some((id) => !known.has(id))) throw bad(`${p.name}: خيار إضافة غير صالح`);
+    const unit = p.price + delta;
+    lines.push({ productId: p.id, name: p.name, unitPrice: unit, qty: it.qty, modifiers: chosen, exclusions: it.exclusions || '', note: it.note || '', lineTotal: unit * it.qty });
+  }
+  if (issues.length) { const e = bad(issues[0].reason, { issues }); throw e; }
+
+  const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
+  const minOrder = Math.max(city.min_order, store.min_order);
+  if (subtotal < minOrder) throw bad(`الحد الأدنى للطلب ${minOrder} ج.س`);
+
+  const distanceKm = roadKm(store, input.address);
+  const maxKm = getSetting('max_delivery_km', 25);
+  if (distanceKm > maxKm) throw bad(`العنوان خارج نطاق التوصيل (${distanceKm} كم، الحد ${maxKm} كم)`);
+  const courierFee = deliveryFee(city, distanceKm);
+  const fee = store.free_delivery ? 0 : courierFee;
+  const serviceFee = getSetting('service_fee', 500);
+  const tip = Math.max(0, Math.floor(input.tip || 0));
+
+  let discount = 0, promoCode = null, promoError = null;
+  if (input.promoCode) {
+    try {
+      const r = validatePromo(input.promoCode, { userId: input.userId, cityId: city.id, vertical: store.vertical, subtotal, deliveryFee: fee });
+      discount = r.discount; promoCode = r.promo.code;
+    } catch (e) {
+      if (input.strictPromo) throw e;
+      promoError = e.message;
+    }
+  }
+  const commissionPct = store.commission_pct ?? city.commission_pct;
+  const commission = Math.round((subtotal * commissionPct) / 100);
+  const total = subtotal + fee + serviceFee + tip - discount;
+  return {
+    store, city, lines, requiresRx, subtotal, deliveryFee: fee, courierFee, serviceFee, tip, discount, promoCode, promoError,
+    commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
+  };
+}
+
+const newCode = () => 'TW' + crypto.randomInt(100000, 999999);
+
+export function placeOrder({ user, input, address, rxFile }) {
+  return tx(() => {
+    const qt = quote({ ...input, userId: user.id, address, strictPromo: true });
+    if (qt.requiresRx && !rxFile) throw bad('هذا الطلب يحتوي على أدوية تتطلب وصفة طبية، يرجى إرفاق صورة الوصفة');
+    if (input.paymentMethod === 'bankak' && !input.paymentRef) throw bad('يرجى إدخال رقم عملية التحويل (بنكك)');
+    let code = newCode();
+    while (q.get('SELECT 1 FROM orders WHERE code = ?', code)) code = newCode();
+    const r = q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, payment_method, payment_ref,
+      subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, promo_code, distance_km, notes, rx_file, pharmacist_note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    code, user.id, qt.store.id, qt.city.id, address.label, address.details, address.lat, address.lng, STATUS.PLACED, input.paymentMethod, input.paymentRef || null,
+    qt.subtotal, qt.deliveryFee, qt.courierFee, qt.serviceFee, qt.discount, qt.tip, qt.total, qt.commissionPct, qt.commission, qt.promoCode, qt.distanceKm,
+    input.notes || '', rxFile || null, input.pharmacistNote || '');
+    const orderId = Number(r.lastInsertRowid);
+    for (const l of qt.lines) {
+      q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, exclusions, note, line_total) VALUES (?,?,?,?,?,?,?,?,?)',
+        orderId, l.productId, l.name, l.unitPrice, l.qty, JSON.stringify(l.modifiers), l.exclusions, l.note, l.lineTotal);
+      const s = q.run('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ? AND stock_qty IS NOT NULL AND stock_qty >= ?', l.qty, l.productId, l.qty);
+      const p = q.get('SELECT stock_qty FROM products WHERE id = ?', l.productId);
+      if (p.stock_qty !== null && s.changes === 0) throw conflict('تغيرت الكمية المتوفرة، يرجى تحديث السلة');
+      if (p.stock_qty === 0) q.run('UPDATE products SET in_stock = 0 WHERE id = ?', l.productId);
+    }
+    if (qt.promoCode) q.run('UPDATE promo_codes SET used_count = used_count + 1 WHERE code = ?', qt.promoCode);
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', orderId, null, STATUS.PLACED, user.id, 'customer', '');
+    const order = getOrder(orderId);
+    publishOrder(order);
+    notify(qt.store.owner_id, `طلب جديد ${code}`, `${qt.lines.length} صنف — ${qt.total} ج.س`, `#/orders`);
+    return order;
+  });
+}
+
+export const getOrder = (id) => q.get('SELECT * FROM orders WHERE id = ?', id);
+
+export function orderDetail(id) {
+  const o = getOrder(id);
+  if (!o) throw notFound('الطلب غير موجود');
+  o.items = q.all('SELECT * FROM order_items WHERE order_id = ?', id).map((i) => ({ ...i, modifiers: JSON.parse(i.modifiers) }));
+  o.events = q.all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', id);
+  o.store = q.get('SELECT id, name, vertical, logo, cover, lat, lng, address, owner_contact, city_id FROM stores WHERE id = ?', o.store_id);
+  o.customer = q.get('SELECT id, name, phone FROM users WHERE id = ?', o.customer_id);
+  o.courier = o.courier_id ? q.get(`SELECT u.id, u.name, u.phone, c.vehicle_type, c.plate, c.lat, c.lng, c.location_at, c.photo,
+    CASE WHEN c.rating_count > 0 THEN ROUND(1.0 * c.rating_sum / c.rating_count, 1) END AS rating FROM users u JOIN courier_profiles c ON c.user_id = u.id WHERE u.id = ?`, o.courier_id) : null;
+  o.reviews = q.all('SELECT target_type, rating, comment FROM reviews WHERE order_id = ?', id);
+  o.status_ar = STATUS_AR[o.status];
+  return o;
+}
+
+/**
+ * Atomic compare-and-set transition. Only succeeds if the row is still in one of `from`.
+ * @param {{ orderId:number, from:string[], to:string, actor:{id:number|null, role:string}, note?:string, set?:Record<string, any>, where?:string, whereParams?:any[] }} t
+ */
+export function transition({ orderId, from, to, actor, note = '', set = {}, where = '', whereParams = [] }) {
+  return tx(() => {
+    const before = getOrder(orderId);
+    if (!before) throw notFound('الطلب غير موجود');
+    const cols = Object.keys(set);
+    const sql = `UPDATE orders SET status = ?, updated_at = datetime('now')${cols.map((c) => `, ${c} = ?`).join('')}
+      WHERE id = ? AND status IN (${from.map(() => '?').join(',')}) ${where}`;
+    const r = q.run(sql, to, ...cols.map((c) => set[c]), orderId, ...from, ...whereParams);
+    if (r.changes === 0) throw conflict(`لا يمكن تنفيذ الإجراء، حالة الطلب الحالية: ${STATUS_AR[before.status] || before.status}`);
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', orderId, before.status, to, actor.id, actor.role, note);
+    const after = getOrder(orderId);
+    publishOrder(after);
+    return after;
+  });
+}
+
+/** Return stock and promo usage when an order is voided. */
+function releaseOrder(order) {
+  for (const it of q.all('SELECT product_id, qty FROM order_items WHERE order_id = ?', order.id)) {
+    q.run('UPDATE products SET stock_qty = stock_qty + ?, in_stock = 1 WHERE id = ? AND stock_qty IS NOT NULL', it.qty, it.product_id);
+  }
+  if (order.promo_code) q.run('UPDATE promo_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?', order.promo_code);
+}
+
+const refundNote = (o) => (o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة' : '');
+
+export function merchantAccept(order, user, prepMinutes) {
+  const o = transition({ orderId: order.id, from: [STATUS.PLACED], to: STATUS.PREPARING, actor: { id: user.id, role: 'merchant' }, note: `وقت التحضير ${prepMinutes} دقيقة`, set: { prep_minutes: prepMinutes, accepted_at: new Date().toISOString() } });
+  notify(o.customer_id, 'تم قبول طلبك', `المتجر يحضّر طلبك ${o.code} — حوالي ${prepMinutes} دقيقة`, `#/order/${o.id}`);
+  return o;
+}
+
+export function merchantReject(order, user, reason) {
+  return tx(() => {
+    const o = transition({ orderId: order.id, from: [STATUS.PLACED], to: STATUS.REJECTED, actor: { id: user.id, role: 'merchant' }, note: reason, set: { reject_reason: reason } });
+    releaseOrder(o);
+    notify(o.customer_id, 'عذراً، تم رفض طلبك', `${reason}${refundNote(o)}`, `#/order/${o.id}`);
+    return o;
+  });
+}
+
+export function merchantReady(order, user) {
+  const o = transition({ orderId: order.id, from: [STATUS.PREPARING], to: STATUS.READY_FOR_PICKUP, actor: { id: user.id, role: 'merchant' } });
+  if (o.courier_id) notify(o.courier_id, 'الطلب جاهز للاستلام', `الطلب ${o.code} جاهز في المتجر`, `#/active`);
+  return o;
+}
+
+/** Is a courier blocked from new cash orders because uncollected cash exceeds the city COD cap? */
+export function courierCodLocked(courierId, cityId) {
+  const cap = q.get('SELECT cod_cap FROM cities WHERE id = ?', cityId)?.cod_cap ?? 0;
+  const pos = courierPosition(courierId);
+  return { locked: pos.cashHeld >= cap, cap, ...pos };
+}
+
+export function courierAccept(orderId, courier) {
+  return tx(() => {
+    const profile = q.get('SELECT * FROM courier_profiles WHERE user_id = ?', courier.id);
+    if (!profile || profile.approval_status !== 'approved') throw forbidden('حسابك غير مفعل بعد');
+    if (!profile.online) throw bad('يجب أن تكون متصلاً لقبول الطلبات');
+    const active = q.get(`SELECT id FROM orders WHERE courier_id = ? AND status IN ('PREPARING','READY_FOR_PICKUP','PICKED_UP','ON_THE_WAY')`, courier.id);
+    if (active) throw conflict('لديك طلب نشط بالفعل، أكمله أولاً');
+    const order = getOrder(orderId);
+    if (!order) throw notFound('الطلب غير موجود');
+    if (order.city_id !== profile.city_id) throw forbidden('الطلب خارج مدينتك');
+    if (order.payment_method === 'cod' && courierCodLocked(courier.id, order.city_id).locked) {
+      throw forbidden('تجاوزت الحد المسموح للنقد المحصّل، يرجى التسوية مع الإدارة لاستقبال طلبات الدفع عند الاستلام');
+    }
+    const o = transition({
+      orderId, from: DISPATCHABLE, to: order.status, actor: { id: courier.id, role: 'courier' }, note: 'تم تعيين المندوب',
+      set: { courier_id: courier.id, courier_status: COURIER_STATUS.RIDER_ASSIGNED }, where: 'AND courier_id IS NULL',
+    });
+    notify(o.customer_id, 'تم تعيين مندوب لطلبك', `${courier.name} سيستلم طلبك`, `#/order/${o.id}`);
+    return o;
+  });
+}
+
+function assertCourierOwns(order, courier) {
+  if (!order) throw notFound('الطلب غير موجود');
+  if (order.courier_id !== courier.id) throw forbidden('هذا الطلب ليس مسنداً إليك');
+}
+
+export function courierArrived(order, courier) {
+  assertCourierOwns(order, courier);
+  return tx(() => {
+    const r = q.run("UPDATE orders SET courier_status = 'ARRIVED_AT_STORE', updated_at = datetime('now') WHERE id = ? AND courier_id = ? AND courier_status = 'RIDER_ASSIGNED' AND status IN ('PREPARING','READY_FOR_PICKUP')", order.id, courier.id);
+    if (!r.changes) throw conflict('لا يمكن تأكيد الوصول في هذه المرحلة');
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', order.id, order.status, order.status, courier.id, 'courier', 'وصل المندوب إلى المتجر');
+    const o = getOrder(order.id);
+    publishOrder(o);
+    return o;
+  });
+}
+
+export function courierPickup(order, courier) {
+  assertCourierOwns(order, courier);
+  if (order.courier_status !== COURIER_STATUS.ARRIVED_AT_STORE) throw conflict('يرجى تأكيد الوصول إلى المتجر أولاً');
+  if (order.status !== STATUS.READY_FOR_PICKUP) throw conflict('الطلب لم يجهز بعد من المتجر');
+  return transition({ orderId: order.id, from: [STATUS.READY_FOR_PICKUP], to: STATUS.PICKED_UP, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id] });
+}
+
+export function courierDepart(order, courier) {
+  assertCourierOwns(order, courier);
+  const o = transition({ orderId: order.id, from: [STATUS.PICKED_UP], to: STATUS.ON_THE_WAY, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id] });
+  notify(o.customer_id, 'طلبك في الطريق', `المندوب في طريقه إليك بالطلب ${o.code}`, `#/order/${o.id}`);
+  return o;
+}
+
+export function courierDeliver(order, courier) {
+  assertCourierOwns(order, courier);
+  return tx(() => {
+    const o = transition({ orderId: order.id, from: [STATUS.ON_THE_WAY], to: STATUS.DELIVERED, actor: { id: courier.id, role: 'courier' }, set: { delivered_at: new Date().toISOString() }, where: 'AND courier_id = ?', whereParams: [courier.id] });
+    postOrderDelivered(o);
+    notify(o.customer_id, 'تم توصيل طلبك 🎉', 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
+    return o;
+  });
+}
+
+/** Cancellation policy: customer only before store acceptance; staff (orders.intervene) any time before delivery. */
+export function cancelOrder(order, actor, reason) {
+  const allowed = actor.role === 'customer' ? [STATUS.PLACED] : [STATUS.PLACED, STATUS.PREPARING, STATUS.READY_FOR_PICKUP, STATUS.PICKED_UP, STATUS.ON_THE_WAY];
+  if (actor.role === 'customer' && order.status !== STATUS.PLACED) throw conflict('لا يمكن إلغاء الطلب بعد قبوله من المتجر، تواصل مع الدعم');
+  return tx(() => {
+    const o = transition({ orderId: order.id, from: allowed, to: STATUS.CANCELLED, actor, note: reason, set: { cancel_reason: reason, cancelled_by: actor.role } });
+    releaseOrder(o);
+    const store = q.get('SELECT owner_id FROM stores WHERE id = ?', o.store_id);
+    notify(store.owner_id, `تم إلغاء الطلب ${o.code}`, reason, '#/orders');
+    if (actor.role !== 'customer') notify(o.customer_id, 'تم إلغاء طلبك', `${reason}${refundNote(o)}`, `#/order/${o.id}`);
+    if (o.courier_id) notify(o.courier_id, `تم إلغاء الطلب ${o.code}`, reason, '#/');
+    return o;
+  });
+}
+
+/** Admin reassignment: set a new courier (or null → back to dispatch pool). Not allowed after pickup. */
+export function reassignOrder(order, actor, courierId) {
+  return tx(() => {
+    if (![STATUS.PLACED, STATUS.PREPARING, STATUS.READY_FOR_PICKUP].includes(order.status)) throw conflict('لا يمكن إعادة التعيين بعد استلام الطلب من المتجر');
+    if (courierId) {
+      const c = q.get("SELECT * FROM courier_profiles WHERE user_id = ? AND approval_status = 'approved'", courierId);
+      if (!c) throw bad('المندوب غير موجود أو غير مفعل');
+      if (c.city_id !== order.city_id) throw bad('المندوب في مدينة مختلفة');
+    }
+    const previous = order.courier_id;
+    q.run("UPDATE orders SET courier_id = ?, courier_status = ?, updated_at = datetime('now') WHERE id = ?", courierId || null, courierId ? COURIER_STATUS.RIDER_ASSIGNED : null, order.id);
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', order.id, order.status, order.status, actor.id, actor.role, courierId ? `إعادة تعيين للمندوب #${courierId}` : 'إعادة الطلب إلى قائمة التوزيع');
+    const o = getOrder(order.id);
+    publishOrder(o);
+    if (previous && previous !== courierId) notify(previous, `تم سحب الطلب ${o.code} منك`, 'قامت الإدارة بإعادة تعيين الطلب', '#/');
+    if (courierId) notify(courierId, `تم إسناد الطلب ${o.code} إليك`, 'من قبل الإدارة', '#/active');
+    return o;
+  });
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0F0F11">
+  <link rel="manifest" href="/admin/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="توصيلة إدارة">
+  <title>لوحة تحكم الإدارة — توصيلة</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/shared/styles.css">
+  <link rel="stylesheet" href="/shared/portal.css">
+  <style>
+    .banner-prev { height: 150px; border-radius: 18px; color: #fff; padding: 1rem 1.1rem; position: relative; overflow: hidden; background-size: cover; background-position: center; display: flex; flex-direction: column; justify-content: center; }
+    .banner-prev h3 { color: #fff; font-size: 1.15rem; max-width: 62%; } .banner-prev p { font-size: .8rem; max-width: 58%; opacity: .95; }
+    .banner-prev .art { position: absolute; left: .5rem; bottom: .2rem; font-size: 2.3rem; letter-spacing: -.4rem; }
+    .banner-prev.has-img::after { content: ''; position: absolute; inset: 0; background: linear-gradient(270deg, rgba(15,15,17,.8), rgba(15,15,17,.1)); } .banner-prev > * { position: relative; z-index: 1; }
+  </style>
+</head>
+<body>
+  <div id="root"><div class="center" style="min-height:100vh"><div class="spinner"></div></div></div>
+  <script type="module" src="/admin/app.js"></script>
+</body>
+</html>

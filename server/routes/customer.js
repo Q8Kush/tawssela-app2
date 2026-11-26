@@ -1,0 +1,145 @@
+// Customer endpoints: addresses, quotes, orders, cancellation, ratings, prescriptions.
+import { q, tx } from '../db.js';
+import { bad, notFound, conflict } from '../lib/http.js';
+import { v, parse } from '../lib/validate.js';
+import { requireRole, audit } from '../lib/auth.js';
+import { saveDataUrl } from '../lib/files.js';
+import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR } from '../lib/orders.js';
+
+const guard = requireRole('customer');
+
+const itemShape = v.obj({
+  productId: v.int({ min: 1 }), qty: v.int({ min: 1, max: 99 }),
+  optionIds: v.arr(v.int({ min: 1 }), { optional: true, max: 30 }),
+  exclusions: v.str({ max: 200, optional: true }), note: v.str({ max: 200, optional: true }),
+});
+const cartShape = {
+  storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
+  promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
+  paymentMethod: v.oneOf(['cod', 'bankak']), paymentRef: v.str({ max: 40, optional: true }),
+  notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
+};
+const addressShape = {
+  label: v.str({ min: 1, max: 40 }), cityId: v.int({ min: 1 }), details: v.str({ min: 3, max: 250 }),
+  lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
+};
+
+function ownAddress(user, id) {
+  const a = q.get('SELECT * FROM addresses WHERE id = ? AND user_id = ?', id, user.id);
+  if (!a) throw notFound('العنوان غير موجود');
+  return a;
+}
+function ownOrder(user, id) {
+  const o = getOrder(Number(id));
+  if (!o || o.customer_id !== user.id) throw notFound('الطلب غير موجود');
+  return o;
+}
+const publicQuote = (qt) => ({
+  lines: qt.lines, subtotal: qt.subtotal, deliveryFee: qt.deliveryFee, serviceFee: qt.serviceFee, tip: qt.tip, discount: qt.discount,
+  promoCode: qt.promoCode, promoError: qt.promoError, total: qt.total, distanceKm: qt.distanceKm, etaMinutes: qt.etaMinutes,
+  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery,
+});
+
+export function registerCustomer(r) {
+  r.get('/api/customer/addresses', guard, ({ user }) => ({ addresses: q.all('SELECT * FROM addresses WHERE user_id = ? ORDER BY id DESC', user.id) }));
+  r.post('/api/customer/addresses', guard, ({ user, body }) => {
+    const b = parse(addressShape, body);
+    if (!q.get('SELECT 1 FROM cities WHERE id = ?', b.cityId)) throw bad('المدينة غير موجودة');
+    const res = q.run('INSERT INTO addresses(user_id, label, city_id, details, lat, lng) VALUES (?,?,?,?,?,?)', user.id, b.label, b.cityId, b.details, b.lat, b.lng);
+    return { address: q.get('SELECT * FROM addresses WHERE id = ?', Number(res.lastInsertRowid)) };
+  });
+  r.put('/api/customer/addresses/:id', guard, ({ user, params, body }) => {
+    ownAddress(user, Number(params.id));
+    const b = parse(addressShape, body);
+    q.run('UPDATE addresses SET label=?, city_id=?, details=?, lat=?, lng=? WHERE id=?', b.label, b.cityId, b.details, b.lat, b.lng, Number(params.id));
+    return { address: q.get('SELECT * FROM addresses WHERE id = ?', Number(params.id)) };
+  });
+  r.delete('/api/customer/addresses/:id', guard, ({ user, params }) => {
+    ownAddress(user, Number(params.id));
+    q.run('DELETE FROM addresses WHERE id = ?', Number(params.id));
+    return { ok: true };
+  });
+
+  r.post('/api/customer/quote', guard, ({ user, body }) => {
+    const b = parse(cartShape, { paymentMethod: 'cod', ...body });
+    const a = ownAddress(user, b.addressId);
+    return { quote: publicQuote(quote({ ...b, userId: user.id, address: a })) };
+  });
+
+  r.post('/api/customer/prescriptions', guard, ({ user, body }) => {
+    const b = parse({ dataUrl: v.str({ max: 8_000_000 }) }, body);
+    const f = saveDataUrl(b.dataUrl, { visibility: 'private', field: 'prescription' });
+    audit(user, 'rx.uploaded', 'file', null, { file: f.fileName });
+    return { fileName: f.fileName };
+  });
+
+  r.post('/api/customer/orders', guard, ({ user, body }) => {
+    const b = parse(cartShape, body);
+    const a = ownAddress(user, b.addressId);
+    if (b.rxFile && !q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%"${b.rxFile}"%`)) {
+      throw bad('ملف الوصفة غير صالح');
+    }
+    const order = placeOrder({ user, input: b, address: a, rxFile: b.rxFile });
+    return { order: orderDetail(order.id) };
+  });
+
+  r.get('/api/customer/orders', guard, ({ user }) => ({
+    orders: q.all(`SELECT o.id, o.code, o.status, o.total, o.created_at, o.store_id, s.name AS store_name, s.logo, s.vertical,
+      (SELECT COUNT(*) FROM order_items i WHERE i.order_id = o.id) AS item_count,
+      (SELECT COUNT(*) FROM reviews r WHERE r.order_id = o.id) AS review_count
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 100`, user.id)
+      .map((o) => ({ ...o, status_ar: STATUS_AR[o.status] })),
+  }));
+
+  r.get('/api/customer/orders/:id', guard, ({ user, params }) => {
+    const o = ownOrder(user, params.id);
+    const d = orderDetail(o.id);
+    if (d.courier) { delete d.courier.photo; }
+    return { order: d };
+  });
+
+  r.post('/api/customer/orders/:id/cancel', guard, ({ user, params, body }) => {
+    const o = ownOrder(user, params.id);
+    const b = parse({ reason: v.str({ min: 2, max: 200 }) }, body);
+    cancelOrder(o, { id: user.id, role: 'customer' }, b.reason);
+    return { order: orderDetail(o.id) };
+  });
+
+  r.post('/api/customer/orders/:id/rate', guard, ({ user, params, body }) => {
+    const o = ownOrder(user, params.id);
+    if (o.status !== 'DELIVERED') throw conflict('يمكنك التقييم بعد استلام الطلب فقط');
+    const b = parse({
+      storeRating: v.int({ min: 1, max: 5 }), storeComment: v.str({ max: 300, optional: true }),
+      courierRating: v.int({ min: 1, max: 5, optional: true }), courierComment: v.str({ max: 300, optional: true }),
+    }, body);
+    tx(() => {
+      if (q.get("SELECT 1 FROM reviews WHERE order_id = ? AND target_type = 'store'", o.id)) throw conflict('تم تقييم هذا الطلب مسبقاً');
+      q.run("INSERT INTO reviews(order_id, target_type, target_id, customer_id, rating, comment) VALUES (?, 'store', ?, ?, ?, ?)", o.id, o.store_id, user.id, b.storeRating, b.storeComment || '');
+      q.run('UPDATE stores SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE id = ?', b.storeRating, o.store_id);
+      if (b.courierRating && o.courier_id) {
+        q.run("INSERT INTO reviews(order_id, target_type, target_id, customer_id, rating, comment) VALUES (?, 'courier', ?, ?, ?, ?)", o.id, o.courier_id, user.id, b.courierRating, b.courierComment || '');
+        q.run('UPDATE courier_profiles SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE user_id = ?', b.courierRating, o.courier_id);
+      }
+    });
+    return { order: orderDetail(o.id) };
+  });
+
+  // Reorder: returns the cart lines still available, so the client can rebuild its cart.
+  r.get('/api/customer/orders/:id/reorder', guard, ({ user, params }) => {
+    const o = ownOrder(user, params.id);
+    const items = q.all('SELECT i.*, p.in_stock, p.active, p.price FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = ?', o.id);
+    const available = items.filter((i) => i.active && i.in_stock);
+    if (!available.length) throw bad('المنتجات في هذا الطلب لم تعد متوفرة');
+    return {
+      storeId: o.store_id,
+      items: available.map((i) => ({ productId: i.product_id, qty: i.qty, name: i.name, optionIds: JSON.parse(i.modifiers).map((m) => m.id), modifiers: JSON.parse(i.modifiers), exclusions: i.exclusions, note: i.note })),
+      skipped: items.length - available.length,
+    };
+  });
+
+  r.get('/api/customer/orders/:id/receipt', guard, ({ user, params }) => {
+    const o = ownOrder(user, params.id);
+    if (o.status !== 'DELIVERED') throw conflict('الفاتورة متاحة بعد التوصيل');
+    return { order: orderDetail(o.id) };
+  });
+}

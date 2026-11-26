@@ -1,0 +1,575 @@
+// Super Admin Command Center API. Every route is guarded by a granular permission and city scope.
+import { q, tx, getSetting, setSetting } from '../db.js';
+import { bad, notFound, conflict } from '../lib/http.js';
+import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
+import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS } from '../lib/auth.js';
+import { notify, publish } from '../lib/events.js';
+import { courierPosition, settleCourier, merchantPayable } from '../lib/ledger.js';
+import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked } from '../lib/orders.js';
+import { REQUIRED_DOCS } from './auth.js';
+import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
+
+const staff = requireRole('staff', 'super_admin');
+const P = (perm) => requirePerm(perm);
+const superOnly = requireRole('super_admin');
+
+const like = (s) => `%${String(s || '').trim()}%`;
+const actorOf = (u) => ({ id: u.id, role: u.role, name: u.name });
+
+function storeOr404(id) {
+  const s = q.get('SELECT * FROM stores WHERE id = ?', Number(id));
+  if (!s) throw notFound('المتجر غير موجود');
+  return s;
+}
+function courierOr404(id) {
+  const c = q.get('SELECT c.*, u.name, u.phone, u.status AS user_status, u.created_at FROM courier_profiles c JOIN users u ON u.id = c.user_id WHERE c.user_id = ?', Number(id));
+  if (!c) throw notFound('المندوب غير موجود');
+  return c;
+}
+
+export function registerAdmin(r) {
+  // ---------- Overview ----------
+  r.get('/api/admin/overview', staff, ({ user, query }) => {
+    const cs = citySql(user, 'city_id');
+    const cityFilter = query.cityId ? (assertCity(user, query.cityId), { sql: 'city_id = ?', params: [Number(query.cityId)] }) : cs;
+    const w = `WHERE ${cityFilter.sql}`;
+    const p = cityFilter.params;
+    const today = q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv,
+      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN commission_amount + service_fee - discount END),0) AS revenue,
+      SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+      SUM(CASE WHEN status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed
+      FROM orders ${w} AND date(created_at) = date('now')`, ...p);
+    const active = q.get(`SELECT COUNT(*) AS n FROM orders ${w} AND status IN (${ACTIVE.map(() => '?').join(',')})`, ...p, ...ACTIVE).n;
+    const onlineCouriers = q.get(`SELECT COUNT(*) AS n FROM courier_profiles ${w} AND online = 1 AND approval_status = 'approved'`, ...p).n;
+    const sla = q.get(`SELECT COUNT(*) AS n, AVG((julianday(delivered_at) - julianday(created_at)) * 1440) AS avg_min,
+      SUM(CASE WHEN (julianday(delivered_at) - julianday(created_at)) * 1440 <= 45 THEN 1 ELSE 0 END) AS on_time
+      FROM orders ${w} AND status = 'DELIVERED' AND created_at >= datetime('now','-7 day')`, ...p);
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const off = `-${6 - i} day`;
+      return q.get(`SELECT date('now', ?) AS date, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders ${w} AND date(created_at) = date('now', ?)`, off, ...p, off);
+    });
+    const byVertical = q.all(`SELECT s.vertical, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.total END),0) AS gmv
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE ${cityFilter.sql.replace('city_id', 'o.city_id')} AND o.created_at >= datetime('now','-30 day') GROUP BY s.vertical`, ...p);
+    const created7 = q.get(`SELECT COUNT(*) AS n, SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS d FROM orders ${w} AND created_at >= datetime('now','-7 day')`, ...p);
+    const topStores = q.all(`SELECT s.id, s.name, s.logo, COUNT(o.id) AS orders, COALESCE(SUM(o.total),0) AS gmv FROM orders o JOIN stores s ON s.id = o.store_id
+      WHERE o.status = 'DELIVERED' AND ${cityFilter.sql.replace('city_id', 'o.city_id')} AND o.created_at >= datetime('now','-30 day') GROUP BY s.id ORDER BY gmv DESC LIMIT 5`, ...p);
+    return {
+      today, activeOrders: active, onlineCouriers,
+      sla: { delivered7d: sla.n, avgMinutes: sla.avg_min ? Math.round(sla.avg_min) : null, onTimePct: sla.n ? Math.round((sla.on_time / sla.n) * 100) : null },
+      completionPct: created7.n ? Math.round((created7.d / created7.n) * 100) : null,
+      week, byVertical, topStores,
+      counts: {
+        stores: q.get(`SELECT COUNT(*) AS n FROM stores ${w} AND approval_status='approved'`, ...p).n,
+        couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles ${w} AND approval_status='approved'`, ...p).n,
+        customers: q.get("SELECT COUNT(*) AS n FROM users WHERE role='customer'").n,
+        activeCities: q.get('SELECT COUNT(*) AS n FROM cities WHERE active = 1').n,
+      },
+    };
+  });
+
+  r.get('/api/admin/badges', staff, ({ user }) => {
+    const cs = citySql(user, 'city_id');
+    return {
+      merchants: q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
+      couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
+      liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
+      codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
+        .filter((c) => courierCodLocked(c.user_id, c.city_id).locked).length,
+    };
+  });
+
+  // ---------- Cities ----------
+  r.get('/api/admin/cities', P('cities.view'), ({ user }) => {
+    const cs = citySql(user, 'c.id');
+    return {
+      cities: q.all(`SELECT c.*,
+        (SELECT COUNT(*) FROM stores s WHERE s.city_id = c.id AND s.approval_status='approved') AS stores_count,
+        (SELECT COUNT(*) FROM courier_profiles k WHERE k.city_id = c.id AND k.approval_status='approved') AS couriers_count,
+        (SELECT COUNT(*) FROM courier_profiles k WHERE k.city_id = c.id AND k.approval_status='approved' AND k.online = 1) AS online_couriers,
+        (SELECT COUNT(*) FROM orders o WHERE o.city_id = c.id) AS orders_count,
+        (SELECT COUNT(*) FROM orders o WHERE o.city_id = c.id AND date(o.created_at) = date('now')) AS orders_today
+        FROM cities c WHERE ${cs.sql} ORDER BY c.sort`, ...cs.params),
+    };
+  });
+  r.patch('/api/admin/cities/:id', P('cities.manage'), ({ user, params, body }) => {
+    const id = Number(params.id);
+    assertCity(user, id);
+    if (!q.get('SELECT 1 FROM cities WHERE id = ?', id)) throw notFound('المدينة غير موجودة');
+    const b = parsePartial({
+      active: v.bool(), base_fee: v.int({ min: 0, max: 1_000_000 }), per_km: v.int({ min: 0, max: 100_000 }), min_order: v.int({ min: 0, max: 10_000_000 }),
+      commission_pct: v.num({ min: 0, max: 60 }), cod_cap: v.int({ min: 0, max: 100_000_000 }), name_ar: v.str({ min: 2, max: 40 }), name_en: v.str({ min: 2, max: 40 }),
+    }, body);
+    if ('active' in b) b.active = b.active ? 1 : 0;
+    const cols = Object.keys(b);
+    q.run(`UPDATE cities SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), id);
+    audit(user, 'city.updated', 'city', id, b);
+    return { city: q.get('SELECT * FROM cities WHERE id = ?', id) };
+  });
+
+  // ---------- Merchants ----------
+  r.get('/api/admin/merchants', P('merchants.view'), ({ user, query }) => {
+    const cs = citySql(user, 's.city_id');
+    const where = [cs.sql], params = [...cs.params];
+    if (query.status) { where.push('s.approval_status = ?'); params.push(query.status); }
+    if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
+    if (query.cityId) { where.push('s.city_id = ?'); params.push(Number(query.cityId)); }
+    if (query.q) { where.push('(s.name LIKE ? OR u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    const rows = q.all(`SELECT s.*, u.name AS owner_name, u.phone AS owner_phone, c.name_ar AS city_name,
+      (SELECT COUNT(*) FROM store_documents d WHERE d.store_id = s.id) AS docs_count,
+      (SELECT COUNT(*) FROM store_documents d WHERE d.store_id = s.id AND d.verify_status = 'verified') AS docs_verified,
+      (SELECT COUNT(*) FROM orders o WHERE o.store_id = s.id AND o.status='DELIVERED') AS delivered_orders
+      FROM stores s JOIN users u ON u.id = s.owner_id JOIN cities c ON c.id = s.city_id WHERE ${where.join(' AND ')} ORDER BY s.approval_status = 'pending' DESC, s.id DESC LIMIT 300`, ...params);
+    const countsRows = q.all(`SELECT approval_status, COUNT(*) AS n FROM stores s WHERE ${cs.sql} GROUP BY approval_status`, ...cs.params);
+    return { merchants: rows, counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
+  });
+  r.get('/api/admin/merchants/:id', P('merchants.view'), ({ user, params }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    return {
+      store: s,
+      owner: q.get('SELECT id, name, phone, email, status, created_at FROM users WHERE id = ?', s.owner_id),
+      city: q.get('SELECT id, name_ar, commission_pct FROM cities WHERE id = ?', s.city_id),
+      documents: q.all('SELECT * FROM store_documents WHERE store_id = ? ORDER BY id', s.id),
+      requiredDocs: REQUIRED_DOCS[s.vertical],
+      payable: merchantPayable(s.id),
+      stats: q.get("SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders WHERE store_id = ?", s.id),
+    };
+  });
+  r.post('/api/admin/merchants/:id/documents/:docId', P('merchants.approve'), ({ user, params, body }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    const b = parse({ status: v.oneOf(['verified', 'invalid', 'pending']), note: v.str({ max: 200, optional: true }) }, body);
+    const r2 = q.run('UPDATE store_documents SET verify_status = ?, note = ? WHERE id = ? AND store_id = ?', b.status, b.note || null, Number(params.docId), s.id);
+    if (!r2.changes) throw notFound('المستند غير موجود');
+    audit(user, 'merchant.document_' + b.status, 'store', s.id, { docId: Number(params.docId), note: b.note });
+    return { documents: q.all('SELECT * FROM store_documents WHERE store_id = ?', s.id) };
+  });
+  r.post('/api/admin/merchants/:id/approve', P('merchants.approve'), ({ user, params }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    if (!['pending', 'rejected'].includes(s.approval_status)) throw conflict('المتجر ليس بانتظار الموافقة');
+    const docs = q.all('SELECT doc_type, verify_status FROM store_documents WHERE store_id = ?', s.id);
+    const missing = REQUIRED_DOCS[s.vertical].filter((t) => !docs.some((d) => d.doc_type === t && d.verify_status === 'verified'));
+    if (missing.length) throw bad('يجب التحقق من جميع المستندات المطلوبة قبل الاعتماد', { missing });
+    q.run("UPDATE stores SET approval_status = 'approved', rejection_reason = NULL WHERE id = ?", s.id);
+    audit(user, 'merchant.approved', 'store', s.id, {});
+    notify(s.owner_id, 'تم اعتماد متجرك 🎉', 'متجرك الآن ظاهر للعملاء، ابدأ باستقبال الطلبات', '#/');
+    publish('admin', 'badges', {});
+    return { store: storeOr404(s.id) };
+  });
+  const merchantDecision = (to, from, action, title) => ({ user, params, body }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    const b = parse({ reason: v.str({ min: to === 'approved' ? 0 : 3, max: 300, optional: to === 'approved' }) }, body);
+    if (!from.includes(s.approval_status)) throw conflict('لا يمكن تنفيذ هذا الإجراء في الحالة الحالية');
+    q.run('UPDATE stores SET approval_status = ?, rejection_reason = ?, op_status = CASE WHEN ? = \'approved\' THEN op_status ELSE \'closed\' END WHERE id = ?', to, b.reason || null, to, s.id);
+    audit(user, action, 'store', s.id, { reason: b.reason });
+    notify(s.owner_id, title, b.reason || '', '#/');
+    publish('admin', 'badges', {});
+    return { store: storeOr404(s.id) };
+  };
+  r.post('/api/admin/merchants/:id/reject', P('merchants.approve'), merchantDecision('rejected', ['pending'], 'merchant.rejected', 'تم رفض طلب انضمام متجرك'));
+  r.post('/api/admin/merchants/:id/suspend', P('merchants.approve'), merchantDecision('suspended', ['approved'], 'merchant.suspended', 'تم إيقاف متجرك مؤقتاً'));
+  r.post('/api/admin/merchants/:id/reactivate', P('merchants.approve'), merchantDecision('approved', ['suspended'], 'merchant.reactivated', 'تم إعادة تفعيل متجرك'));
+  r.patch('/api/admin/merchants/:id', P('merchants.approve'), ({ user, params, body }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    const b = parsePartial({
+      name: v.str({ min: 2, max: 80 }), description: v.str({ max: 300, optional: true }), address: v.str({ min: 3, max: 200 }),
+      commission_pct: v.num({ min: 0, max: 60, optional: true }), featured: v.bool(), free_delivery: v.bool(), promo_text: v.str({ max: 60, optional: true }),
+      tags: v.str({ max: 200, optional: true }), op_status: v.oneOf(['open', 'busy', 'closed']), logo: v.str({ max: 300, optional: true }), cover: v.str({ max: 300, optional: true }),
+      prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }),
+    }, body);
+    for (const k of ['featured', 'free_delivery']) if (k in b) b[k] = b[k] ? 1 : 0;
+    const cols = Object.keys(b);
+    q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
+    audit(user, 'merchant.updated', 'store', s.id, b);
+    return { store: storeOr404(s.id) };
+  });
+
+  // Catalog moderation for any store
+  r.get('/api/admin/merchants/:id/catalog', P('content.view'), ({ user, params }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    return catalogOf(s.id);
+  });
+  r.get('/api/admin/products', P('content.view'), ({ user, query }) => {
+    const cs = citySql(user, 's.city_id');
+    const where = [cs.sql], params = [...cs.params];
+    if (query.q) { where.push('(p.name LIKE ? OR s.name LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    if (query.storeId) { where.push('p.store_id = ?'); params.push(Number(query.storeId)); }
+    if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
+    if (query.stock === 'out') where.push('p.in_stock = 0');
+    if (query.featured === '1') where.push('p.featured = 1');
+    return {
+      products: q.all(`SELECT p.*, s.name AS store_name, s.vertical, c.name AS category_name FROM products p JOIN stores s ON s.id = p.store_id
+        LEFT JOIN categories c ON c.id = p.category_id WHERE ${where.join(' AND ')} ORDER BY p.id DESC LIMIT 300`, ...params),
+    };
+  });
+  r.put('/api/admin/products/:id', P('content.manage'), ({ user, params, body }) => {
+    const p = q.get('SELECT * FROM products WHERE id = ?', Number(params.id));
+    if (!p) throw notFound('المنتج غير موجود');
+    const s = storeOr404(p.store_id);
+    assertCity(user, s.city_id);
+    const b = parse({
+      category_id: v.int({ min: 1, optional: true }), name: v.str({ min: 2, max: 100 }), description: v.str({ max: 400, optional: true }),
+      price: v.int({ min: 0, max: 10_000_000 }), image: v.str({ max: 300, optional: true }), unit_label: v.str({ max: 40, optional: true }),
+      stock_qty: v.int({ min: 0, max: 1_000_000, optional: true }), in_stock: v.bool(), featured: v.bool({ optional: true }),
+      requires_rx: v.bool({ optional: true }), active: v.bool({ optional: true }), sort: v.int({ min: 0, max: 10000, optional: true }),
+    }, { ...p, ...body, in_stock: body.in_stock ?? !!p.in_stock });
+    saveProduct(s, b, p.id);
+    if (Array.isArray(body.modifierGroups)) replaceModifiers(p.id, body.modifierGroups);
+    audit(user, 'product.moderated', 'product', p.id, { price: b.price, in_stock: b.in_stock, active: b.active, featured: b.featured });
+    return { product: q.get('SELECT * FROM products WHERE id = ?', p.id) };
+  });
+
+  // ---------- Couriers ----------
+  r.get('/api/admin/couriers', P('couriers.view'), ({ user, query }) => {
+    const cs = citySql(user, 'c.city_id');
+    const where = [cs.sql], params = [...cs.params];
+    if (query.status) { where.push('c.approval_status = ?'); params.push(query.status); }
+    if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
+    if (query.online === '1') where.push('c.online = 1');
+    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ? OR c.plate LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    const rows = q.all(`SELECT c.*, u.name, u.phone, u.created_at, ci.name_ar AS city_name,
+      (SELECT COUNT(*) FROM orders o WHERE o.courier_id = c.user_id AND o.status='DELIVERED') AS trips
+      FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY c.approval_status = 'pending' DESC, u.id DESC LIMIT 300`, ...params);
+    const countsRows = q.all(`SELECT approval_status, COUNT(*) AS n FROM courier_profiles c WHERE ${cs.sql} GROUP BY approval_status`, ...cs.params);
+    return { couriers: rows.map((c) => ({ ...c, position: courierPosition(c.user_id) })), counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
+  });
+  r.get('/api/admin/couriers/:id', P('couriers.view'), ({ user, params }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    return { courier: { ...c, position: courierPosition(c.user_id), city: q.get('SELECT name_ar FROM cities WHERE id = ?', c.city_id).name_ar } };
+  });
+  const courierDecision = (to, from, action, title) => ({ user, params, body }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    const needsReason = to === 'rejected' || to === 'suspended';
+    const b = parse({ reason: v.str({ min: needsReason ? 3 : 0, max: 300, optional: !needsReason }) }, body);
+    if (!from.includes(c.approval_status)) throw conflict('لا يمكن تنفيذ هذا الإجراء في الحالة الحالية');
+    q.run('UPDATE courier_profiles SET approval_status = ?, rejection_reason = ?, online = CASE WHEN ? = \'approved\' THEN online ELSE 0 END WHERE user_id = ?', to, b.reason || null, to, c.user_id);
+    audit(user, action, 'courier', c.user_id, { reason: b.reason });
+    notify(c.user_id, title, b.reason || '', '#/');
+    publish('admin', 'badges', {});
+    return { courier: courierOr404(c.user_id) };
+  };
+  r.post('/api/admin/couriers/:id/approve', P('couriers.approve'), courierDecision('approved', ['pending', 'rejected'], 'courier.approved', 'تم تفعيل حسابك كمندوب 🎉'));
+  r.post('/api/admin/couriers/:id/reject', P('couriers.approve'), courierDecision('rejected', ['pending'], 'courier.rejected', 'يرجى إعادة رفع المستندات'));
+  r.post('/api/admin/couriers/:id/suspend', P('couriers.approve'), courierDecision('suspended', ['approved'], 'courier.suspended', 'تم إيقاف حسابك مؤقتاً'));
+  r.post('/api/admin/couriers/:id/reactivate', P('couriers.approve'), courierDecision('approved', ['suspended'], 'courier.reactivated', 'تم إعادة تفعيل حسابك'));
+
+  // ---------- Finance ----------
+  r.get('/api/admin/finance/couriers', P('finance.view'), ({ user, query }) => {
+    const cs = citySql(user, 'c.city_id');
+    const where = [cs.sql, "c.approval_status IN ('approved','suspended')"], params = [...cs.params];
+    if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
+    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    const rows = q.all(`SELECT c.user_id, c.city_id, c.online, c.approval_status, u.name, u.phone, ci.name_ar AS city_name, ci.cod_cap,
+      (SELECT COUNT(*) FROM orders o WHERE o.courier_id = c.user_id AND o.status='DELIVERED' AND o.settlement_id IS NULL) AS unsettled_trips
+      FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY u.name`, ...params);
+    const list = rows.map((c) => { const pos = courierPosition(c.user_id); return { ...c, ...pos, codLocked: pos.cashHeld >= c.cod_cap }; });
+    const filtered = query.filter === 'owes' ? list.filter((c) => c.net > 0) : query.filter === 'owed' ? list.filter((c) => c.net < 0) : query.filter === 'locked' ? list.filter((c) => c.codLocked) : list;
+    return {
+      couriers: filtered.sort((a, b) => Math.abs(b.net) - Math.abs(a.net)),
+      totals: {
+        cashHeld: list.reduce((s, c) => s + c.cashHeld, 0), earningsOwed: list.reduce((s, c) => s + c.earningsOwed, 0),
+        couriersOwe: list.filter((c) => c.net > 0).reduce((s, c) => s + c.net, 0), platformOwes: -list.filter((c) => c.net < 0).reduce((s, c) => s + c.net, 0),
+        locked: list.filter((c) => c.codLocked).length,
+      },
+    };
+  });
+  r.get('/api/admin/finance/couriers/:id', P('finance.view'), ({ user, params }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    const trips = q.all(`SELECT o.id, o.code, o.payment_method, o.total, o.courier_fee, o.tip, o.delivered_at, s.name AS store_name,
+      CASE WHEN o.payment_method='cod' THEN o.total ELSE 0 END AS cash_collected, o.courier_fee + o.tip AS earning
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.courier_id = ? AND o.status='DELIVERED' AND o.settlement_id IS NULL ORDER BY o.id`, c.user_id);
+    const settlements = q.all('SELECT st.*, u.name AS settled_by_name FROM settlements st JOIN users u ON u.id = st.settled_by WHERE st.courier_id = ? ORDER BY st.id DESC', c.user_id);
+    const cap = q.get('SELECT cod_cap FROM cities WHERE id = ?', c.city_id).cod_cap;
+    const pos = courierPosition(c.user_id);
+    return { courier: { user_id: c.user_id, name: c.name, phone: c.phone, city_id: c.city_id }, position: pos, codCap: cap, codLocked: pos.cashHeld >= cap, trips, settlements };
+  });
+  r.post('/api/admin/finance/couriers/:id/settle', P('finance.settle'), ({ user, params, body }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    const b = parse({
+      amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer', 'wallet_offset']),
+      reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }),
+    }, body);
+    if (b.method === 'bank_transfer' && !b.reference) throw bad('رقم المرجع / الإيصال مطلوب للتحويل البنكي');
+    const result = settleCourier({ courierId: c.user_id, amount: b.amount, method: b.method, reference: b.reference, note: b.note, by: user.id });
+    audit(user, 'finance.settled', 'courier', c.user_id, { amount: b.amount, method: b.method, reference: b.reference, settlementId: result.settlementId });
+    notify(c.user_id, 'تمت تسوية رصيدك', `مبلغ ${b.amount} ج.س — ${b.method}`, '#/wallet');
+    return { ...result, settlement: q.get('SELECT * FROM settlements WHERE id = ?', result.settlementId) };
+  });
+  r.get('/api/admin/finance/settlements', P('finance.view'), ({ user, query }) => {
+    const cs = citySql(user, 'c.city_id');
+    const where = [cs.sql], params = [...cs.params];
+    if (query.courierId) { where.push('st.courier_id = ?'); params.push(Number(query.courierId)); }
+    if (query.method) { where.push('st.method = ?'); params.push(query.method); }
+    return {
+      settlements: q.all(`SELECT st.*, u.name AS courier_name, u.phone AS courier_phone, a.name AS settled_by_name, ci.name_ar AS city_name
+        FROM settlements st JOIN users u ON u.id = st.courier_id JOIN users a ON a.id = st.settled_by JOIN courier_profiles c ON c.user_id = st.courier_id
+        JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY st.id DESC LIMIT 300`, ...params),
+    };
+  });
+  r.get('/api/admin/finance/settlements/:id', P('finance.view'), ({ user, params }) => {
+    const st = q.get(`SELECT st.*, u.name AS courier_name, u.phone AS courier_phone, a.name AS settled_by_name, c.city_id
+      FROM settlements st JOIN users u ON u.id = st.courier_id JOIN users a ON a.id = st.settled_by JOIN courier_profiles c ON c.user_id = st.courier_id WHERE st.id = ?`, Number(params.id));
+    if (!st) throw notFound('التسوية غير موجودة');
+    assertCity(user, st.city_id);
+    return { settlement: st, lines: q.all('SELECT account, party_type, party_id, amount FROM ledger_lines WHERE journal_id = ?', st.journal_id) };
+  });
+  r.get('/api/admin/finance/merchants', P('finance.view'), ({ user }) => {
+    const cs = citySql(user, 's.city_id');
+    return {
+      merchants: q.all(`SELECT s.id, s.name, s.vertical, s.logo, ci.name_ar AS city_name FROM stores s JOIN cities ci ON ci.id = s.city_id WHERE ${cs.sql} AND s.approval_status IN ('approved','suspended')`, ...cs.params)
+        .map((s) => ({ ...s, payable: merchantPayable(s.id) })).filter((s) => s.payable !== 0).sort((a, b) => b.payable - a.payable),
+    };
+  });
+
+  // ---------- Orders ----------
+  r.get('/api/admin/orders', P('orders.view'), ({ user, query }) => {
+    const cs = citySql(user, 'o.city_id');
+    const where = [cs.sql], params = [...cs.params];
+    if (query.scope === 'live') { where.push(`o.status IN (${ACTIVE.map(() => '?').join(',')})`); params.push(...ACTIVE); }
+    if (query.status) { where.push('o.status = ?'); params.push(query.status); }
+    if (query.cityId) { where.push('o.city_id = ?'); params.push(Number(query.cityId)); }
+    if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
+    if (query.q) { where.push('(o.code LIKE ? OR u.name LIKE ? OR u.phone LIKE ? OR s.name LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q), like(query.q)); }
+    const rows = q.all(`SELECT o.id, o.code, o.status, o.courier_status, o.total, o.payment_method, o.created_at, o.updated_at, o.city_id, o.courier_id,
+      s.name AS store_name, s.vertical, s.logo, u.name AS customer_name, u.phone AS customer_phone, k.name AS courier_name, ci.name_ar AS city_name,
+      CAST((julianday('now') - julianday(o.created_at)) * 1440 AS INTEGER) AS age_min
+      FROM orders o JOIN stores s ON s.id = o.store_id JOIN users u ON u.id = o.customer_id LEFT JOIN users k ON k.id = o.courier_id JOIN cities ci ON ci.id = o.city_id
+      WHERE ${where.join(' AND ')} ORDER BY o.id DESC LIMIT 300`, ...params);
+    return { orders: rows.map((o) => ({ ...o, status_ar: STATUS_AR[o.status] })) };
+  });
+  r.get('/api/admin/orders/:id', P('orders.view'), ({ user, params }) => {
+    const o = orderDetail(Number(params.id));
+    assertCity(user, o.city_id);
+    return { order: o };
+  });
+  r.get('/api/admin/orders/:id/couriers', P('orders.intervene'), ({ user, params }) => {
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    return {
+      couriers: q.all(`SELECT c.user_id, u.name, u.phone, c.online, c.vehicle_type,
+        (SELECT COUNT(*) FROM orders x WHERE x.courier_id = c.user_id AND x.status IN ('PREPARING','READY_FOR_PICKUP','PICKED_UP','ON_THE_WAY')) AS active_orders
+        FROM courier_profiles c JOIN users u ON u.id = c.user_id WHERE c.city_id = ? AND c.approval_status = 'approved' ORDER BY c.online DESC, u.name`, o.city_id),
+    };
+  });
+  r.post('/api/admin/orders/:id/cancel', P('orders.intervene'), ({ user, params, body }) => {
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    const b = parse({ reason: v.str({ min: 3, max: 300 }) }, body);
+    cancelOrder(o, { id: user.id, role: user.role }, b.reason);
+    audit(user, 'order.cancelled', 'order', o.id, { reason: b.reason, code: o.code });
+    return { order: orderDetail(o.id) };
+  });
+  r.post('/api/admin/orders/:id/reassign', P('orders.intervene'), ({ user, params, body }) => {
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    const b = parse({ courierId: v.int({ min: 1, optional: true }) }, body);
+    reassignOrder(o, { id: user.id, role: user.role }, b.courierId);
+    audit(user, 'order.reassigned', 'order', o.id, { courierId: b.courierId, code: o.code });
+    return { order: orderDetail(o.id) };
+  });
+
+  // ---------- Customers ----------
+  r.get('/api/admin/customers', P('orders.view'), ({ query }) => {
+    const where = ["u.role = 'customer'"], params = [];
+    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    return {
+      customers: q.all(`SELECT u.id, u.name, u.phone, u.email, u.status, u.created_at, c.name_ar AS city_name,
+        (SELECT COUNT(*) FROM orders o WHERE o.customer_id = u.id) AS orders_count,
+        (SELECT COALESCE(SUM(total),0) FROM orders o WHERE o.customer_id = u.id AND o.status='DELIVERED') AS spent
+        FROM users u LEFT JOIN cities c ON c.id = u.city_id WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT 300`, ...params),
+    };
+  });
+  r.post('/api/admin/customers/:id/status', P('orders.intervene'), ({ user, params, body }) => {
+    const b = parse({ status: v.oneOf(['active', 'suspended']) }, body);
+    const r2 = q.run("UPDATE users SET status = ? WHERE id = ? AND role = 'customer'", b.status, Number(params.id));
+    if (!r2.changes) throw notFound('العميل غير موجود');
+    audit(user, 'customer.' + b.status, 'user', Number(params.id), {});
+    return { ok: true };
+  });
+
+  // ---------- Content: banners, promos, settings ----------
+  const bannerShape = {
+    title: v.str({ min: 2, max: 80 }), subtitle: v.str({ max: 160, optional: true }), image: v.str({ max: 300, optional: true }), emoji: v.str({ max: 24, optional: true }),
+    theme: v.oneOf(['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 'supermarket']), target_type: v.oneOf(['none', 'store', 'vertical', 'search']),
+    target_value: v.str({ max: 80, optional: true }), city_id: v.int({ min: 1, optional: true }), active: v.bool(), sort: v.int({ min: 0, max: 1000, optional: true }),
+  };
+  r.get('/api/admin/banners', P('content.view'), () => ({ banners: q.all('SELECT b.*, c.name_ar AS city_name FROM banners b LEFT JOIN cities c ON c.id = b.city_id ORDER BY b.sort, b.id') }));
+  r.post('/api/admin/banners', P('content.manage'), ({ user, body }) => {
+    const b = parse(bannerShape, body);
+    const sort = b.sort ?? (q.get('SELECT COALESCE(MAX(sort),0) + 1 AS n FROM banners').n);
+    const id = Number(q.run('INSERT INTO banners(title, subtitle, image, emoji, theme, target_type, target_value, city_id, active, sort) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, sort).lastInsertRowid);
+    audit(user, 'banner.created', 'banner', id, { title: b.title });
+    return { banner: q.get('SELECT * FROM banners WHERE id = ?', id) };
+  });
+  r.put('/api/admin/banners/:id', P('content.manage'), ({ user, params, body }) => {
+    const id = Number(params.id);
+    const cur = q.get('SELECT * FROM banners WHERE id = ?', id);
+    if (!cur) throw notFound('البانر غير موجود');
+    const b = parse(bannerShape, body);
+    q.run('UPDATE banners SET title=?, subtitle=?, image=?, emoji=?, theme=?, target_type=?, target_value=?, city_id=?, active=?, sort=? WHERE id=?',
+      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, b.sort ?? cur.sort, id);
+    audit(user, 'banner.updated', 'banner', id, { title: b.title, active: b.active });
+    return { banner: q.get('SELECT * FROM banners WHERE id = ?', id) };
+  });
+  r.post('/api/admin/banners/reorder', P('content.manage'), ({ user, body }) => {
+    const b = parse({ ids: v.arr(v.int({ min: 1 }), { min: 1, max: 200 }) }, body);
+    tx(() => b.ids.forEach((id, i) => q.run('UPDATE banners SET sort = ? WHERE id = ?', i, id)));
+    audit(user, 'banner.reordered', 'banner', null, { ids: b.ids });
+    return { ok: true };
+  });
+  r.delete('/api/admin/banners/:id', P('content.manage'), ({ user, params }) => {
+    const r2 = q.run('DELETE FROM banners WHERE id = ?', Number(params.id));
+    if (!r2.changes) throw notFound('البانر غير موجود');
+    audit(user, 'banner.deleted', 'banner', Number(params.id), {});
+    return { ok: true };
+  });
+
+  const promoShape = {
+    code: v.str({ min: 3, max: 30, pattern: /^[A-Za-z0-9_-]+$/ }), description: v.str({ max: 160, optional: true }), type: v.oneOf(['percent', 'fixed', 'free_delivery']),
+    value: v.int({ min: 0, max: 10_000_000 }), max_discount: v.int({ min: 0, max: 10_000_000, optional: true }), min_subtotal: v.int({ min: 0, max: 10_000_000 }),
+    city_id: v.int({ min: 1, optional: true }), vertical: v.oneOf(['restaurant', 'pharmacy', 'supermarket'], { optional: true }),
+    usage_limit: v.int({ min: 1, max: 10_000_000, optional: true }), per_user_limit: v.int({ min: 1, max: 1000 }),
+    starts_at: v.str({ max: 30, optional: true }), ends_at: v.str({ max: 30, optional: true }), active: v.bool(),
+  };
+  const checkPromo = (b) => {
+    if (b.type === 'percent' && (b.value < 1 || b.value > 100)) throw bad('نسبة الخصم يجب أن تكون بين 1 و 100');
+    if (b.type === 'fixed' && b.value < 1) throw bad('قيمة الخصم مطلوبة');
+    for (const k of ['starts_at', 'ends_at']) if (b[k] && Number.isNaN(Date.parse(b[k]))) throw bad(`${k}: تاريخ غير صالح`);
+    if (b.starts_at) b.starts_at = new Date(b.starts_at).toISOString();
+    if (b.ends_at) b.ends_at = new Date(b.ends_at).toISOString();
+  };
+  r.get('/api/admin/promos', P('content.view'), () => ({ promos: q.all('SELECT p.*, c.name_ar AS city_name FROM promo_codes p LEFT JOIN cities c ON c.id = p.city_id ORDER BY p.id DESC') }));
+  r.post('/api/admin/promos', P('content.manage'), ({ user, body }) => {
+    const b = parse(promoShape, body);
+    checkPromo(b);
+    if (q.get('SELECT 1 FROM promo_codes WHERE code = ? COLLATE NOCASE', b.code)) throw conflict('الكود مستخدم مسبقاً');
+    const id = Number(q.run(`INSERT INTO promo_codes(code, description, type, value, max_discount, min_subtotal, city_id, vertical, usage_limit, per_user_limit, starts_at, ends_at, active)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.code.toUpperCase(), b.description || '', b.type, b.value, b.max_discount, b.min_subtotal, b.city_id, b.vertical, b.usage_limit, b.per_user_limit, b.starts_at, b.ends_at, b.active ? 1 : 0).lastInsertRowid);
+    audit(user, 'promo.created', 'promo', id, { code: b.code });
+    return { promo: q.get('SELECT * FROM promo_codes WHERE id = ?', id) };
+  });
+  r.put('/api/admin/promos/:id', P('content.manage'), ({ user, params, body }) => {
+    const id = Number(params.id);
+    if (!q.get('SELECT 1 FROM promo_codes WHERE id = ?', id)) throw notFound('الكود غير موجود');
+    const b = parse(promoShape, body);
+    checkPromo(b);
+    if (q.get('SELECT 1 FROM promo_codes WHERE code = ? COLLATE NOCASE AND id != ?', b.code, id)) throw conflict('الكود مستخدم مسبقاً');
+    q.run(`UPDATE promo_codes SET code=?, description=?, type=?, value=?, max_discount=?, min_subtotal=?, city_id=?, vertical=?, usage_limit=?, per_user_limit=?, starts_at=?, ends_at=?, active=? WHERE id=?`,
+      b.code.toUpperCase(), b.description || '', b.type, b.value, b.max_discount, b.min_subtotal, b.city_id, b.vertical, b.usage_limit, b.per_user_limit, b.starts_at, b.ends_at, b.active ? 1 : 0, id);
+    audit(user, 'promo.updated', 'promo', id, { code: b.code, active: b.active });
+    return { promo: q.get('SELECT * FROM promo_codes WHERE id = ?', id) };
+  });
+  r.delete('/api/admin/promos/:id', P('content.manage'), ({ user, params }) => {
+    const id = Number(params.id);
+    const p = q.get('SELECT * FROM promo_codes WHERE id = ?', id);
+    if (!p) throw notFound('الكود غير موجود');
+    if (q.get('SELECT 1 FROM orders WHERE promo_code = ?', p.code)) q.run('UPDATE promo_codes SET active = 0 WHERE id = ?', id);
+    else q.run('DELETE FROM promo_codes WHERE id = ?', id);
+    audit(user, 'promo.deleted', 'promo', id, { code: p.code });
+    return { ok: true };
+  });
+
+  r.get('/api/admin/settings', P('content.view'), () => ({
+    settings: { service_fee: getSetting('service_fee', 500), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678') },
+  }));
+  r.put('/api/admin/settings', P('content.manage'), ({ user, body }) => {
+    const b = parse({ service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }) }, body);
+    for (const [k, val] of Object.entries(b)) setSetting(k, val);
+    audit(user, 'settings.updated', 'settings', null, b);
+    return { settings: b };
+  });
+
+  // ---------- Staff & RBAC (General Manager only) ----------
+  r.get('/api/admin/staff', superOnly, () => ({
+    staff: q.all("SELECT id, name, phone, email, status, role, created_at FROM users WHERE role IN ('staff','super_admin') ORDER BY role DESC, id").map((u) => ({
+      ...u,
+      permissions: u.role === 'super_admin' ? ['*'] : q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((x) => x.permission),
+      cityIds: q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((x) => x.city_id),
+    })),
+    permissions: ASSIGNABLE_PERMISSIONS,
+    templates: {
+      supervisor: ASSIGNABLE_PERMISSIONS.filter((p) => !p.startsWith('finance.settle')),
+      finance: ['finance.view', 'finance.settle', 'couriers.view', 'orders.view'],
+      onboarding: ['merchants.view', 'merchants.approve', 'couriers.view', 'couriers.approve', 'cities.view'],
+      operations: ['orders.view', 'orders.intervene', 'couriers.view', 'merchants.view', 'cities.view'],
+      content: ['content.view', 'content.manage', 'merchants.view'],
+    },
+  }));
+  const staffShape = (creating) => ({
+    name: v.str({ min: 2, max: 80 }), phone, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }),
+    password: creating ? password : v.str({ min: 8, max: 72, optional: true, trim: false }),
+    permissions: v.arr(v.oneOf(ASSIGNABLE_PERMISSIONS), { max: 30 }), cityIds: v.arr(v.int({ min: 1 }), { max: 29 }), status: v.oneOf(['active', 'suspended'], { optional: true }),
+  });
+  const writeStaffAccess = (id, b) => {
+    q.run('DELETE FROM staff_permissions WHERE user_id = ?', id);
+    q.run('DELETE FROM staff_cities WHERE user_id = ?', id);
+    for (const p of new Set(b.permissions)) q.run('INSERT INTO staff_permissions(user_id, permission) VALUES (?,?)', id, p);
+    for (const c of new Set(b.cityIds)) {
+      if (!q.get('SELECT 1 FROM cities WHERE id = ?', c)) throw bad('مدينة غير صالحة');
+      q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?,?)', id, c);
+    }
+  };
+  r.post('/api/admin/staff', superOnly, ({ user, body }) => {
+    const b = parse(staffShape(true), body);
+    if (q.get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('رقم الهاتف مسجل مسبقاً');
+    if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw conflict('البريد الإلكتروني مسجل مسبقاً');
+    const id = tx(() => {
+      const nid = Number(q.run("INSERT INTO users(role, name, phone, email, password_hash) VALUES ('staff',?,?,?,?)", b.name, b.phone, b.email || null, hashPassword(b.password)).lastInsertRowid);
+      writeStaffAccess(nid, b);
+      return nid;
+    });
+    audit(user, 'staff.created', 'user', id, { name: b.name, permissions: b.permissions, cityIds: b.cityIds });
+    return { id };
+  });
+  r.put('/api/admin/staff/:id', superOnly, ({ user, params, body }) => {
+    const id = Number(params.id);
+    const target = q.get('SELECT * FROM users WHERE id = ?', id);
+    if (!target || target.role !== 'staff') throw notFound('الموظف غير موجود');
+    const b = parse(staffShape(false), body);
+    if (q.get('SELECT 1 FROM users WHERE phone = ? AND id != ?', b.phone, id)) throw conflict('رقم الهاتف مسجل مسبقاً');
+    tx(() => {
+      q.run('UPDATE users SET name = ?, phone = ?, email = ?, status = COALESCE(?, status) WHERE id = ?', b.name, b.phone, b.email || null, b.status, id);
+      if (b.password) q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), id);
+      writeStaffAccess(id, b);
+    });
+    audit(user, 'staff.updated', 'user', id, { permissions: b.permissions, cityIds: b.cityIds, status: b.status, passwordReset: !!b.password });
+    return { ok: true };
+  });
+  r.delete('/api/admin/staff/:id', superOnly, ({ user, params }) => {
+    const id = Number(params.id);
+    const target = q.get('SELECT * FROM users WHERE id = ?', id);
+    if (!target || target.role !== 'staff') throw notFound('الموظف غير موجود');
+    const hasHistory = q.get('SELECT 1 FROM settlements WHERE settled_by = ?', id) || q.get('SELECT 1 FROM audit_logs WHERE actor_id = ?', id);
+    if (hasHistory) {
+      // Keep the account for audit integrity; revoke access.
+      q.run("UPDATE users SET status = 'suspended' WHERE id = ?", id);
+      q.run('DELETE FROM staff_permissions WHERE user_id = ?', id);
+    } else {
+      q.run('DELETE FROM users WHERE id = ?', id);
+    }
+    audit(user, hasHistory ? 'staff.revoked' : 'staff.deleted', 'user', id, { name: target.name });
+    return { ok: true, archived: !!hasHistory };
+  });
+
+  r.get('/api/admin/audit', superOnly, ({ query }) => {
+    const where = ['1=1'], params = [];
+    if (query.actorId) { where.push('actor_id = ?'); params.push(Number(query.actorId)); }
+    if (query.entity) { where.push('entity = ?'); params.push(query.entity); }
+    if (query.q) { where.push('(action LIKE ? OR actor_name LIKE ? OR details LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    return { logs: q.all(`SELECT * FROM audit_logs WHERE ${where.join(' AND ')} AND action != 'rx.uploaded' ORDER BY id DESC LIMIT 300`, ...params) };
+  });
+
+  r.get('/api/admin/permissions', staff, ({ user }) => ({ permissions: user.permissions, cityIds: user.cityIds, role: user.role, forbidden: user.role === 'staff' ? ['staff.manage'] : [] }));
+}

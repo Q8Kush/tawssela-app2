@@ -1,0 +1,380 @@
+// Database layer: SQLite via Node's built-in node:sqlite (no external deps).
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from './config.js';
+
+const SCHEMA = `
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS cities (
+  id INTEGER PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  name_ar TEXT NOT NULL,
+  name_en TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0,
+  base_fee INTEGER NOT NULL DEFAULT 2000,
+  per_km INTEGER NOT NULL DEFAULT 400,
+  min_order INTEGER NOT NULL DEFAULT 3000,
+  commission_pct REAL NOT NULL DEFAULT 15,
+  cod_cap INTEGER NOT NULL DEFAULT 150000,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('customer','merchant','courier','staff','super_admin')),
+  name TEXT NOT NULL,
+  phone TEXT UNIQUE NOT NULL,
+  email TEXT UNIQUE,
+  password_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+  city_id INTEGER REFERENCES cities(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS staff_permissions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  permission TEXT NOT NULL,
+  PRIMARY KEY (user_id, permission)
+);
+
+CREATE TABLE IF NOT EXISTS staff_cities (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  PRIMARY KEY (user_id, city_id)
+);
+
+CREATE TABLE IF NOT EXISTS addresses (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  details TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS stores (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  vertical TEXT NOT NULL CHECK (vertical IN ('restaurant','pharmacy','supermarket')),
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  address TEXT NOT NULL DEFAULT '',
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  logo TEXT NOT NULL DEFAULT '🍽️',
+  cover TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  rating_sum INTEGER NOT NULL DEFAULT 0,
+  rating_count INTEGER NOT NULL DEFAULT 0,
+  prep_minutes INTEGER NOT NULL DEFAULT 20,
+  min_order INTEGER NOT NULL DEFAULT 0,
+  commission_pct REAL,
+  free_delivery INTEGER NOT NULL DEFAULT 0,
+  promo_text TEXT NOT NULL DEFAULT '',
+  featured INTEGER NOT NULL DEFAULT 0,
+  approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending','approved','rejected','suspended')),
+  rejection_reason TEXT,
+  op_status TEXT NOT NULL DEFAULT 'open' CHECK (op_status IN ('open','busy','closed')),
+  open_time TEXT NOT NULL DEFAULT '08:00',
+  close_time TEXT NOT NULL DEFAULT '23:00',
+  owner_contact TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS store_documents (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  doc_type TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  original_name TEXT NOT NULL,
+  verify_status TEXT NOT NULL DEFAULT 'pending' CHECK (verify_status IN ('pending','verified','invalid')),
+  note TEXT,
+  uploaded_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS courier_profiles (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  vehicle_type TEXT NOT NULL CHECK (vehicle_type IN ('motorcycle','car','bicycle')),
+  plate TEXT NOT NULL DEFAULT '',
+  id_doc TEXT,
+  license_doc TEXT,
+  photo TEXT,
+  approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending','approved','rejected','suspended')),
+  rejection_reason TEXT,
+  online INTEGER NOT NULL DEFAULT 0,
+  lat REAL,
+  lng REAL,
+  location_at TEXT,
+  rating_sum INTEGER NOT NULL DEFAULT 0,
+  rating_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  price INTEGER NOT NULL CHECK (price >= 0),
+  image TEXT NOT NULL DEFAULT '',
+  unit_label TEXT NOT NULL DEFAULT '',
+  stock_qty INTEGER,
+  in_stock INTEGER NOT NULL DEFAULT 1,
+  featured INTEGER NOT NULL DEFAULT 0,
+  requires_rx INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS modifier_groups (
+  id INTEGER PRIMARY KEY,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  min_select INTEGER NOT NULL DEFAULT 0,
+  max_select INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS modifier_options (
+  id INTEGER PRIMARY KEY,
+  group_id INTEGER NOT NULL REFERENCES modifier_groups(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  price_delta INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS promo_codes (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL CHECK (type IN ('percent','fixed','free_delivery')),
+  value INTEGER NOT NULL DEFAULT 0,
+  max_discount INTEGER,
+  min_subtotal INTEGER NOT NULL DEFAULT 0,
+  city_id INTEGER REFERENCES cities(id),
+  vertical TEXT,
+  usage_limit INTEGER,
+  per_user_limit INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  starts_at TEXT,
+  ends_at TEXT,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  customer_id INTEGER NOT NULL REFERENCES users(id),
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  address_label TEXT NOT NULL,
+  address_details TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  status TEXT NOT NULL,
+  courier_id INTEGER REFERENCES users(id),
+  courier_status TEXT,
+  payment_method TEXT NOT NULL CHECK (payment_method IN ('cod','bankak')),
+  payment_ref TEXT,
+  subtotal INTEGER NOT NULL,
+  delivery_fee INTEGER NOT NULL,
+  courier_fee INTEGER NOT NULL,
+  service_fee INTEGER NOT NULL,
+  discount INTEGER NOT NULL DEFAULT 0,
+  tip INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL,
+  commission_pct REAL NOT NULL,
+  commission_amount INTEGER NOT NULL,
+  promo_code TEXT,
+  distance_km REAL NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  rx_file TEXT,
+  pharmacist_note TEXT NOT NULL DEFAULT '',
+  prep_minutes INTEGER,
+  reject_reason TEXT,
+  cancel_reason TEXT,
+  cancelled_by TEXT,
+  settlement_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  accepted_at TEXT,
+  delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_orders_store ON orders(store_id);
+CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
+CREATE INDEX IF NOT EXISTS idx_orders_courier ON orders(courier_id);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  name TEXT NOT NULL,
+  unit_price INTEGER NOT NULL,
+  qty INTEGER NOT NULL,
+  modifiers TEXT NOT NULL DEFAULT '[]',
+  exclusions TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  line_total INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS order_events (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  actor_id INTEGER,
+  actor_role TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  target_type TEXT NOT NULL CHECK (target_type IN ('store','courier')),
+  target_id INTEGER NOT NULL,
+  customer_id INTEGER NOT NULL REFERENCES users(id),
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (order_id, target_type)
+);
+
+CREATE TABLE IF NOT EXISTS ledger_journals (
+  id INTEGER PRIMARY KEY,
+  type TEXT NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  memo TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ledger_lines (
+  id INTEGER PRIMARY KEY,
+  journal_id INTEGER NOT NULL REFERENCES ledger_journals(id),
+  account TEXT NOT NULL,
+  party_type TEXT,
+  party_id INTEGER,
+  amount INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_party ON ledger_lines(account, party_type, party_id);
+
+CREATE TABLE IF NOT EXISTS settlements (
+  id INTEGER PRIMARY KEY,
+  courier_id INTEGER NOT NULL REFERENCES users(id),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  direction TEXT NOT NULL CHECK (direction IN ('courier_to_platform','platform_to_courier','offset')),
+  method TEXT NOT NULL CHECK (method IN ('cash_office','bank_transfer','wallet_offset')),
+  reference TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  journal_id INTEGER NOT NULL REFERENCES ledger_journals(id),
+  balance_before INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  settled_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS banners (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  image TEXT NOT NULL DEFAULT '',
+  emoji TEXT NOT NULL DEFAULT '',
+  theme TEXT NOT NULL DEFAULT 'orange' CHECK (theme IN ('orange','black','sudanese','fastfood','pharmacy','supermarket')),
+  target_type TEXT NOT NULL DEFAULT 'none' CHECK (target_type IN ('none','store','vertical','search')),
+  target_value TEXT NOT NULL DEFAULT '',
+  city_id INTEGER REFERENCES cities(id),
+  sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY,
+  actor_id INTEGER,
+  actor_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id INTEGER,
+  details TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
+/** @type {import('node:sqlite').DatabaseSync} */
+let db;
+
+export function openDb(file = config.dbFile) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+  return db;
+}
+
+export function getDb() {
+  if (!db) throw new Error('Database not opened');
+  return db;
+}
+
+export const q = {
+  get: (sql, ...p) => getDb().prepare(sql).get(...p),
+  all: (sql, ...p) => getDb().prepare(sql).all(...p),
+  run: (sql, ...p) => getDb().prepare(sql).run(...p),
+};
+
+/** Run fn inside an IMMEDIATE transaction; rolls back on throw. Nested calls join the outer tx. */
+let depth = 0;
+export function tx(fn) {
+  const d = getDb();
+  if (depth > 0) return fn();
+  d.exec('BEGIN IMMEDIATE');
+  depth++;
+  try {
+    const r = fn();
+    d.exec('COMMIT');
+    return r;
+  } catch (e) {
+    d.exec('ROLLBACK');
+    throw e;
+  } finally {
+    depth--;
+  }
+}
+
+export function getSetting(key, fallback) {
+  const row = q.get('SELECT value FROM settings WHERE key = ?', key);
+  return row ? JSON.parse(row.value) : fallback;
+}
+export function setSetting(key, value) {
+  q.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value));
+}

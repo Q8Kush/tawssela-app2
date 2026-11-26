@@ -1,0 +1,457 @@
+// Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
+import { html, mount, $, $$, money, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
+  bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
+import { createApi } from '/shared/api.js';
+import { pickLocation } from '/shared/map.js';
+
+const api = createApi('merchant');
+const root = $('#root');
+const st = { store: null, docs: [], meta: null, soundOn: localStorage.getItem('tw_m_sound') !== '0', city: null };
+let routeCtl = new AbortController();
+const bind = (el, acts) => bindActions(el, acts, { signal: routeCtl.signal });
+const REQUIRED = { restaurant: ['commercial_registration', 'health_license'], supermarket: ['commercial_registration', 'health_license'], pharmacy: ['commercial_registration', 'health_license', 'pharmacy_permit'] };
+const REJECT_REASONS = ['المكونات غير متوفرة', 'المتجر مزدحم جداً', 'المتجر على وشك الإغلاق', 'المنتج غير متوفر في المخزون', 'عنوان التوصيل بعيد'];
+
+// ---------------- Shell ----------------
+function shell(active, content, title) {
+  const s = st.store;
+  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['documents', '📄', 'المستندات والتراخيص']];
+  mount(root, html`<div class="shell" id="shell">
+    <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
+      ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
+      <div class="me-box">${logo(s.logo)}<style>.me-box .logo{width:36px;height:36px;border-radius:10px;margin-bottom:.4rem}</style><b style="color:#fff">${s.name}</b><div>${VERTICAL_AR[s.vertical]} · ${st.city?.name_ar || ''}</div>
+        <button class="btn btn-sm btn-dark" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button></div>
+    </aside>
+    <div class="main">
+      <div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><h1 class="grow">${title}</h1>
+        ${s.approval_status === 'approved' ? html`<div class="seg" role="group" aria-label="حالة المتجر">${[['open', '🟢 مفتوح'], ['busy', '🟠 مزدحم'], ['closed', '🔴 مغلق']].map(([k, t]) => html`<button class="${s.op_status === k ? 'active' : ''}" data-act="opstatus" data-v="${k}">${t}</button>`)}</div>` : approvalBadge(s.approval_status)}
+        <button class="icon-btn" data-act="sound" title="التنبيه الصوتي" aria-label="التنبيه الصوتي">${st.soundOn ? '🔔' : '🔕'}</button>
+      </div>
+      <div class="content" id="content">${content}</div>
+    </div></div>`);
+  bindActions(root, {
+    logout: () => { api.setSession(null); st.store = null; location.hash = '#/login'; },
+    menu: () => $('#shell').classList.toggle('open'),
+    sound: () => { st.soundOn = !st.soundOn; localStorage.setItem('tw_m_sound', st.soundOn ? '1' : '0'); if (st.soundOn) beep(1); router.run(); },
+    opstatus: async (el) => {
+      try { const r = await api.patch('/api/merchant/store', { op_status: el.dataset.v }); st.store = r.store; toast('تم تحديث حالة المتجر', 'success'); router.run(); } catch (e) { errorToast(e); }
+    },
+  }, { signal: routeCtl.signal });
+  $('#shell').addEventListener('click', (e) => { if (e.target.id === 'shell') e.target.classList.remove('open'); });
+  return $('#content');
+}
+
+// ---------------- Live orders (kanban) ----------------
+function itemsHtml(o) {
+  return html`<div class="items">${o.items.map((i) => html`<div><b class="num">${i.qty}×</b> ${i.name}${i.modifiers.length ? html` <span class="muted small">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}
+    ${i.exclusions ? html`<div class="small red">🚫 ${i.exclusions}</div>` : ''}${i.note ? html`<div class="small muted">📝 ${i.note}</div>` : ''}</div>`)}</div>`;
+}
+function orderCard(o) {
+  const cls = o.status === 'PLACED' ? 'new' : o.status === 'PREPARING' ? 'prep' : 'ready';
+  const prepLeft = o.status === 'PREPARING' && o.accepted_at ? Math.round((new Date(o.accepted_at).getTime() + o.prep_minutes * 60e3 - Date.now()) / 60e3) : null;
+  return html`<div class="ocard ${cls}" id="o-${o.id}">
+    <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
+    <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
+    ${itemsHtml(o)}
+    ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
+    ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}
+    ${o.pharmacist_note ? html`<div class="small" style="margin-bottom:.4rem">👩‍⚕️ ${o.pharmacist_note}</div>` : ''}
+    <div class="row between"><span class="small">الإجمالي للمتجر</span><b>${money(o.subtotal)}</b></div>
+    ${prepLeft !== null ? html`<div class="small ${prepLeft < 0 ? 'red' : 'orange'} bold" style="margin-top:.3rem">⏱️ ${prepLeft >= 0 ? `متبقي ${prepLeft} دقيقة` : `متأخر ${-prepLeft} دقيقة`}</div>` : ''}
+    ${o.courier_name ? html`<div class="small" style="margin-top:.3rem">🛵 ${o.courier_name} ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">وصل المتجر</span>` : html`<span class="badge">في الطريق للمتجر</span>`}</div>` : o.status !== 'PLACED' ? html`<div class="small muted" style="margin-top:.3rem">🔎 جارٍ البحث عن مندوب…</div>` : ''}
+    <div class="row wrap" style="margin-top:.7rem">
+      ${o.status === 'PLACED' ? html`<button class="btn btn-primary grow" data-act="accept" data-id="${o.id}">✓ قبول</button><button class="btn btn-danger" data-act="reject" data-id="${o.id}">رفض</button>` : ''}
+      ${o.status === 'PREPARING' ? html`<button class="btn btn-success grow" data-act="ready" data-id="${o.id}">جاهز للاستلام</button>` : ''}
+      ${['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) ? statusBadge(o.status) : ''}
+      <button class="btn btn-sm btn-ghost" data-act="print" data-id="${o.id}">🖨️</button>
+    </div></div>`;
+}
+
+async function pageOrders() {
+  if (st.store.approval_status !== 'approved') return pageDocuments();
+  const c = shell('orders', html`<div class="center"><div class="spinner"></div></div>`, 'الطلبات المباشرة');
+  let orders = [];
+  const render = () => {
+    const cols = [['PLACED', '🆕 طلبات جديدة'], ['PREPARING', '👨‍🍳 قيد التحضير'], ['READY', '✅ جاهزة / مع المندوب']];
+    const pick = (k) => orders.filter((o) => (k === 'READY' ? ['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) : o.status === k));
+    const newCount = pick('PLACED').length;
+    const nc = $('#new-count'); if (nc) { nc.textContent = newCount; nc.classList.toggle('hidden', !newCount); }
+    document.title = newCount ? `(${newCount}) طلب جديد — توصيلة` : 'بوابة التجار — توصيلة';
+    mount(c, html`
+      ${st.store.op_status !== 'open' ? html`<div class="alert ${st.store.op_status === 'closed' ? 'danger' : 'warn'}" style="margin-bottom:1rem">${st.store.op_status === 'closed' ? '🔴 متجرك مغلق ولا يظهر للعملاء كمتاح للطلب.' : '🟠 متجرك في وضع الازدحام — يمكن للعملاء الطلب مع تنبيههم بالتأخير.'}</div>` : ''}
+      ${st.soundOn && !window.__audioUnlocked ? html`<div class="alert info" style="margin-bottom:1rem">🔔 اضغط في أي مكان على الصفحة لتفعيل التنبيه الصوتي للطلبات الجديدة.</div>` : ''}
+      <div class="kanban">${cols.map(([k, t]) => html`<div><div class="colh"><span>${t}</span><span class="badge ${k === 'PLACED' && pick(k).length ? 'solid' : ''} num">${pick(k).length}</span></div>
+        ${pick(k).length ? pick(k).map(orderCard) : html`<div class="card flat empty small">لا توجد طلبات</div>`}</div>`)}</div>`);
+  };
+  const load = async () => { orders = (await api.get('/api/merchant/orders?scope=active')).orders; render(); };
+  await load();
+  const timer = setInterval(render, 30000);
+  routeCtl.signal.addEventListener('abort', () => clearInterval(timer));
+  bind(c, {
+    accept: async (el) => {
+      const o = orders.find((x) => x.id === Number(el.dataset.id));
+      const m = modal({
+        title: `قبول الطلب #${o.code}`,
+        body: html`<p class="muted small" style="margin-bottom:.6rem">كم دقيقة يحتاج الطلب للتحضير؟</p><div class="chips" style="flex-wrap:wrap">${[5, 10, 15, 20, 30, 45, 60].map((n) => html`<button class="chip orange ${n === st.store.prep_minutes ? 'active' : ''}" data-min="${n}"><span class="num">${n}</span> دقيقة</button>`)}</div>`,
+        foot: html`<button class="btn btn-primary" id="ok">قبول وبدء التحضير</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+      });
+      let mins = [5, 10, 15, 20, 30, 45, 60].includes(st.store.prep_minutes) ? st.store.prep_minutes : 15;
+      m.el.querySelectorAll('[data-min]').forEach((b) => b.addEventListener('click', () => { mins = Number(b.dataset.min); m.el.querySelectorAll('[data-min]').forEach((x) => x.classList.toggle('active', x === b)); }));
+      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api.post(`/api/merchant/orders/${o.id}/accept`, { prepMinutes: mins }); m.close(); toast('تم قبول الطلب', 'success'); load(); }));
+    },
+    reject: async (el) => {
+      const reason = await confirmDialog({ title: 'رفض الطلب', message: 'سيتم إبلاغ العميل وإلغاء الطلب واسترداد المبلغ تلقائياً.', confirmText: 'رفض الطلب', danger: true, choices: REJECT_REASONS, input: { label: 'سبب الرفض (يظهر للعميل)', required: true } });
+      if (reason) { try { await api.post(`/api/merchant/orders/${el.dataset.id}/reject`, { reason }); toast('تم رفض الطلب'); load(); } catch (e) { errorToast(e); } }
+    },
+    ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('تم إبلاغ المندوب أن الطلب جاهز', 'success'); await load(); }),
+    rx: async (el) => { try { const url = await api.fileUrl(el.dataset.file); modal({ title: 'الوصفة الطبية', body: html`<img src="${url}" alt="الوصفة" style="width:100%;border-radius:12px">`, wide: true }); } catch (e) { errorToast(e); } },
+    print: (el) => printTicket(orders.find((x) => x.id === Number(el.dataset.id))),
+  });
+  const off = api.on((ev, d) => {
+    if (ev === 'order' && d.store_id === st.store.id) {
+      if (d.status === 'PLACED' && !orders.some((o) => o.id === d.id)) { if (st.soundOn) beep(4); toast(`🆕 طلب جديد #${d.code}`, 'orange'); }
+      load();
+    }
+  });
+  routeCtl.signal.addEventListener('abort', off);
+}
+
+function printTicket(o) {
+  modal({
+    title: `تذكرة المطبخ #${o.code}`,
+    body: html`<div class="print-area" style="font-size:1rem"><h2 class="num">#${o.code}</h2><p class="small">${fmtDateTime(o.created_at)} · ${o.customer_name}</p>${itemsHtml(o)}${o.notes ? html`<p>💬 ${o.notes}</p>` : ''}<p class="bold">${PAYMENT_AR[o.payment_method]} — ${money(o.subtotal)}</p></div>`,
+    foot: html`<button class="btn btn-primary" onclick="window.print()">🖨️ طباعة</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+}
+
+async function pageHistory() {
+  const c = shell('history', html`<div class="center"><div class="spinner"></div></div>`, 'سجل الطلبات');
+  const { orders } = await api.get('/api/merchant/orders?scope=history');
+  mount(c, html`<div class="table-wrap"><table class="table"><thead><tr><th>رقم الطلب</th><th>التاريخ</th><th>العميل</th><th>الأصناف</th><th>المبلغ</th><th>العمولة</th><th>الحالة</th></tr></thead><tbody>
+    ${orders.length ? orders.map((o) => html`<tr><td class="num bold">${o.code}</td><td class="small">${fmtDateTime(o.created_at)}</td><td>${o.customer_name}</td><td class="small">${o.items.map((i) => `${i.qty}× ${i.name}`).join('، ')}</td>
+      <td>${money(o.subtotal)}</td><td class="small muted">${money(o.commission_amount)}</td><td>${statusBadge(o.status)}${o.reject_reason || o.cancel_reason ? html`<div class="tiny muted">${o.reject_reason || o.cancel_reason}</div>` : ''}</td></tr>`) : html`<tr><td colspan="7" class="empty">لا توجد طلبات سابقة</td></tr>`}
+  </tbody></table></div>`);
+}
+
+// ---------------- Catalog ----------------
+async function pageCatalog({ query }) {
+  const c = shell('catalog', html`<div class="center"><div class="spinner"></div></div>`, 'القائمة والمنتجات');
+  const d = await api.get('/api/merchant/catalog');
+  const cat = query.cat ? Number(query.cat) : null;
+  const list = d.products.filter((p) => (cat ? p.category_id === cat : true) && p.active);
+  const archived = d.products.filter((p) => !p.active);
+  mount(c, html`
+    <div class="page-head"><div><h2>القائمة</h2><p><span class="num">${d.products.filter((p) => p.active).length}</span> منتج · <span class="num">${d.products.filter((p) => p.active && !p.in_stock).length}</span> غير متوفر</p></div>
+      <div class="row"><button class="btn btn-outline" data-act="addcat">+ تصنيف</button><button class="btn btn-primary" data-act="addprod">+ منتج جديد</button></div></div>
+    <div class="tabs"><a href="#/catalog" class="${!cat ? 'active' : ''}">الكل <span class="n">${d.products.filter((p) => p.active).length}</span></a>
+      ${d.categories.map((k) => html`<a href="#/catalog?cat=${k.id}" class="${cat === k.id ? 'active' : ''}">${k.name} <span class="n">${d.products.filter((p) => p.category_id === k.id && p.active).length}</span></a>`)}</div>
+    ${cat ? html`<div class="row" style="margin-bottom:.8rem"><button class="btn btn-sm btn-outline" data-act="editcat" data-id="${cat}">✏️ تعديل التصنيف</button><button class="btn btn-sm btn-danger" data-act="delcat" data-id="${cat}">حذف التصنيف</button></div>` : ''}
+    <div class="table-wrap"><table class="table"><thead><tr><th></th><th>المنتج</th><th>التصنيف</th><th>السعر</th><th>المخزون</th><th>متوفر</th><th></th></tr></thead><tbody>
+      ${list.length ? list.map((p) => html`<tr>
+        <td style="width:56px">${media(p.image, { emoji: '🍽️' })}<style>td .media{width:48px;height:48px;border-radius:10px}td .media .emoji{font-size:1.4rem}</style></td>
+        <td><b>${p.name}</b><div class="row wrap">${p.modifierGroups.length ? html`<span class="badge">${p.modifierGroups.length} مجموعة إضافات</span>` : ''}${p.featured ? html`<span class="badge orange">مميز</span>` : ''}${p.requires_rx ? html`<span class="badge red">℞ وصفة</span>` : ''}</div></td>
+        <td class="small">${d.categories.find((k) => k.id === p.category_id)?.name || '—'}</td><td>${money(p.price)}${p.unit_label ? html`<div class="tiny muted">/ ${p.unit_label}</div>` : ''}</td>
+        <td class="num">${p.stock_qty ?? '∞'}</td>
+        <td><label class="switch"><input type="checkbox" ${p.in_stock ? 'checked' : ''} data-stock="${p.id}"><span></span></label></td>
+        <td><div class="row"><button class="btn btn-sm btn-outline" data-act="editprod" data-id="${p.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="delprod" data-id="${p.id}" aria-label="حذف">🗑</button></div></td></tr>`)
+        : html`<tr><td colspan="7"><div class="empty"><div class="big">📋</div>لا توجد منتجات بعد — أضف أول منتج</div></td></tr>`}
+    </tbody></table></div>
+    ${archived.length ? html`<p class="small muted" style="margin-top:.8rem">📦 ${archived.length} منتج مؤرشف (محذوف مع الاحتفاظ به في الفواتير السابقة)</p>` : ''}`);
+  c.querySelectorAll('[data-stock]').forEach((sw) => sw.addEventListener('change', async () => {
+    try { await api.post(`/api/merchant/products/${sw.dataset.stock}/stock`, { in_stock: sw.checked }); toast(sw.checked ? 'المنتج متوفر الآن' : 'تم إيقاف المنتج مؤقتاً', 'success'); } catch (e) { sw.checked = !sw.checked; errorToast(e); }
+  }));
+  bind(c, {
+    addcat: () => categoryForm(),
+    editcat: (el) => categoryForm(d.categories.find((k) => k.id === Number(el.dataset.id))),
+    delcat: async (el) => { if (await confirmDialog({ title: 'حذف التصنيف', message: 'ستبقى المنتجات بدون تصنيف.', danger: true, confirmText: 'حذف' })) { await api.del(`/api/merchant/categories/${el.dataset.id}`).catch(errorToast); location.hash = '#/catalog'; } },
+    addprod: () => productForm(null, d.categories, cat),
+    editprod: (el) => productForm(d.products.find((p) => p.id === Number(el.dataset.id)), d.categories),
+    delprod: async (el) => { if (await confirmDialog({ title: 'حذف المنتج', message: 'سيتم حذف المنتج من القائمة.', danger: true, confirmText: 'حذف' })) { try { await api.del(`/api/merchant/products/${el.dataset.id}`); toast('تم الحذف'); router.run(); } catch (e) { errorToast(e); } } },
+  });
+}
+
+function categoryForm(cat = null) {
+  const m = modal({ title: cat ? 'تعديل التصنيف' : 'تصنيف جديد', body: html`<form id="cf"><div class="field"><label>اسم التصنيف</label><input class="input" name="name" required maxlength="60" value="${cat?.name || ''}"></div><div class="field"><label>الترتيب</label><input class="input" name="sort" type="number" min="0" data-type="number" value="${cat?.sort ?? 0}"></div></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+  m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#cf'); if (!f.reportValidity()) return;
+    if (cat) await api.put(`/api/merchant/categories/${cat.id}`, formData(f)); else await api.post('/api/merchant/categories', formData(f));
+    m.close(); toast('تم الحفظ', 'success'); router.run();
+  }));
+}
+
+/** Product editor shared by merchant (own store). Includes the modifier-group builder. */
+function productEditor({ product, categories, defaultCat, vertical, onSave, uploader }) {
+  const p = product || { name: '', description: '', price: '', image: '', unit_label: '', stock_qty: null, in_stock: 1, featured: 0, requires_rx: 0, category_id: defaultCat, modifierGroups: [] };
+  let image = p.image;
+  let groups = (p.modifierGroups || []).map((g) => ({ name: g.name, min_select: g.min_select, max_select: g.max_select, options: g.options.map((o) => ({ name: o.name, price_delta: o.price_delta })) }));
+  const m = modal({
+    title: product ? `تعديل: ${p.name}` : 'منتج جديد', wide: true,
+    body: html`<form id="pf"><div class="grid grid-2 stack-sm">
+      <div><div class="field"><label>اسم المنتج</label><input class="input" name="name" required minlength="2" maxlength="100" value="${p.name}"></div>
+        <div class="field"><label>الوصف</label><textarea class="input" name="description" maxlength="400">${p.description}</textarea></div>
+        <div class="grid grid-2"><div class="field"><label>السعر (ج.س)</label><input class="input" name="price" type="number" min="0" required data-type="number" value="${p.price}"></div>
+          <div class="field"><label>التصنيف</label><select class="input" name="category_id" data-type="number"><option value="">بدون</option>${categories.map((k) => html`<option value="${k.id}" ${k.id === p.category_id ? 'selected' : ''}>${k.name}</option>`)}</select></div></div>
+        <div class="grid grid-2"><div class="field"><label>الوحدة</label><input class="input" name="unit_label" maxlength="40" placeholder="كيلو، علبة، لتر..." value="${p.unit_label}"></div>
+          <div class="field"><label>كمية المخزون</label><input class="input" name="stock_qty" type="number" min="0" data-type="number" placeholder="غير محدود" value="${p.stock_qty ?? ''}"></div></div>
+        <label class="check"><input type="checkbox" name="in_stock" ${p.in_stock ? 'checked' : ''}> متوفر للطلب</label>
+        <label class="check"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''}> منتج مميز (يظهر في الواجهة)</label>
+        ${vertical === 'pharmacy' ? html`<label class="check"><input type="checkbox" name="requires_rx" ${p.requires_rx ? 'checked' : ''}> يتطلب وصفة طبية</label>` : ''}
+      </div>
+      <div><div class="field"><label>صورة المنتج</label><div id="imgprev" style="height:150px;border-radius:14px;overflow:hidden"></div>
+        <div class="row" style="margin-top:.5rem"><label class="btn btn-outline btn-sm grow"><input type="file" accept="image/*" class="sr-only" id="imgfile">📷 رفع صورة</label><button type="button" class="btn btn-sm btn-ghost" id="imgclear">إزالة</button></div>
+        <input class="input" id="imgemoji" placeholder="أو إيموجي مثل 🍔" maxlength="8" style="margin-top:.4rem" value="${String(image).startsWith('emoji:') ? image.slice(6) : ''}"></div></div>
+    </div></form>
+    <hr><div class="row between"><h4>مجموعات الإضافات والخيارات</h4><button type="button" class="btn btn-sm btn-outline" id="addgrp">+ مجموعة</button></div>
+    <p class="hint">مثال: "الحجم" (إلزامي، اختيار واحد) أو "إضافات" (اختياري، حتى 4)</p><div id="groups"></div>`,
+    foot: html`<button class="btn btn-primary" id="save">حفظ المنتج</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const prev = () => mount(m.el.querySelector('#imgprev'), media(image, { emoji: '🍽️' }));
+  prev();
+  m.el.querySelector('#imgfile').addEventListener('change', async (e) => {
+    try { const dataUrl = await fileToDataUrl(e.target.files[0], { maxDim: 1000 }); image = (await uploader(dataUrl)).url; prev(); } catch (err) { errorToast(err); }
+  });
+  m.el.querySelector('#imgclear').addEventListener('click', () => { image = ''; prev(); });
+  m.el.querySelector('#imgemoji').addEventListener('input', (e) => { const v = e.target.value.trim(); image = v ? `emoji:${v}` : image.startsWith('emoji:') ? '' : image; prev(); });
+  const gbox = m.el.querySelector('#groups');
+  const renderGroups = () => mount(gbox, html`${groups.map((g, gi) => html`<div class="card flat" style="margin-top:.6rem"><div class="grid grid-4" style="align-items:end">
+      <div class="field" style="grid-column:span 2"><label>اسم المجموعة</label><input class="input" data-g="${gi}" data-k="name" value="${g.name}"></div>
+      <div class="field"><label>الحد الأدنى</label><input class="input" type="number" min="0" data-g="${gi}" data-k="min_select" value="${g.min_select}"></div>
+      <div class="field"><label>الحد الأقصى</label><input class="input" type="number" min="1" data-g="${gi}" data-k="max_select" value="${g.max_select}"></div></div>
+      ${g.options.map((o, oi) => html`<div class="row" style="margin-bottom:.4rem"><input class="input grow" placeholder="اسم الخيار" data-g="${gi}" data-o="${oi}" data-k="name" value="${o.name}"><input class="input" style="width:130px" type="number" min="0" placeholder="+ السعر" data-g="${gi}" data-o="${oi}" data-k="price_delta" value="${o.price_delta}"><button type="button" class="icon-btn" data-delopt="${gi}:${oi}" aria-label="حذف">✕</button></div>`)}
+      <div class="row"><button type="button" class="btn btn-sm btn-ghost" data-addopt="${gi}">+ خيار</button><button type="button" class="btn btn-sm btn-danger" data-delgrp="${gi}">حذف المجموعة</button></div></div>`)}`);
+  renderGroups();
+  gbox.addEventListener('input', (e) => {
+    const t = e.target; if (t.dataset.g === undefined) return;
+    const g = groups[t.dataset.g];
+    const val = ['min_select', 'max_select', 'price_delta'].includes(t.dataset.k) ? Number(t.value) : t.value;
+    if (t.dataset.o !== undefined) g.options[t.dataset.o][t.dataset.k] = val; else g[t.dataset.k] = val;
+  });
+  gbox.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.dataset.addopt) { groups[t.dataset.addopt].options.push({ name: '', price_delta: 0 }); renderGroups(); }
+    if (t.dataset.delgrp) { groups.splice(Number(t.dataset.delgrp), 1); renderGroups(); }
+    if (t.dataset.delopt) { const [gi, oi] = t.dataset.delopt.split(':').map(Number); groups[gi].options.splice(oi, 1); renderGroups(); }
+  });
+  m.el.querySelector('#addgrp').addEventListener('click', () => { groups.push({ name: '', min_select: 0, max_select: 1, options: [{ name: '', price_delta: 0 }] }); renderGroups(); });
+  m.el.querySelector('#save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return;
+    for (const g of groups) { if (!g.name.trim() || g.options.some((o) => !o.name.trim())) throw new Error('يرجى تعبئة أسماء المجموعات والخيارات'); }
+    const b = formData(f);
+    await onSave({ ...b, image, requires_rx: !!b.requires_rx, modifierGroups: groups });
+    m.close(); toast('تم حفظ المنتج', 'success');
+  }));
+}
+
+function productForm(product, categories, defaultCat) {
+  productEditor({
+    product, categories, defaultCat, vertical: st.store.vertical,
+    uploader: (dataUrl) => api.post('/api/uploads', { dataUrl }),
+    onSave: async (b) => { if (product) await api.put(`/api/merchant/products/${product.id}`, b); else await api.post('/api/merchant/products', b); router.run(); },
+  });
+}
+
+// ---------------- Store settings ----------------
+async function pageStore() {
+  const s = st.store;
+  const c = shell('store', '', 'إعدادات المتجر');
+  let coords = { lat: s.lat, lng: s.lng };
+  let logoVal = s.logo, cover = s.cover;
+  mount(c, html`<form id="sf" class="grid grid-2 stack-sm">
+    <div class="card"><h3 style="margin-bottom:.8rem">معلومات المتجر</h3>
+      <div class="field"><label>اسم المتجر</label><input class="input" name="name" required minlength="2" maxlength="80" value="${s.name}"></div>
+      <div class="field"><label>الوصف</label><textarea class="input" name="description" maxlength="300">${s.description}</textarea></div>
+      <div class="field"><label>الوسوم (مفصولة بفاصلة)</label><input class="input" name="tags" maxlength="200" value="${s.tags}" placeholder="سوداني,فطور"></div>
+      <div class="field"><label>العنوان</label><input class="input" name="address" required minlength="3" maxlength="200" value="${s.address}"></div>
+      <div class="field"><label>رقم التواصل</label><input class="input" name="owner_contact" dir="ltr" maxlength="60" value="${s.owner_contact}"></div>
+      <div class="field"><label>الموقع على الخريطة</label><button type="button" class="btn btn-outline" id="pick">📍 تحديد الموقع</button><span class="hint" id="coords"></span></div>
+    </div>
+    <div class="col gap-lg">
+      <div class="card"><h3 style="margin-bottom:.8rem">التشغيل</h3>
+        <div class="field"><label>حالة المتجر</label><select class="input" name="op_status"><option value="open" ${s.op_status === 'open' ? 'selected' : ''}>مفتوح</option><option value="busy" ${s.op_status === 'busy' ? 'selected' : ''}>مزدحم</option><option value="closed" ${s.op_status === 'closed' ? 'selected' : ''}>مغلق</option></select></div>
+        <div class="grid grid-2"><div class="field"><label>يفتح</label><input class="input" type="time" name="open_time" value="${s.open_time}" required></div><div class="field"><label>يغلق</label><input class="input" type="time" name="close_time" value="${s.close_time}" required></div></div>
+        <p class="hint" style="margin-top:-.5rem;margin-bottom:.6rem">اجعل وقت الفتح = وقت الإغلاق للعمل 24 ساعة</p>
+        <div class="grid grid-2"><div class="field"><label>وقت التحضير الافتراضي (دقيقة)</label><input class="input" type="number" min="5" max="120" name="prep_minutes" data-type="number" value="${s.prep_minutes}"></div>
+          <div class="field"><label>الحد الأدنى للطلب (ج.س)</label><input class="input" type="number" min="0" name="min_order" data-type="number" value="${s.min_order}"></div></div>
+        <div class="field"><label>نص العرض الترويجي</label><input class="input" name="promo_text" maxlength="60" value="${s.promo_text}" placeholder="مثال: خصم 15%"></div>
+        <label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني للعملاء (يتحمل المتجر رسوم المندوب)</label>
+      </div>
+      <div class="card"><h3 style="margin-bottom:.8rem">الهوية البصرية</h3>
+        <div class="row"><div id="logoprev" style="width:64px;height:64px"></div><div class="grow"><label class="btn btn-sm btn-outline"><input type="file" accept="image/*" class="sr-only" id="logofile">رفع شعار</label> <input class="input" id="logoemoji" style="width:90px;display:inline-block" maxlength="8" placeholder="🍔" value="${isEmoji(s.logo) ? s.logo : ''}"></div></div>
+        <div id="coverprev" style="height:120px;border-radius:14px;overflow:hidden;margin-top:.8rem"></div>
+        <label class="btn btn-sm btn-outline" style="margin-top:.5rem"><input type="file" accept="image/*" class="sr-only" id="coverfile">رفع صورة الغلاف</label>
+      </div>
+      <div class="card flat"><dl class="kv"><dt>المدينة</dt><dd>${st.city?.name_ar}</dd><dt>النوع</dt><dd>${VERTICAL_AR[s.vertical]}</dd><dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? st.city?.commission_pct}</span>%</dd><dt>الحالة</dt><dd>${approvalBadge(s.approval_status)}</dd></dl></div>
+    </div>
+    <div style="grid-column:1/-1"><button class="btn btn-primary btn-lg" id="save">حفظ التغييرات</button></div>
+  </form>`);
+  const showC = () => { $('#coords').textContent = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`; };
+  const prevs = () => { mount($('#logoprev'), logo(logoVal)); $('#logoprev .logo') && ($('#logoprev .logo').style.cssText = 'width:64px;height:64px;border-radius:16px'); mount($('#coverprev'), media(cover, { emoji: logoVal && isEmoji(logoVal) ? logoVal : '🏪' })); $('#coverprev .media').style.height = '100%'; };
+  showC(); prevs();
+  $('#pick').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = r; showC(); } });
+  const up = async (file) => (await api.post('/api/uploads', { dataUrl: await fileToDataUrl(file, { maxDim: 1200 }) })).url;
+  $('#logofile').addEventListener('change', async (e) => { try { logoVal = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
+  $('#coverfile').addEventListener('change', async (e) => { try { cover = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
+  $('#logoemoji').addEventListener('input', (e) => { if (e.target.value.trim()) { logoVal = e.target.value.trim(); prevs(); } });
+  $('#sf').addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#save'), async () => {
+      const b = formData($('#sf'));
+      const r = await api.patch('/api/merchant/store', { ...b, free_delivery: !!b.free_delivery, description: b.description || '', tags: b.tags || '', promo_text: b.promo_text || '', owner_contact: b.owner_contact || '', logo: logoVal, cover: cover || '', lat: coords.lat, lng: coords.lng });
+      st.store = r.store; toast('تم حفظ إعدادات المتجر', 'success'); router.run();
+    });
+  });
+}
+
+// ---------------- Reports ----------------
+async function pageReports() {
+  const c = shell('reports', html`<div class="center"><div class="spinner"></div></div>`, 'التقارير والمبيعات');
+  const [a, s] = await Promise.all([api.get('/api/merchant/analytics'), api.get('/api/merchant/store')]);
+  const max = Math.max(1, ...a.week.map((d) => d.revenue));
+  mount(c, html`
+    <div class="grid grid-4">
+      <div class="stat accent"><span class="ico">💰</span><span class="k">مبيعات اليوم</span><span class="v">${money(a.today.revenue)}</span></div>
+      <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${a.today.orders}</span></div>
+      <div class="stat"><span class="ico">⭐</span><span class="k">التقييم</span><span class="v">${a.rating ?? '—'} <span class="small muted">(${a.ratingCount})</span></span></div>
+      <div class="stat dark"><span class="ico">🏦</span><span class="k">مستحقاتك لدى المنصة</span><span class="v">${money(s.payable)}</span></div>
+    </div>
+    <div class="grid grid-2 stack-sm" style="margin-top:1rem">
+      <div class="card"><h3>المبيعات — آخر 7 أيام</h3><div class="bars">${a.week.map((d) => html`<div class="bar"><span class="num tiny">${d.revenue ? (d.revenue / 1000).toFixed(1) + 'k' : ''}</span><i style="height:${(d.revenue / max) * 100}%"></i><span>${d.date.slice(5)}</span></div>`)}</div>
+        <p class="small muted" style="margin-top:.6rem">صافي الأسبوع بعد العمولة: <b>${money(a.week.reduce((x, d) => x + d.net, 0))}</b></p></div>
+      <div class="card"><h3 style="margin-bottom:.6rem">ملخص 7 أيام</h3><dl class="kv"><dt>إجمالي الطلبات</dt><dd class="num">${a.totals.total || 0}</dd><dt>تم توصيلها</dt><dd class="num green">${a.totals.delivered || 0}</dd><dt>مرفوضة</dt><dd class="num red">${a.totals.rejected || 0}</dd><dt>ملغاة</dt><dd class="num">${a.totals.cancelled || 0}</dd></dl>
+        <h4 style="margin:1rem 0 .5rem">الأكثر مبيعاً (30 يوم)</h4>${a.top.length ? a.top.map((t, i) => html`<div class="sum-row small"><span>${i + 1}. ${t.name}</span><span><span class="num">${t.qty}</span> قطعة · ${money(t.revenue)}</span></div>`) : html`<p class="muted small">لا توجد بيانات بعد</p>`}</div>
+    </div>`);
+}
+
+// ---------------- Documents / onboarding status ----------------
+async function pageDocuments() {
+  const d = await api.get('/api/merchant/store');
+  st.store = d.store; st.docs = d.documents;
+  const s = st.store;
+  const c = shell('documents', '', 'المستندات والتراخيص');
+  const banner = {
+    pending: html`<div class="alert warn">⏳ طلبك قيد المراجعة من فريق توصيلة. سنقوم بإشعارك فور اعتماد متجرك. يمكنك تجهيز القائمة في الأثناء.</div>`,
+    rejected: html`<div class="alert danger">✕ تم رفض الطلب: <b>${s.rejection_reason}</b><br>يرجى تصحيح المستندات وإعادة الإرسال.</div>`,
+    suspended: html`<div class="alert danger">⛔ تم إيقاف المتجر: ${s.rejection_reason || ''}. تواصل مع الإدارة.</div>`,
+    approved: html`<div class="alert ok">✓ متجرك معتمد وظاهر للعملاء.</div>`,
+  }[s.approval_status];
+  const types = [...REQUIRED[s.vertical], 'tax_id'];
+  mount(c, html`${banner}
+    <div class="grid grid-2 stack-sm" style="margin-top:1rem">${types.map((t) => {
+      const doc = st.docs.find((x) => x.doc_type === t);
+      return html`<div class="doc"><div class="thumb">📄</div><div class="grow"><b>${DOC_AR[t]}</b> ${REQUIRED[s.vertical].includes(t) ? html`<span class="badge">مطلوب</span>` : html`<span class="badge">اختياري</span>`}
+        <div class="small">${doc ? html`${doc.verify_status === 'verified' ? html`<span class="badge green">تم التحقق</span>` : doc.verify_status === 'invalid' ? html`<span class="badge red">غير صالح</span>` : html`<span class="badge amber">قيد المراجعة</span>`} ${doc.note ? html`<span class="red tiny">${doc.note}</span>` : ''}` : html`<span class="muted">لم يُرفع</span>`}</div></div>
+        ${['pending', 'rejected'].includes(s.approval_status) ? html`<label class="btn btn-sm btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" data-doc="${t}">${doc ? 'استبدال' : 'رفع'}</label>` : doc ? html`<button class="btn btn-sm btn-ghost" data-act="view" data-file="${doc.file_name}" data-mime="${doc.mime}">عرض</button>` : ''}</div>`;
+    })}</div>
+    ${['pending', 'rejected'].includes(s.approval_status) ? html`<div id="pending" class="hidden card flat" style="margin-top:1rem"><p class="small" id="pending-list"></p><button class="btn btn-primary" style="margin-top:.6rem" id="resubmit">إرسال المستندات للمراجعة</button></div>` : ''}
+    ${s.approval_status === 'pending' ? html`<p class="small muted" style="margin-top:1rem">💡 أثناء المراجعة يمكنك إعداد <a class="orange bold" href="#/catalog">القائمة والمنتجات</a> و<a class="orange bold" href="#/store">إعدادات المتجر</a>.</p>` : ''}`);
+  const staged = {};
+  c.querySelectorAll('[data-doc]').forEach((inp) => inp.addEventListener('change', async () => {
+    try {
+      staged[inp.dataset.doc] = { type: inp.dataset.doc, dataUrl: await fileToDataUrl(inp.files[0], { allowPdf: true }), name: inp.files[0].name };
+      $('#pending').classList.remove('hidden');
+      $('#pending-list').textContent = `جاهز للإرسال: ${Object.keys(staged).map((k) => DOC_AR[k]).join('، ')}`;
+    } catch (e) { errorToast(e); }
+  }));
+  $('#resubmit')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    await api.post('/api/merchant/documents', { documents: Object.values(staged) });
+    toast('تم إرسال المستندات للمراجعة', 'success'); router.run();
+  }));
+  bind(c, { view: async (el) => { try { const url = await api.fileUrl(el.dataset.file); modal({ title: 'عرض المستند', wide: true, body: el.dataset.mime === 'application/pdf' ? html`<iframe class="viewer" src="${url}" title="مستند"></iframe>` : html`<img src="${url}" alt="مستند" style="width:100%">` }); } catch (err) { errorToast(err); } } });
+}
+
+// ---------------- Auth & registration ----------------
+function pageLogin() {
+  mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">بوابة التجار</h2><p class="muted small" style="margin-bottom:1rem">للمطاعم والصيدليات والسوبر ماركت</p>
+    <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
+    <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
+    <p class="small" style="text-align:center;margin-top:1rem">شريك جديد؟ <a class="orange bold" href="#/register">سجّل متجرك الآن</a></p>
+    <div class="alert info small" style="margin-top:1rem">تجريبي (برجر هاوس): <span class="num">0922000004</span> / <span class="num">Demo@1234</span></div></div></div>`);
+  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'merchant' })); await boot(true); }); });
+}
+
+function pageRegister() {
+  let coords = null;
+  const docs = {};
+  const cities = st.meta.cities.filter((x) => x.active);
+  mount(root, html`<div class="auth-wrap" style="align-items:start"><div class="auth-card" style="width:min(100%,720px)">${brand()}<h2 style="margin:1.2rem 0 .2rem">انضم كشريك في توصيلة</h2><p class="muted small" style="margin-bottom:1rem">سجّل متجرك وارفع المستندات الرسمية، وسيقوم فريقنا بمراجعتها خلال 24 ساعة.</p>
+    <form id="rf">
+      <h4 style="margin-bottom:.5rem">1. بيانات المالك</h4>
+      <div class="grid grid-2 stack-sm"><div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}"></div></div>
+      <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
+      <h4 style="margin:.6rem 0 .5rem">2. بيانات المتجر</h4>
+      <div class="grid grid-2 stack-sm"><div class="field"><label>اسم المتجر</label><input class="input" name="sname" required minlength="2"></div>
+        <div class="field"><label>نوع النشاط</label><select class="input" name="vertical" id="vert"><option value="restaurant">مطعم</option><option value="pharmacy">صيدلية</option><option value="supermarket">سوبر ماركت</option></select></div></div>
+      <div class="grid grid-2 stack-sm"><div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number" id="city">${cities.map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div>
+        <div class="field"><label>رقم التواصل للمتجر</label><input class="input" name="contact" dir="ltr"></div></div>
+      <div class="field"><label>العنوان التفصيلي</label><input class="input" name="address" required minlength="3"></div>
+      <div class="field"><label>وصف مختصر</label><textarea class="input" name="description" maxlength="300"></textarea></div>
+      <div class="field"><label>موقع المتجر على الخريطة</label><button type="button" class="btn btn-outline" id="pick">📍 تحديد الموقع</button><span class="hint" id="coords">لم يتم التحديد</span></div>
+      <h4 style="margin:.6rem 0 .5rem">3. المستندات الرسمية</h4><div id="docs" class="col"></div>
+      <button class="btn btn-primary btn-lg btn-block" style="margin-top:1rem" id="go">إرسال طلب الانضمام</button>
+    </form><p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div></div>`);
+  const renderDocs = () => {
+    const v = $('#vert').value;
+    mount($('#docs'), html`${[...REQUIRED[v], 'tax_id'].map((t) => html`<div class="doc"><div class="thumb">${docs[t] ? '✅' : '📄'}</div><div class="grow"><b>${DOC_AR[t]}</b> ${REQUIRED[v].includes(t) ? html`<span class="badge solid">مطلوب</span>` : html`<span class="badge">اختياري</span>`}<div class="tiny muted">${docs[t]?.name || 'صورة أو PDF — حتى 5 ميجابايت'}</div></div>
+      <label class="btn btn-sm btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" data-doc="${t}">${docs[t] ? 'تغيير' : 'رفع'}</label></div>`)}`);
+    $$('#docs [data-doc]').forEach((inp) => inp.addEventListener('change', async () => {
+      try { docs[inp.dataset.doc] = { type: inp.dataset.doc, dataUrl: await fileToDataUrl(inp.files[0], { allowPdf: true }), name: inp.files[0].name }; renderDocs(); } catch (e) { errorToast(e); }
+    }));
+  };
+  renderDocs();
+  $('#vert').addEventListener('change', renderDocs);
+  $('#pick').addEventListener('click', async () => {
+    const c = st.meta.cities.find((x) => x.id === Number($('#city').value));
+    const r = await pickLocation(coords || { lat: c.lat, lng: c.lng });
+    if (r) { coords = r; $('#coords').textContent = `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`; }
+  });
+  $('#rf').addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#go'), async () => {
+      const b = formData($('#rf'));
+      if (!coords) throw new Error('يرجى تحديد موقع المتجر على الخريطة');
+      const missing = REQUIRED[b.vertical].filter((t) => !docs[t]);
+      if (missing.length) throw new Error(`يرجى رفع: ${missing.map((t) => DOC_AR[t]).join('، ')}`);
+      const r = await api.post('/api/auth/register-merchant', {
+        name: b.name, phone: b.phone, password: b.password,
+        store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
+        documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
+      });
+      api.setSession(r); toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
+    });
+  });
+}
+
+// ---------------- Boot ----------------
+const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash = '#/login'; return undefined; } return fn(ctx); };
+const router = createRouter([
+  ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
+  ['/store', authed(pageStore)], ['/reports', authed(pageReports)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
+], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
+
+document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });
+
+let booted = false;
+async function boot(fromAuth = false) {
+  st.meta ||= await api.get('/api/meta');
+  if (!api.token) {
+    if (!['#/login', '#/register'].includes(location.hash)) location.hash = '#/login';
+    if (!booted) { booted = true; router.run(); }
+    return;
+  }
+  try {
+    const d = await api.get('/api/merchant/store');
+    st.store = d.store; st.docs = d.documents; st.city = d.city;
+  } catch (e) { errorToast(e); api.setSession(null); location.hash = '#/login'; return; }
+  if (!booted) {
+    booted = true;
+    api.on((ev, d) => { if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); if (/اعتماد|إيقاف|رفض|تفعيل/.test(d.title)) api.get('/api/merchant/store').then((r) => { st.store = r.store; router.run(); }); } });
+  }
+  if (fromAuth || ['#/login', '#/register', '', '#/'].includes(location.hash)) {
+    const target = st.store.approval_status === 'approved' ? '#/orders' : '#/documents';
+    if (location.hash === target) router.run(); else location.hash = target;
+  } else router.run();
+}
+boot();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/merchant/sw.js', { scope: '/merchant/' }).catch(() => {});

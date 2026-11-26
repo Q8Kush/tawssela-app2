@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0F0F11">
+  <title>توصيلة — مطاعم، صيدليات وسوبر ماركت لحد بابك</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/shared/styles.css">
+  <style>
+    .hero { background: radial-gradient(circle at 85% 10%, rgba(255,90,0,.35), transparent 45%), var(--black); color: #fff; padding: 2.2rem 1.25rem 4.5rem; }
+    .hero h1 { color: #fff; font-size: clamp(1.7rem, 5vw, 2.6rem); margin: 1.4rem 0 .6rem; }
+    .hero p { color: #C9CAD0; max-width: 560px; }
+    .wrap { max-width: 1040px; margin: 0 auto; }
+    .portals { margin-top: -3rem; padding: 0 1.25rem 2rem; }
+    .portal { display: flex; flex-direction: column; gap: .5rem; transition: transform .15s; }
+    .portal:hover { transform: translateY(-3px); }
+    .portal .ico { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; font-size: 1.8rem; background: var(--orange-50); }
+    .portal.dark .ico { background: rgba(255,255,255,.08); }
+    code { direction: ltr; unicode-bidi: isolate; background: var(--gray-50); padding: .05rem .4rem; border-radius: 6px; font-size: .82rem; }
+    .card-dark code { background: rgba(255,255,255,.1); color: #fff; }
+  </style>
+</head>
+<body>
+  <header class="hero"><div class="wrap">
+    <div class="brand light"><span class="logo">🛵</span><span>توصيلة</span></div>
+    <h1>كل اللي تحتاجه… لحد بابك 🇸🇩</h1>
+    <p>منصة توصيل سودانية متكاملة للمطاعم والصيدليات والسوبر ماركت في 29 مدينة — أكل سوداني أصيل، وجبات سريعة، أدوية، وبقالة.</p>
+  </div></header>
+  <main class="wrap portals">
+    <div class="grid grid-4">
+      <a class="card portal" href="/customer/"><div class="ico">🛍️</div><h3>تطبيق العميل</h3><p class="small muted">اطلب من المطاعم والصيدليات والسوبر ماركت وتابع طلبك مباشرة.</p><p class="tiny muted">تجريبي: <code>0912000001</code> / <code>Demo@1234</code></p></a>
+      <a class="card portal" href="/merchant/"><div class="ico">🏪</div><h3>بوابة التجار</h3><p class="small muted">استقبل الطلبات، أدر القائمة والمخزون، وتابع المبيعات.</p><p class="tiny muted">تجريبي: <code>0922000004</code> / <code>Demo@1234</code></p></a>
+      <a class="card portal" href="/courier/"><div class="ico">🛵</div><h3>تطبيق المندوب</h3><p class="small muted">استقبل طلبات التوصيل، نفّذ الرحلات، وتابع محفظتك.</p><p class="tiny muted">تجريبي: <code>0933000001</code> / <code>Demo@1234</code></p></a>
+      <a class="card card-dark portal dark" href="/admin/"><div class="ico">🛡️</div><h3>لوحة تحكم الإدارة</h3><p class="small" style="color:#C9CAD0">تحكم كامل: المدن، التجار، المناديب، التسويات، الطلبات والصلاحيات.</p><p class="tiny" style="color:#9A9DA5">المدير العام: <code>0900000000</code> / <code>Admin@12345</code></p></a>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,105 @@
+// Double-entry ledger. Each journal's lines sum to zero (debit = +, credit = −).
+// Accounts:
+//   COURIER_CASH      (party courier)  cash the courier physically holds that belongs to the platform (asset for platform)
+//   COURIER_PAYABLE   (party courier)  earnings the platform owes the courier (liability)
+//   MERCHANT_PAYABLE  (party store)    amount the platform owes the merchant (liability)
+//   PLATFORM_REVENUE                   commission + service fee − platform-funded discounts
+//   PLATFORM_BANK / PLATFORM_CASH      platform money accounts
+import { q, tx } from '../db.js';
+import { bad } from './http.js';
+
+/** @param {{type:string, refType:string, refId:number, memo?:string, by?:number|null, lines:{account:string, partyType?:string, partyId?:number, amount:number}[]}} j */
+export function postJournal(j) {
+  const lines = j.lines.filter((l) => l.amount !== 0);
+  const sum = lines.reduce((s, l) => s + l.amount, 0);
+  if (sum !== 0) throw new Error(`Unbalanced journal (${j.type}): ${sum}`);
+  return tx(() => {
+    const r = q.run('INSERT INTO ledger_journals(type, ref_type, ref_id, memo, created_by) VALUES (?,?,?,?,?)', j.type, j.refType, j.refId, j.memo || '', j.by ?? null);
+    const id = Number(r.lastInsertRowid);
+    for (const l of lines) q.run('INSERT INTO ledger_lines(journal_id, account, party_type, party_id, amount) VALUES (?,?,?,?,?)', id, l.account, l.partyType ?? null, l.partyId ?? null, l.amount);
+    return id;
+  });
+}
+
+const bal = (account, partyType, partyId) =>
+  q.get('SELECT COALESCE(SUM(amount),0) AS b FROM ledger_lines WHERE account=? AND party_type IS ? AND party_id IS ?', account, partyType, partyId).b;
+
+/** Courier financial position. net > 0 → courier owes platform; net < 0 → platform owes courier. */
+export function courierPosition(courierId) {
+  const cashHeld = bal('COURIER_CASH', 'courier', courierId);          // debit balance
+  const earningsOwed = -bal('COURIER_PAYABLE', 'courier', courierId);  // credit balance
+  return { cashHeld, earningsOwed, net: cashHeld - earningsOwed };
+}
+
+export const merchantPayable = (storeId) => -bal('MERCHANT_PAYABLE', 'store', storeId);
+
+/** Book a delivered order. */
+export function postOrderDelivered(order) {
+  const subsidy = order.courier_fee - order.delivery_fee; // merchant-funded free delivery
+  const courierEarn = order.courier_fee + order.tip;
+  const merchantNet = order.subtotal - order.commission_amount - subsidy;
+  const platformRev = order.commission_amount + order.service_fee - order.discount;
+  const moneyIn = order.payment_method === 'cod'
+    ? { account: 'COURIER_CASH', partyType: 'courier', partyId: order.courier_id, amount: order.total }
+    : { account: 'PLATFORM_BANK', amount: order.total };
+  return postJournal({
+    type: 'order_delivered', refType: 'order', refId: order.id, memo: `طلب ${order.code}`,
+    lines: [
+      moneyIn,
+      { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: order.courier_id, amount: -courierEarn },
+      { account: 'MERCHANT_PAYABLE', partyType: 'store', partyId: order.store_id, amount: -merchantNet },
+      { account: 'PLATFORM_REVENUE', amount: -platformRev },
+    ],
+  });
+}
+
+/**
+ * Settle a courier balance.
+ * - cash_office / bank_transfer when courier owes: courier hands over `amount` of COD cash.
+ * - bank_transfer when platform owes: platform pays out `amount` of earnings.
+ * - wallet_offset: nets earnings against cash held (amount ≤ min(cash, earnings)).
+ */
+export function settleCourier({ courierId, amount, method, reference, note, by }) {
+  return tx(() => {
+    const pos = courierPosition(courierId);
+    let direction, lines;
+    if (method === 'wallet_offset') {
+      const max = Math.min(pos.cashHeld, pos.earningsOwed);
+      if (max <= 0) throw bad('لا يوجد رصيد قابل للمقاصة');
+      if (amount > max) throw bad(`الحد الأقصى للمقاصة ${max}`);
+      direction = 'offset';
+      lines = [
+        { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: courierId, amount },
+        { account: 'COURIER_CASH', partyType: 'courier', partyId: courierId, amount: -amount },
+      ];
+    } else if (pos.net > 0) {
+      if (amount > pos.cashHeld) throw bad(`المبلغ يتجاوز النقد المستحق على المندوب (${pos.cashHeld})`);
+      direction = 'courier_to_platform';
+      lines = [
+        { account: method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK', amount },
+        { account: 'COURIER_CASH', partyType: 'courier', partyId: courierId, amount: -amount },
+      ];
+    } else if (pos.net < 0) {
+      if (method === 'cash_office' || method === 'bank_transfer') {
+        if (amount > pos.earningsOwed) throw bad(`المبلغ يتجاوز مستحقات المندوب (${pos.earningsOwed})`);
+      }
+      direction = 'platform_to_courier';
+      lines = [
+        { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: courierId, amount },
+        { account: method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK', amount: -amount },
+      ];
+    } else {
+      throw bad('رصيد المندوب متوازن ولا يحتاج إلى تسوية');
+    }
+    const journalId = postJournal({ type: 'courier_settlement', refType: 'courier', refId: courierId, memo: note || '', by, lines });
+    const after = courierPosition(courierId);
+    const r = q.run(`INSERT INTO settlements(courier_id, amount, direction, method, reference, note, journal_id, balance_before, balance_after, settled_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`, courierId, amount, direction, method, reference || '', note || '', journalId, pos.net, after.net, by);
+    const settlementId = Number(r.lastInsertRowid);
+    // When both legs are fully cleared, mark every outstanding trip as settled by this settlement.
+    if (after.cashHeld === 0 && after.earningsOwed === 0) {
+      q.run("UPDATE orders SET settlement_id=? WHERE courier_id=? AND status='DELIVERED' AND settlement_id IS NULL", settlementId, courierId);
+    }
+    return { settlementId, before: pos, after };
+  });
+}

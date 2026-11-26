@@ -1,0 +1,229 @@
+// Merchant partner endpoints: store ops, order queue, catalog CRUD, analytics, document resubmission.
+import { q, tx } from '../db.js';
+import { bad, notFound, forbidden } from '../lib/http.js';
+import { v, parse, parsePartial } from '../lib/validate.js';
+import { requireRole, audit } from '../lib/auth.js';
+import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, STATUS_AR, ACTIVE } from '../lib/orders.js';
+import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
+import { merchantPayable } from '../lib/ledger.js';
+import { publish } from '../lib/events.js';
+
+const guard = requireRole('merchant');
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function myStore(user) {
+  const s = q.get('SELECT * FROM stores WHERE owner_id = ?', user.id);
+  if (!s) throw notFound('لا يوجد متجر مرتبط بهذا الحساب');
+  return s;
+}
+function approvedStore(user) {
+  const s = myStore(user);
+  if (s.approval_status !== 'approved') throw forbidden('متجرك غير مفعل بعد');
+  return s;
+}
+function myOrder(store, id) {
+  const o = getOrder(Number(id));
+  if (!o || o.store_id !== store.id) throw notFound('الطلب غير موجود');
+  return o;
+}
+function myProduct(store, id) {
+  const p = q.get('SELECT * FROM products WHERE id = ? AND store_id = ?', Number(id), store.id);
+  if (!p) throw notFound('المنتج غير موجود');
+  return p;
+}
+function myCategory(store, id) {
+  const c = q.get('SELECT * FROM categories WHERE id = ? AND store_id = ?', Number(id), store.id);
+  if (!c) throw notFound('التصنيف غير موجود');
+  return c;
+}
+
+const storeShape = {
+  name: v.str({ min: 2, max: 80 }), description: v.str({ max: 300, optional: true }), address: v.str({ min: 3, max: 200 }),
+  logo: v.str({ max: 300, optional: true }), cover: v.str({ max: 300, optional: true }), tags: v.str({ max: 200, optional: true }),
+  op_status: v.oneOf(['open', 'busy', 'closed']), open_time: v.str({ pattern: HHMM }), close_time: v.str({ pattern: HHMM }),
+  prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }), free_delivery: v.bool(),
+  promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }),
+  lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
+};
+const productShape = {
+  category_id: v.int({ min: 1, optional: true }), name: v.str({ min: 2, max: 100 }), description: v.str({ max: 400, optional: true }),
+  price: v.int({ min: 0, max: 10_000_000 }), image: v.str({ max: 300, optional: true }), unit_label: v.str({ max: 40, optional: true }),
+  stock_qty: v.int({ min: 0, max: 1_000_000, optional: true }), in_stock: v.bool(), featured: v.bool({ optional: true }),
+  requires_rx: v.bool({ optional: true }), active: v.bool({ optional: true }), sort: v.int({ min: 0, max: 10000, optional: true }),
+};
+const groupsShape = v.arr(v.obj({
+  name: v.str({ min: 1, max: 60 }), min_select: v.int({ min: 0, max: 20 }), max_select: v.int({ min: 1, max: 20 }),
+  options: v.arr(v.obj({ name: v.str({ min: 1, max: 60 }), price_delta: v.int({ min: 0, max: 1_000_000 }), active: v.bool({ optional: true }) }), { min: 1, max: 30 }),
+}), { max: 10 });
+
+const b2i = (b) => (b === null || b === undefined ? null : b ? 1 : 0);
+
+export function saveProduct(store, b, id = null) {
+  if (b.category_id) myCategory(store, b.category_id);
+  const vals = [b.category_id ?? null, b.name, b.description || '', b.price, b.image || '', b.unit_label || '', b.stock_qty ?? null,
+    b.stock_qty === 0 ? 0 : b2i(b.in_stock), b2i(b.featured) ?? 0, b2i(b.requires_rx) ?? 0, b2i(b.active) ?? 1, b.sort ?? 0];
+  if (id) {
+    q.run(`UPDATE products SET category_id=?, name=?, description=?, price=?, image=?, unit_label=?, stock_qty=?, in_stock=?, featured=?, requires_rx=?, active=?, sort=? WHERE id=?`, ...vals, id);
+    return id;
+  }
+  return Number(q.run(`INSERT INTO products(category_id, name, description, price, image, unit_label, stock_qty, in_stock, featured, requires_rx, active, sort, store_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, ...vals, store.id).lastInsertRowid);
+}
+
+export function replaceModifiers(productId, groups) {
+  tx(() => {
+    q.run('DELETE FROM modifier_groups WHERE product_id = ?', productId);
+    groups.forEach((g, gi) => {
+      if (g.min_select > g.max_select) throw bad(`"${g.name}": الحد الأدنى أكبر من الحد الأقصى`);
+      if (g.min_select > g.options.length) throw bad(`"${g.name}": عدد الخيارات أقل من الحد الأدنى`);
+      const gid = Number(q.run('INSERT INTO modifier_groups(product_id, name, min_select, max_select, sort) VALUES (?,?,?,?,?)', productId, g.name, g.min_select, g.max_select, gi).lastInsertRowid);
+      for (const o of g.options) q.run('INSERT INTO modifier_options(group_id, name, price_delta, active) VALUES (?,?,?,?)', gid, o.name, o.price_delta, o.active === false ? 0 : 1);
+    });
+  });
+}
+
+export function catalogOf(storeId) {
+  const categories = q.all('SELECT * FROM categories WHERE store_id = ? ORDER BY sort, id', storeId);
+  const products = q.all('SELECT * FROM products WHERE store_id = ? ORDER BY sort, id', storeId);
+  const groups = q.all('SELECT g.* FROM modifier_groups g JOIN products p ON p.id = g.product_id WHERE p.store_id = ? ORDER BY g.sort', storeId);
+  const opts = q.all('SELECT o.* FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id JOIN products p ON p.id = g.product_id WHERE p.store_id = ?', storeId);
+  for (const p of products) p.modifierGroups = groups.filter((g) => g.product_id === p.id).map((g) => ({ ...g, options: opts.filter((o) => o.group_id === g.id) }));
+  return { categories, products };
+}
+
+export function registerMerchant(r) {
+  r.get('/api/merchant/store', guard, ({ user }) => {
+    const s = myStore(user);
+    return {
+      store: s,
+      city: q.get('SELECT id, name_ar, commission_pct, min_order FROM cities WHERE id = ?', s.city_id),
+      documents: q.all('SELECT id, doc_type, file_name, mime, original_name, verify_status, note, uploaded_at FROM store_documents WHERE store_id = ?', s.id),
+      payable: merchantPayable(s.id),
+    };
+  });
+
+  r.patch('/api/merchant/store', guard, ({ user, body }) => {
+    const s = myStore(user);
+    const b = parsePartial(storeShape, body);
+    if (s.approval_status === 'suspended' && b.op_status && b.op_status !== 'closed') throw forbidden('المتجر موقوف من الإدارة');
+    if ('free_delivery' in b) b.free_delivery = b.free_delivery ? 1 : 0;
+    const cols = Object.keys(b);
+    q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
+    if (b.op_status) publish('admin', 'store', { id: s.id, op_status: b.op_status });
+    return { store: q.get('SELECT * FROM stores WHERE id = ?', s.id) };
+  });
+
+  r.post('/api/merchant/documents', guard, ({ user, body }) => {
+    const s = myStore(user);
+    if (!['pending', 'rejected'].includes(s.approval_status)) throw bad('لا يمكن تعديل المستندات بعد اعتماد المتجر، تواصل مع الإدارة');
+    const b = parse({ documents: v.arr(v.obj({ type: v.oneOf(DOC_TYPES), dataUrl: v.str({ max: 8_000_000 }), name: v.str({ max: 120, optional: true }) }), { min: 1, max: 6 }) }, body);
+    tx(() => {
+      saveStoreDocuments(s.id, s.vertical, b.documents, { partial: true });
+      q.run("UPDATE stores SET approval_status = 'pending', rejection_reason = NULL WHERE id = ?", s.id);
+    });
+    audit(user, 'merchant.resubmitted', 'store', s.id, {});
+    notifyAdmins('تاجر أعاد رفع المستندات', `${s.name} بانتظار المراجعة`, '#/merchants');
+    return { ok: true };
+  });
+
+  // ---- Orders ----
+  r.get('/api/merchant/orders', guard, ({ user, query }) => {
+    const s = myStore(user);
+    const active = query.scope !== 'history';
+    const rows = q.all(`SELECT o.*, u.name AS customer_name, u.phone AS customer_phone, c.name AS courier_name, c.phone AS courier_phone
+      FROM orders o JOIN users u ON u.id = o.customer_id LEFT JOIN users c ON c.id = o.courier_id
+      WHERE o.store_id = ? AND o.status ${active ? 'IN' : 'NOT IN'} (${ACTIVE.map(() => '?').join(',')}) ORDER BY o.id DESC LIMIT 200`, s.id, ...ACTIVE);
+    const items = rows.length ? q.all(`SELECT * FROM order_items WHERE order_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((o) => o.id)) : [];
+    return { orders: rows.map((o) => ({ ...o, status_ar: STATUS_AR[o.status], items: items.filter((i) => i.order_id === o.id).map((i) => ({ ...i, modifiers: JSON.parse(i.modifiers) })) })) };
+  });
+  r.get('/api/merchant/orders/:id', guard, ({ user, params }) => {
+    const s = myStore(user);
+    return { order: orderDetail(myOrder(s, params.id).id) };
+  });
+  r.post('/api/merchant/orders/:id/accept', guard, ({ user, params, body }) => {
+    const s = approvedStore(user);
+    const b = parse({ prepMinutes: v.int({ min: 5, max: 120 }) }, body);
+    return { order: merchantAccept(myOrder(s, params.id), user, b.prepMinutes) };
+  });
+  r.post('/api/merchant/orders/:id/reject', guard, ({ user, params, body }) => {
+    const s = approvedStore(user);
+    const b = parse({ reason: v.str({ min: 2, max: 200 }) }, body);
+    return { order: merchantReject(myOrder(s, params.id), user, b.reason) };
+  });
+  r.post('/api/merchant/orders/:id/ready', guard, ({ user, params }) => {
+    const s = approvedStore(user);
+    return { order: merchantReady(myOrder(s, params.id), user) };
+  });
+
+  // ---- Catalog ----
+  r.get('/api/merchant/catalog', guard, ({ user }) => catalogOf(myStore(user).id));
+
+  r.post('/api/merchant/categories', guard, ({ user, body }) => {
+    const s = myStore(user);
+    const b = parse({ name: v.str({ min: 1, max: 60 }), sort: v.int({ min: 0, max: 1000, optional: true }) }, body);
+    const id = Number(q.run('INSERT INTO categories(store_id, name, sort) VALUES (?,?,?)', s.id, b.name, b.sort ?? 0).lastInsertRowid);
+    return { category: q.get('SELECT * FROM categories WHERE id = ?', id) };
+  });
+  r.put('/api/merchant/categories/:id', guard, ({ user, params, body }) => {
+    const s = myStore(user);
+    const c = myCategory(s, params.id);
+    const b = parse({ name: v.str({ min: 1, max: 60 }), sort: v.int({ min: 0, max: 1000, optional: true }) }, body);
+    q.run('UPDATE categories SET name = ?, sort = COALESCE(?, sort) WHERE id = ?', b.name, b.sort, c.id);
+    return { category: q.get('SELECT * FROM categories WHERE id = ?', c.id) };
+  });
+  r.delete('/api/merchant/categories/:id', guard, ({ user, params }) => {
+    const s = myStore(user);
+    const c = myCategory(s, params.id);
+    q.run('DELETE FROM categories WHERE id = ?', c.id);
+    return { ok: true };
+  });
+
+  r.post('/api/merchant/products', guard, ({ user, body }) => {
+    const s = myStore(user);
+    const b = parse(productShape, body);
+    const id = saveProduct(s, b);
+    if (body.modifierGroups) replaceModifiers(id, groupsShape(body.modifierGroups, 'modifierGroups'));
+    return { product: q.get('SELECT * FROM products WHERE id = ?', id) };
+  });
+  r.put('/api/merchant/products/:id', guard, ({ user, params, body }) => {
+    const s = myStore(user);
+    const p = myProduct(s, params.id);
+    const b = parse(productShape, body);
+    saveProduct(s, b, p.id);
+    if (body.modifierGroups) replaceModifiers(p.id, groupsShape(body.modifierGroups, 'modifierGroups'));
+    return { product: q.get('SELECT * FROM products WHERE id = ?', p.id) };
+  });
+  r.post('/api/merchant/products/:id/stock', guard, ({ user, params, body }) => {
+    const s = myStore(user);
+    const p = myProduct(s, params.id);
+    const b = parse({ in_stock: v.bool(), stock_qty: v.int({ min: 0, max: 1_000_000, optional: true }) }, body);
+    const qty = 'stock_qty' in body ? b.stock_qty : p.stock_qty;
+    const inStock = b.in_stock && qty !== 0 ? 1 : 0;
+    q.run('UPDATE products SET in_stock = ?, stock_qty = ? WHERE id = ?', inStock, qty, p.id);
+    return { product: q.get('SELECT * FROM products WHERE id = ?', p.id) };
+  });
+  r.delete('/api/merchant/products/:id', guard, ({ user, params }) => {
+    const s = myStore(user);
+    const p = myProduct(s, params.id);
+    // Products referenced by past orders are archived (soft delete) to keep receipts intact.
+    if (q.get('SELECT 1 FROM order_items WHERE product_id = ?', p.id)) q.run('UPDATE products SET active = 0 WHERE id = ?', p.id);
+    else q.run('DELETE FROM products WHERE id = ?', p.id);
+    return { ok: true };
+  });
+
+  // ---- Analytics ----
+  r.get('/api/merchant/analytics', guard, ({ user }) => {
+    const s = myStore(user);
+    const day = (offset) => q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal),0) AS revenue, COALESCE(SUM(subtotal - commission_amount - (courier_fee - delivery_fee)),0) AS net
+      FROM orders WHERE store_id = ? AND status = 'DELIVERED' AND date(created_at) = date('now', ?)`, s.id, `-${offset} day`);
+    const series = Array.from({ length: 7 }, (_, i) => ({ date: q.get("SELECT date('now', ?) AS d", `-${6 - i} day`).d, ...day(6 - i) }));
+    const totals = q.get(`SELECT
+      SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+      SUM(CASE WHEN status='REJECTED' THEN 1 ELSE 0 END) AS rejected,
+      SUM(CASE WHEN status='CANCELLED' THEN 1 ELSE 0 END) AS cancelled,
+      COUNT(*) AS total FROM orders WHERE store_id = ? AND created_at >= datetime('now','-7 day')`, s.id);
+    const top = q.all(`SELECT i.name, SUM(i.qty) AS qty, SUM(i.line_total) AS revenue FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.store_id = ? AND o.status = 'DELIVERED' AND o.created_at >= datetime('now','-30 day') GROUP BY i.name ORDER BY qty DESC LIMIT 5`, s.id);
+    return { today: day(0), week: series, totals, top, rating: s.rating_count ? Math.round((s.rating_sum / s.rating_count) * 10) / 10 : null, ratingCount: s.rating_count };
+  });
+}

@@ -1,0 +1,686 @@
+// Super Admin Command Center — full platform control with granular RBAC enforced in UI (and server-side).
+import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
+  createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS } from '/shared/ui.js';
+import { createApi } from '/shared/api.js';
+
+const api = createApi('admin');
+const root = $('#root');
+const st = { me: null, meta: null, badges: {}, collapsed: localStorage.getItem('tw_a_col') === '1' };
+let routeCtl = new AbortController();
+const can = (p) => st.me?.permissions.includes(p);
+const isGM = () => st.me?.role === 'super_admin';
+const cityName = (id) => st.meta.cities.find((c) => c.id === id)?.name_ar || '—';
+const visibleCities = () => st.meta.cities.filter((c) => isGM() || !st.me.cityIds.length || st.me.cityIds.includes(c.id));
+const PERM_AR = {
+  'cities.view': 'عرض المدن', 'cities.manage': 'إدارة المدن والتسعير', 'merchants.view': 'عرض التجار', 'merchants.approve': 'اعتماد/رفض التجار والتراخيص',
+  'couriers.view': 'عرض المناديب', 'couriers.approve': 'اعتماد/رفض المناديب', 'finance.view': 'عرض المحافظ المالية', 'finance.settle': 'تنفيذ التسويات المالية',
+  'orders.view': 'عرض الطلبات والعملاء', 'orders.intervene': 'إلغاء/إعادة تعيين الطلبات', 'content.view': 'عرض المحتوى والعروض', 'content.manage': 'إدارة الواجهة والعروض والمنتجات والإعدادات',
+};
+const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_transfer: 'تحويل بنكي / بنكك', wallet_offset: 'مقاصة من المحفظة' };
+
+// ---------------- Shell ----------------
+const NAV = [
+  ['الرئيسية', [['overview', '📊', 'نظرة عامة', null]]],
+  ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view']]],
+  ['المالية', [['finance', '💰', 'تسويات المناديب', 'finance.view', 'codLocked'], ['settlements', '📒', 'سجل التسويات', 'finance.view'], ['payables', '🏦', 'مستحقات التجار', 'finance.view']]],
+  ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
+  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage']]],
+];
+function shell(active, title, actions = '') {
+  mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
+    <aside class="sidebar">${brand(true)}
+      ${NAV.map(([g, items]) => {
+        const vis = items.filter(([, , , perm]) => !perm || can(perm));
+        return vis.length ? html`<div class="grp">${g}</div>${vis.map(([k, i, t, , badge]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}" title="${t}"><span class="i">${i}</span><span class="lbl">${t}</span>${badge && st.badges[badge] ? html`<span class="cnt num" data-badge="${badge}">${st.badges[badge]}</span>` : ''}</a>`)}` : '';
+      })}
+      <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
+        <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
+    </aside>
+    <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
+      <h1 class="grow">${title}</h1>${actions}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
+  bindActions(root, {
+    logout: () => { api.setSession(null); st.me = null; location.hash = '#/login'; },
+    menu: () => $('#shell').classList.toggle('open'),
+    collapse: () => { st.collapsed = !st.collapsed; localStorage.setItem('tw_a_col', st.collapsed ? '1' : '0'); $('#shell').classList.toggle('collapsed', st.collapsed); },
+  }, { signal: routeCtl.signal });
+  $('#shell').addEventListener('click', (e) => { if (e.target.id === 'shell') e.target.classList.remove('open'); });
+  return $('#content');
+}
+const bind = (el, acts) => bindActions(el, acts, { signal: routeCtl.signal });
+const denied = (c) => mount(c, html`<div class="empty"><div class="big">🔒</div><h3>لا تملك صلاحية الوصول لهذه الصفحة</h3></div>`);
+async function refreshBadges() {
+  try {
+    st.badges = await api.get('/api/admin/badges');
+    for (const [k, v] of Object.entries(st.badges)) {
+      const el = document.querySelector(`[data-badge="${k}"]`);
+      if (el) { el.textContent = v; el.classList.toggle('hidden', !v); }
+    }
+  } catch { /* ignore */ }
+}
+const cityFilter = (sel, name = 'cityId') => html`<select class="input" name="${name}"><option value="">كل المدن</option>${visibleCities().map((c) => html`<option value="${c.id}" ${String(sel) === String(c.id) ? 'selected' : ''}>${c.name_ar}</option>`)}</select>`;
+const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''))).toString();
+function wireFilters(c, base, query) {
+  const f = c.querySelector('.filters');
+  if (!f) return;
+  const go = () => { const d = Object.fromEntries([...f.querySelectorAll('[name]')].map((i) => [i.name, i.value])); location.hash = `${base}?${qs({ ...query, ...d })}`; };
+  f.querySelectorAll('select').forEach((s) => s.addEventListener('change', go));
+  f.querySelector('input[name=q]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  f.querySelector('[data-go]')?.addEventListener('click', go);
+}
+async function viewFile(name, mime, title = 'عرض المستند') {
+  try {
+    const url = await api.fileUrl(name);
+    modal({ title, wide: true, body: mime === 'application/pdf' || /\.pdf$/.test(name) ? html`<iframe class="viewer" src="${url}" title="${title}"></iframe>` : html`<img src="${url}" alt="${title}" style="max-width:100%;margin:auto;border-radius:12px">`,
+      foot: html`<a class="btn btn-outline" href="${url}" download="${name}">⬇️ تنزيل</a><button class="btn btn-ghost" data-close>إغلاق</button>` });
+  } catch (e) { errorToast(e); }
+}
+
+// ---------------- Overview ----------------
+async function pageOverview({ query }) {
+  const c = shell('overview', 'نظرة عامة على المنصة', html`<select class="input" style="width:auto;min-height:38px" id="ovcity"><option value="">كل المدن</option>${visibleCities().map((x) => html`<option value="${x.id}" ${query.cityId === String(x.id) ? 'selected' : ''}>${x.name_ar}</option>`)}</select>`);
+  $('#ovcity').addEventListener('change', (e) => { location.hash = `#/overview?${qs({ cityId: e.target.value })}`; });
+  const d = await api.get(`/api/admin/overview?${qs({ cityId: query.cityId })}`);
+  const max = Math.max(1, ...d.week.map((w) => w.gmv));
+  const vt = Object.fromEntries(d.byVertical.map((v) => [v.vertical, v]));
+  const vmax = Math.max(1, ...d.byVertical.map((v) => v.gmv));
+  mount(c, html`
+    <div class="grid grid-4">
+      <div class="stat accent"><span class="ico">💰</span><span class="k">إجمالي قيمة الطلبات اليوم (GMV)</span><span class="v">${money(d.today.gmv)}</span></div>
+      <div class="stat dark"><span class="ico">🏦</span><span class="k">إيراد المنصة اليوم</span><span class="v">${money(d.today.revenue)}</span></div>
+      <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
+      <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
+      <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
+      <div class="stat"><span class="ico">⏱️</span><span class="k">متوسط زمن التوصيل (7 أيام)</span><span class="v">${d.sla.avgMinutes ?? '—'} <span class="small muted">دقيقة</span></span></div>
+      <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
+      <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
+    </div>
+    ${st.badges.merchants || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
+      ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
+      ${st.badges.couriers && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=pending">🛵 <b class="num">${st.badges.couriers}</b> مندوب بانتظار الاعتماد ←</a>` : ''}
+      ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
+    <div class="grid grid-2 stack-sm" style="margin-top:1rem">
+      <div class="card"><h3>GMV — آخر 7 أيام</h3><div class="bars">${d.week.map((w) => html`<div class="bar"><span class="tiny num">${w.gmv ? (w.gmv / 1000).toFixed(0) + 'k' : ''}</span><i style="height:${(w.gmv / max) * 100}%"></i><span>${w.date.slice(5)}</span></div>`)}</div>
+        <p class="small muted">عدد الطلبات: ${d.week.map((w) => w.orders).join(' · ')}</p></div>
+      <div class="card"><h3 style="margin-bottom:.8rem">حسب القطاع (30 يوم)</h3>
+        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => html`<div style="margin-bottom:.8rem"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${vt[k]?.orders || 0}</span> طلب · ${money(vt[k]?.gmv || 0)}</span></div><div class="progress" style="margin-top:.3rem"><i style="width:${((vt[k]?.gmv || 0) / vmax) * 100}%;${k === 'pharmacy' ? 'background:var(--black)' : ''}"></i></div></div>`)}
+        <hr><div class="grid grid-2"><div><div class="tiny muted">متاجر معتمدة</div><b class="num">${d.counts.stores}</b></div><div><div class="tiny muted">مناديب معتمدون</div><b class="num">${d.counts.couriers}</b></div><div><div class="tiny muted">العملاء</div><b class="num">${d.counts.customers}</b></div><div><div class="tiny muted">مدن مفعلة</div><b class="num">${d.counts.activeCities}</b> / 29</div></div></div>
+    </div>
+    <div class="card" style="margin-top:1rem"><h3 style="margin-bottom:.6rem">أفضل المتاجر (30 يوم)</h3>${d.topStores.length ? d.topStores.map((s, i) => html`<div class="sum-row"><span>${i + 1}. ${s.logo} ${s.name}</span><span><span class="num">${s.orders}</span> طلب · <b>${money(s.gmv)}</b></span></div>`) : html`<p class="muted small">لا توجد بيانات</p>`}</div>`);
+}
+
+// ---------------- Cities ----------------
+async function pageCities() {
+  const c = shell('cities', 'المدن والمناطق — 29 مدينة سودانية');
+  if (!can('cities.view')) return denied(c);
+  const { cities } = await api.get('/api/admin/cities');
+  const active = cities.filter((x) => x.active).length;
+  mount(c, html`<div class="page-head"><div><h2>المدن</h2><p><span class="num">${active}</span> مدينة مفعلة من <span class="num">${cities.length}</span> — تفعيل المدينة يسمح للعملاء والتجار والمناديب بالعمل فيها.</p></div></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>المدينة</th><th>مفعلة</th><th>رسوم أساسية</th><th>لكل كم</th><th>الحد الأدنى</th><th>العمولة</th><th>سقف النقد</th><th>متاجر</th><th>مناديب (متصل)</th><th>الطلبات (اليوم)</th><th></th></tr></thead><tbody>
+    ${cities.map((x) => html`<tr><td class="num muted">${x.sort}</td><td><b>${x.name_ar}</b><div class="tiny muted">${x.name_en}</div></td>
+      <td><label class="switch"><input type="checkbox" data-toggle="${x.id}" ${x.active ? 'checked' : ''} ${can('cities.manage') ? '' : 'disabled'}><span></span></label></td>
+      <td>${money(x.base_fee)}</td><td>${money(x.per_km)}</td><td>${money(x.min_order)}</td><td class="num">${x.commission_pct}%</td><td>${money(x.cod_cap)}</td>
+      <td class="num">${x.stores_count}</td><td class="num">${x.couriers_count} <span class="green">(${x.online_couriers})</span></td><td class="num">${x.orders_count} <span class="orange">(${x.orders_today})</span></td>
+      <td>${can('cities.manage') ? html`<button class="btn btn-sm btn-outline" data-act="edit" data-id="${x.id}">تعديل التسعير</button>` : ''}</td></tr>`)}</tbody></table></div>`);
+  c.querySelectorAll('[data-toggle]').forEach((sw) => sw.addEventListener('change', async () => {
+    try { await api.patch(`/api/admin/cities/${sw.dataset.toggle}`, { active: sw.checked }); toast(sw.checked ? 'تم تفعيل المدينة' : 'تم إيقاف المدينة', 'success'); st.meta = await api.get('/api/meta'); } catch (e) { sw.checked = !sw.checked; errorToast(e); }
+  }));
+  bind(c, {
+    edit: (el) => {
+      const x = cities.find((k) => k.id === Number(el.dataset.id));
+      const m = modal({ title: `إعدادات ${x.name_ar}`, body: html`<form id="cf" class="grid grid-2">
+        ${[['base_fee', 'رسوم التوصيل الأساسية (ج.س)'], ['per_km', 'السعر لكل كيلومتر (بعد أول 2 كم)'], ['min_order', 'الحد الأدنى للطلب (ج.س)'], ['commission_pct', 'عمولة المنصة %'], ['cod_cap', 'سقف النقد للمندوب (ج.س)']].map(([k, t]) => html`<div class="field"><label>${t}</label><input class="input" type="number" step="${k === 'commission_pct' ? '0.5' : '50'}" min="0" name="${k}" data-type="number" value="${x[k]}" required></div>`)}
+        <label class="check" style="grid-column:1/-1"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> المدينة مفعلة</label></form>
+        <p class="hint">رسوم التوصيل = الأساسية + (سعر الكيلو × المسافة الزائدة عن 2 كم)، مقربة لأقرب 50.</p>`,
+      foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => { const f = m.el.querySelector('#cf'); if (!f.reportValidity()) return; await api.patch(`/api/admin/cities/${x.id}`, formData(f)); m.close(); toast('تم الحفظ', 'success'); router.run(); }));
+    },
+  });
+}
+
+// ---------------- Merchants ----------------
+async function pageMerchants({ query }) {
+  const c = shell('merchants', 'اعتماد التجار والتحقق من التراخيص');
+  if (!can('merchants.view')) return denied(c);
+  const status = query.status ?? 'pending';
+  const d = await api.get(`/api/admin/merchants?${qs({ ...query, status })}`);
+  const tabs = [['pending', 'قيد المراجعة'], ['approved', 'معتمد'], ['rejected', 'مرفوض'], ['suspended', 'موقوف'], ['', 'الكل']];
+  mount(c, html`
+    <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/merchants?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+    <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف…" value="${query.q || ''}">
+      <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المالك</th><th>المدينة</th><th>المستندات</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+      ${d.merchants.length ? d.merchants.map((s) => html`<tr class="click" data-act="open" data-id="${s.id}"><td><div class="row">${logo(s.logo)}<style>td .logo{width:38px;height:38px;border-radius:10px}</style><b>${s.name}</b></div></td><td>${VERTICAL_AR[s.vertical]}</td>
+        <td>${s.owner_name}<div class="tiny muted num">${s.owner_phone}</div></td><td>${s.city_name}</td><td><span class="badge ${s.docs_verified === s.docs_count && s.docs_count ? 'green' : 'amber'}"><span class="num">${s.docs_verified}/${s.docs_count}</span> موثّق</span></td>
+        <td>${approvalBadge(s.approval_status)}</td><td class="small muted">${fmtDay(s.created_at)}</td></tr>`) : html`<tr><td colspan="7"><div class="empty">لا يوجد تجار في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/merchants', { status });
+  bind(c, { open: (el) => merchantDrawer(Number(el.dataset.id)) });
+  if (query.open) merchantDrawer(Number(query.open));
+}
+
+async function merchantDrawer(id) {
+  const dr = drawer({ title: 'ملف التاجر', body: html`<div class="center"><div class="spinner"></div></div>` });
+  const render = async () => {
+    const d = await api.get(`/api/admin/merchants/${id}`);
+    const s = d.store;
+    const canAct = can('merchants.approve');
+    const allVerified = d.requiredDocs.every((t) => d.documents.some((x) => x.doc_type === t && x.verify_status === 'verified'));
+    dr.setBody(html`
+      <div class="card"><div class="row">${logo(s.logo)}<style>.drawer-panel .card .logo{width:56px;height:56px;border-radius:14px}</style><div class="grow"><h2>${s.name}</h2><div class="row wrap">${approvalBadge(s.approval_status)}<span class="badge">${VERTICAL_AR[s.vertical]}</span>${s.featured ? html`<span class="badge orange">مميز</span>` : ''}</div></div></div>
+        ${s.rejection_reason ? html`<div class="alert danger small" style="margin-top:.6rem">السبب: ${s.rejection_reason}</div>` : ''}
+        <dl class="kv" style="margin-top:.8rem"><dt>المالك</dt><dd>${d.owner.name}</dd><dt>الهاتف</dt><dd class="num">${d.owner.phone}</dd><dt>تواصل المتجر</dt><dd class="num">${s.owner_contact || '—'}</dd>
+          <dt>المدينة</dt><dd>${d.city.name_ar}</dd><dt>العنوان</dt><dd>${s.address}</dd>
+          <dt>الموقع</dt><dd><a class="orange bold" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=17/${s.lat}/${s.lng}">📍 <span class="num">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span></a></dd>
+          <dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? d.city.commission_pct}</span>% ${s.commission_pct === null ? html`<span class="tiny muted">(افتراضي المدينة)</span>` : html`<span class="tiny orange">(مخصصة)</span>`}</dd>
+          <dt>الطلبات</dt><dd><span class="num">${d.stats.orders}</span> · ${money(d.stats.gmv)}</dd><dt>مستحقات التاجر</dt><dd>${money(d.payable)}</dd><dt>تاريخ التسجيل</dt><dd>${fmtDateTime(s.created_at)}</dd></dl></div>
+      <h3 style="margin:1rem 0 .6rem">📄 المستندات والتراخيص الحكومية</h3>
+      <div class="col">${['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'].filter((t) => d.requiredDocs.includes(t) || d.documents.some((x) => x.doc_type === t)).map((t) => {
+        const doc = d.documents.find((x) => x.doc_type === t);
+        return html`<div class="doc"><div class="thumb" ${doc ? raw(`data-act="file" data-file="${doc.file_name}" data-mime="${doc.mime}"`) : ''}>${doc ? (doc.mime === 'application/pdf' ? '📕' : '🖼️') : '❔'}</div>
+          <div class="grow"><b>${DOC_AR[t]}</b> ${d.requiredDocs.includes(t) ? html`<span class="badge">مطلوب</span>` : ''}
+            <div class="small">${doc ? html`${doc.verify_status === 'verified' ? html`<span class="badge green">✓ تم التحقق</span>` : doc.verify_status === 'invalid' ? html`<span class="badge red">✕ غير صالح</span>` : html`<span class="badge amber">بانتظار التحقق</span>`} <span class="tiny muted">${doc.original_name}</span>${doc.note ? html`<div class="tiny red">${doc.note}</div>` : ''}` : html`<span class="red">لم يُرفع</span>`}</div></div>
+          ${doc ? html`<div class="col gap-xs"><button class="btn btn-sm btn-outline" data-act="file" data-file="${doc.file_name}" data-mime="${doc.mime}">👁 عرض</button>
+            ${canAct ? html`<div class="row gap-xs"><button class="btn btn-sm ${doc.verify_status === 'verified' ? 'btn-success' : 'btn-ghost'}" data-act="verify" data-doc="${doc.id}" title="صالح">✓</button><button class="btn btn-sm ${doc.verify_status === 'invalid' ? 'btn-danger' : 'btn-ghost'}" data-act="invalid" data-doc="${doc.id}" title="غير صالح">✕</button></div>` : ''}</div>` : ''}</div>`;
+      })}</div>
+      ${canAct ? html`<h3 style="margin:1rem 0 .6rem">⚙️ تعديل بيانات المتجر</h3><form id="mf" class="card grid grid-2">
+        <div class="field"><label>الاسم</label><input class="input" name="name" value="${s.name}" required minlength="2"></div>
+        <div class="field"><label>عمولة مخصصة % (فارغ = المدينة)</label><input class="input" name="commission_pct" type="number" step="0.5" min="0" max="60" data-type="number" value="${s.commission_pct ?? ''}"></div>
+        <div class="field"><label>العنوان</label><input class="input" name="address" value="${s.address}" required minlength="3"></div>
+        <div class="field"><label>حالة التشغيل</label><select class="input" name="op_status">${[['open', 'مفتوح'], ['busy', 'مزدحم'], ['closed', 'مغلق']].map(([k, v]) => html`<option value="${k}" ${s.op_status === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+        <div class="field"><label>نص العرض</label><input class="input" name="promo_text" maxlength="60" value="${s.promo_text}"></div>
+        <div class="field"><label>الوسوم</label><input class="input" name="tags" maxlength="200" value="${s.tags}"></div>
+        <label class="check"><input type="checkbox" name="featured" ${s.featured ? 'checked' : ''}> متجر مميز</label><label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني</label>
+        <div style="grid-column:1/-1" class="row"><button class="btn btn-dark btn-sm" data-act="save" type="button">حفظ التعديلات</button>${can('content.view') ? html`<a class="btn btn-sm btn-outline" href="#/products?storeId=${s.id}">📦 القائمة والمنتجات</a>` : ''}</div></form>` : ''}`);
+    dr.setFoot(canAct ? html`
+      ${['pending', 'rejected'].includes(s.approval_status) ? html`<button class="btn btn-primary" data-act="approve" ${allVerified ? '' : 'disabled title="تحقق من جميع المستندات المطلوبة أولاً"'}>✓ اعتماد ونشر المتجر</button>` : ''}
+      ${s.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض الطلب</button>` : ''}
+      ${s.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف المتجر</button>` : ''}
+      ${s.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
+      ${!allVerified && ['pending', 'rejected'].includes(s.approval_status) ? html`<span class="small muted">تحقق من جميع المستندات المطلوبة لتفعيل زر الاعتماد</span>` : ''}` : html`<span class="small muted">🔒 عرض فقط — لا تملك صلاحية الاعتماد</span>`);
+  };
+  await render();
+  const act = (path, msg, body) => busy(null, async () => { await api.post(`/api/admin/merchants/${id}/${path}`, body); toast(msg, 'success'); await render(); refreshBadges(); router.run(); });
+  bindActions(dr.el, {
+    file: (el) => viewFile(el.dataset.file, el.dataset.mime),
+    verify: (el) => busy(el, async () => { await api.post(`/api/admin/merchants/${id}/documents/${el.dataset.doc}`, { status: 'verified' }); await render(); }),
+    invalid: async (el) => { const note = await confirmDialog({ title: 'مستند غير صالح', message: 'سيظهر السبب للتاجر.', confirmText: 'تأكيد', danger: true, choices: ['صورة غير واضحة', 'المستند منتهي الصلاحية', 'الاسم غير مطابق', 'مستند غير صحيح'], input: { label: 'الملاحظة', required: true } }); if (note) { await api.post(`/api/admin/merchants/${id}/documents/${el.dataset.doc}`, { status: 'invalid', note }).catch(errorToast); render(); } },
+    approve: () => act('approve', 'تم اعتماد المتجر ونشره للعملاء'),
+    reject: async () => { const reason = await confirmDialog({ title: 'رفض طلب الانضمام', message: 'السبب إلزامي وسيظهر للتاجر.', confirmText: 'رفض', danger: true, choices: ['مستندات غير واضحة', 'السجل التجاري منتهي', 'ترخيص الصيدلة غير موجود', 'بيانات غير مكتملة'], input: { label: 'سبب الرفض', required: true, min: 3 } }); if (reason) act('reject', 'تم رفض الطلب', { reason }); },
+    suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
+    reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),
+    save: (el) => busy(el, async () => { const f = dr.el.querySelector('#mf'); if (!f.reportValidity()) return; const b = formData(f); await api.patch(`/api/admin/merchants/${id}`, { ...b, featured: !!b.featured, free_delivery: !!b.free_delivery, promo_text: b.promo_text || '', tags: b.tags || '' }); toast('تم الحفظ', 'success'); await render(); }),
+  });
+}
+
+// ---------------- Couriers ----------------
+async function pageCouriers({ query }) {
+  const c = shell('couriers', 'اعتماد المناديب');
+  if (!can('couriers.view')) return denied(c);
+  const status = query.status ?? 'pending';
+  const d = await api.get(`/api/admin/couriers?${qs({ ...query, status })}`);
+  const tabs = [['pending', 'قيد المراجعة'], ['approved', 'معتمد / نشط'], ['rejected', 'مرفوض'], ['suspended', 'موقوف'], ['', 'الكل']];
+  mount(c, html`
+    <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/couriers?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+    <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف أو اللوحة…" value="${query.q || ''}">${cityFilter(query.cityId)}<select class="input" name="online"><option value="">الكل</option><option value="1" ${query.online === '1' ? 'selected' : ''}>المتصلون فقط</option></select><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>المركبة</th><th>الحالة</th><th>متصل</th><th>الرحلات</th><th>الرصيد الصافي</th><th>التسجيل</th></tr></thead><tbody>
+      ${d.couriers.length ? d.couriers.map((k) => html`<tr class="click" data-act="open" data-id="${k.user_id}"><td><b>${k.name}</b><div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${VEHICLE_AR[k.vehicle_type]} <span class="tiny muted">${k.plate}</span></td>
+        <td>${approvalBadge(k.approval_status)}</td><td>${k.online ? html`<span class="badge green">● متصل</span>` : html`<span class="badge">غير متصل</span>`}</td><td class="num">${k.trips}</td>
+        <td>${k.position.net > 0 ? html`<span class="indicator owes">عليه ${money(k.position.net)}</span>` : k.position.net < 0 ? html`<span class="indicator owed">له ${money(-k.position.net)}</span>` : html`<span class="indicator even">متوازن</span>`}</td><td class="small muted">${fmtDay(k.created_at)}</td></tr>`)
+      : html`<tr><td colspan="8"><div class="empty">لا يوجد مناديب في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/couriers', { status });
+  bind(c, { open: (el) => courierDrawer(Number(el.dataset.id)) });
+}
+
+async function courierDrawer(id) {
+  const dr = drawer({ title: 'ملف المندوب', body: html`<div class="center"><div class="spinner"></div></div>` });
+  const render = async () => {
+    const { courier: k } = await api.get(`/api/admin/couriers/${id}`);
+    const canAct = can('couriers.approve');
+    let photo = '';
+    if (k.photo) { try { photo = await api.fileUrl(k.photo); } catch { photo = ''; } }
+    dr.setBody(html`<div class="card"><div class="row"><div class="media" style="width:72px;height:72px;border-radius:50%">${photo ? html`<img src="${photo}" alt="الصورة الشخصية">` : html`<span class="emoji">🛵</span>`}</div>
+      <div class="grow"><h2>${k.name}</h2><div class="row wrap">${approvalBadge(k.approval_status)}${k.online ? html`<span class="badge green">● متصل</span>` : ''}</div></div></div>
+      ${k.rejection_reason ? html`<div class="alert danger small" style="margin-top:.6rem">السبب: ${k.rejection_reason}</div>` : ''}
+      <dl class="kv" style="margin-top:.8rem"><dt>الهاتف</dt><dd class="num">${k.phone}</dd><dt>المدينة</dt><dd>${k.city}</dd><dt>المركبة</dt><dd>${VEHICLE_AR[k.vehicle_type]}</dd><dt>رقم اللوحة</dt><dd>${k.plate || '—'}</dd>
+        <dt>التقييم</dt><dd>${k.rating_count ? `${(k.rating_sum / k.rating_count).toFixed(1)} ⭐ (${k.rating_count})` : '—'}</dd><dt>النقد بحوزته</dt><dd>${money(k.position.cashHeld)}</dd><dt>أرباحه المستحقة</dt><dd>${money(k.position.earningsOwed)}</dd><dt>التسجيل</dt><dd>${fmtDateTime(k.created_at)}</dd></dl></div>
+      <h3 style="margin:1rem 0 .6rem">📄 المستندات</h3><div class="col">
+        ${[['id_doc', '🪪 الهوية الوطنية'], ['license_doc', '📄 رخصة القيادة'], ['photo', '🤳 الصورة الشخصية']].map(([f, t]) => html`<div class="doc"><div class="thumb">${k[f] ? '📎' : '❔'}</div><div class="grow"><b>${t}</b><div class="small muted">${k[f] ? 'مرفوع' : f === 'license_doc' && k.vehicle_type === 'bicycle' ? 'غير مطلوب للدراجة الهوائية' : 'غير مرفوع'}</div></div>${k[f] ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${k[f]}">👁 عرض</button>` : ''}</div>`)}</div>`);
+    dr.setFoot(canAct ? html`${['pending', 'rejected'].includes(k.approval_status) ? html`<button class="btn btn-primary" data-act="approve">✓ اعتماد وتفعيل الحساب</button>` : ''}
+      ${k.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض / طلب إعادة رفع</button>` : ''}
+      ${k.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف</button>` : ''}${k.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
+      ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/finance?settle=${k.user_id}">💰 المحفظة</a>` : ''}` : html`<span class="small muted">🔒 عرض فقط</span>`);
+  };
+  await render();
+  const act = (path, msg, body) => busy(null, async () => { await api.post(`/api/admin/couriers/${id}/${path}`, body); toast(msg, 'success'); await render(); refreshBadges(); router.run(); });
+  bindActions(dr.el, {
+    file: (el) => viewFile(el.dataset.file, ''),
+    approve: () => act('approve', 'تم تفعيل حساب المندوب'),
+    reject: async () => { const reason = await confirmDialog({ title: 'رفض / طلب إعادة الرفع', message: 'السبب سيظهر للمندوب ليصحح المستندات.', confirmText: 'إرسال', danger: true, choices: ['صورة الهوية غير واضحة', 'رخصة القيادة منتهية', 'الصورة الشخصية غير واضحة', 'رقم اللوحة غير مطابق'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('reject', 'تم إرسال طلب إعادة الرفع', { reason }); },
+    suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المندوب', message: 'سيتم فصله فوراً من استقبال الطلبات.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم الإيقاف', { reason }); },
+    reactivate: () => act('reactivate', 'تم إعادة التفعيل'),
+  });
+}
+
+// ---------------- Finance ----------------
+async function pageFinance({ query }) {
+  const c = shell('finance', 'تسويات المناديب والمحافظ');
+  if (!can('finance.view')) return denied(c);
+  const d = await api.get(`/api/admin/finance/couriers?${qs({ cityId: query.cityId, q: query.q, filter: query.filter })}`);
+  const t = d.totals;
+  mount(c, html`
+    <div class="grid grid-4">
+      <div class="stat accent"><span class="k">مستحق على المناديب (نقد)</span><span class="v">${money(t.couriersOwe)}</span></div>
+      <div class="stat dark"><span class="k">مستحق للمناديب (أرباح)</span><span class="v">${money(t.platformOwes)}</span></div>
+      <div class="stat"><span class="k">إجمالي النقد لدى المناديب</span><span class="v">${money(t.cashHeld)}</span></div>
+      <div class="stat"><span class="k">مناديب تجاوزوا سقف النقد</span><span class="v num ${t.locked ? 'red' : ''}">${t.locked}</span></div></div>
+    <div class="filters" style="margin-top:1rem"><div class="seg">${[['', 'الكل'], ['owes', 'عليهم للمنصة'], ['owed', 'لهم عند المنصة'], ['locked', '🔒 موقوفون نقدياً']].map(([k, v]) => html`<button class="${(query.filter || '') === k ? 'active' : ''}" data-act="flt" data-v="${k}">${v}</button>`)}</div>
+      <input class="input search" name="q" placeholder="بحث…" value="${query.q || ''}">${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>نقد محصّل (التزام)</th><th>أرباح المندوب</th><th>صافي المركز</th><th>سقف النقد</th><th>رحلات غير مسوّاة</th><th></th></tr></thead><tbody>
+      ${d.couriers.length ? d.couriers.map((k) => html`<tr><td><b>${k.name}</b><div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${money(k.cashHeld)}</td><td>${money(k.earningsOwed)}</td>
+        <td>${k.net > 0 ? html`<span class="indicator owes">▲ المندوب مدين للمنصة ${money(k.net)}</span>` : k.net < 0 ? html`<span class="indicator owed">▼ المنصة مدينة للمندوب ${money(-k.net)}</span>` : html`<span class="indicator even">متوازن</span>`}</td>
+        <td>${k.codLocked ? html`<span class="badge red">🔒 تجاوز ${money(k.cod_cap)}</span>` : html`<span class="small muted">${Math.round((k.cashHeld / Math.max(1, k.cod_cap)) * 100)}% من ${money(k.cod_cap)}</span>`}</td>
+        <td class="num">${k.unsettled_trips}</td><td><button class="btn btn-sm ${k.net !== 0 ? 'btn-primary' : 'btn-outline'}" data-act="settle" data-id="${k.user_id}">${can('finance.settle') && k.net !== 0 ? 'تسوية الرصيد' : 'التفاصيل'}</button></td></tr>`)
+      : html`<tr><td colspan="8"><div class="empty">لا توجد نتائج</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/finance', { filter: query.filter });
+  bind(c, { flt: (el) => { location.hash = `#/finance?${qs({ ...query, filter: el.dataset.v, settle: '' })}`; }, settle: (el) => settleModal(Number(el.dataset.id)) });
+  if (query.settle) settleModal(Number(query.settle));
+}
+
+async function settleModal(courierId) {
+  const d = await api.get(`/api/admin/finance/couriers/${courierId}`);
+  const p = d.position;
+  const owes = p.net > 0;
+  const canSettle = can('finance.settle') && (p.cashHeld > 0 || p.earningsOwed > 0);
+  const offsetMax = Math.min(p.cashHeld, p.earningsOwed);
+  const m = modal({
+    title: `تسوية رصيد: ${d.courier.name}`, wide: true,
+    body: html`<div class="grid grid-3">
+        <div class="stat"><span class="k">💵 نقد محصّل لدى المندوب</span><span class="v" style="font-size:1.2rem">${money(p.cashHeld)}</span></div>
+        <div class="stat"><span class="k">💰 أرباح مستحقة للمندوب</span><span class="v" style="font-size:1.2rem">${money(p.earningsOwed)}</span></div>
+        <div class="stat ${owes ? 'accent' : 'dark'}"><span class="k">${owes ? 'المندوب مدين للمنصة' : p.net < 0 ? 'المنصة مدينة للمندوب' : 'متوازن'}</span><span class="v" style="font-size:1.2rem">${money(Math.abs(p.net))}</span></div></div>
+      ${d.codLocked ? html`<div class="alert danger" style="margin-top:.8rem">🔒 تجاوز سقف النقد (${moneyText(d.codCap)}) — الطلبات النقدية موقوفة له حتى التسوية.</div>` : ''}
+      <h4 style="margin:1rem 0 .5rem">الرحلات غير المسوّاة (<span class="num">${d.trips.length}</span>)</h4>
+      <div class="table-wrap" style="max-height:220px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th><th>المتجر</th><th>الدفع</th><th>نقد محصّل</th><th>أرباح</th><th>التاريخ</th></tr></thead><tbody>
+        ${d.trips.length ? d.trips.map((t) => html`<tr><td class="num">${t.code}</td><td>${t.store_name}</td><td>${PAYMENT_AR[t.payment_method]}</td><td>${money(t.cash_collected)}</td><td class="green">${money(t.earning)}</td><td class="small muted">${fmtDateTime(t.delivered_at)}</td></tr>`) : html`<tr><td colspan="6" class="empty small">لا توجد رحلات غير مسوّاة</td></tr>`}</tbody></table></div>
+      ${canSettle ? html`<h4 style="margin:1rem 0 .5rem">تنفيذ التسوية</h4><form id="sf" class="grid grid-2">
+        <div class="field"><label>طريقة التسوية</label><select class="input" name="method" id="smethod">
+          <option value="cash_office">${owes ? 'تسليم نقدي بالمكتب (المندوب يدفع)' : 'دفع نقدي بالمكتب (المنصة تدفع)'}</option><option value="bank_transfer">${owes ? 'تحويل بنكك من المندوب' : 'تحويل بنكك للمندوب'}</option>
+          ${offsetMax > 0 ? html`<option value="wallet_offset">مقاصة: خصم الأرباح من النقد (حتى ${moneyText(offsetMax)})</option>` : ''}</select></div>
+        <div class="field"><label>المبلغ (ج.س)</label><input class="input" type="number" min="1" name="amount" id="samount" data-type="number" required value="${owes ? p.cashHeld : -p.net}"></div>
+        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60" placeholder="إلزامي للتحويل البنكي"></div>
+        <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div></form>` : html`<p class="small muted" style="margin-top:.8rem">${can('finance.settle') ? 'لا يوجد رصيد للتسوية.' : '🔒 لا تملك صلاحية تنفيذ التسويات (finance.settle).'}</p>`}
+      <h4 style="margin:1rem 0 .5rem">سجل تسويات المندوب</h4>${d.settlements.length ? d.settlements.map((s) => html`<div class="sum-row small"><span>${fmtDateTime(s.created_at)} · ${METHOD_AR[s.method]} · ${s.reference || '—'} · ${s.settled_by_name}</span><b>${money(s.amount)}</b></div>`) : html`<p class="small muted">لا توجد تسويات سابقة</p>`}`,
+    foot: canSettle ? html`<button class="btn btn-primary" id="sgo">تنفيذ التسوية</button><button class="btn btn-ghost" data-close>إغلاق</button>` : html`<button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+  const sm = m.el.querySelector('#smethod'), sa = m.el.querySelector('#samount');
+  sm?.addEventListener('change', () => { sa.value = sm.value === 'wallet_offset' ? offsetMax : owes ? p.cashHeld : -p.net; });
+  m.el.querySelector('#sgo')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#sf'); if (!f.reportValidity()) return;
+    const b = formData(f);
+    const ok = await confirmDialog({ title: 'تأكيد التسوية', message: `سيتم تسجيل ${moneyText(b.amount)} — ${METHOD_AR[b.method]}. لا يمكن التراجع عن القيد (سجل غير قابل للتعديل).`, confirmText: 'تأكيد' });
+    if (!ok) return;
+    const r = await api.post(`/api/admin/finance/couriers/${courierId}/settle`, b);
+    m.close(); toast('تمت التسوية وتسجيل القيد', 'success'); refreshBadges();
+    receiptModal(r.settlement.id);
+    router.run();
+  }));
+}
+
+async function receiptModal(id) {
+  const { settlement: s, lines } = await api.get(`/api/admin/finance/settlements/${id}`);
+  const ACC = { COURIER_CASH: 'نقد لدى المندوب', COURIER_PAYABLE: 'مستحقات المندوب', PLATFORM_CASH: 'صندوق المنصة', PLATFORM_BANK: 'حساب المنصة البنكي' };
+  modal({
+    title: `إيصال تسوية #${s.id}`,
+    body: html`<div class="print-area">${brand()}<p class="tiny muted" style="margin:.4rem 0">إيصال تسوية مالية — سجل غير قابل للتعديل</p><hr>
+      <dl class="kv"><dt>رقم التسوية</dt><dd class="num">#${s.id}</dd><dt>التاريخ</dt><dd>${fmtDateTime(s.created_at)}</dd><dt>المندوب</dt><dd>${s.courier_name} — <span class="num">${s.courier_phone}</span></dd>
+        <dt>الاتجاه</dt><dd>${{ courier_to_platform: 'من المندوب إلى المنصة', platform_to_courier: 'من المنصة إلى المندوب', offset: 'مقاصة' }[s.direction]}</dd><dt>الطريقة</dt><dd>${METHOD_AR[s.method]}</dd><dt>المرجع</dt><dd class="num">${s.reference || '—'}</dd>
+        <dt>المبلغ</dt><dd><b style="font-size:1.2rem">${money(s.amount)}</b></dd><dt>الرصيد قبل / بعد</dt><dd>${money(s.balance_before)} ← ${money(s.balance_after)}</dd><dt>نفّذها</dt><dd>${s.settled_by_name}</dd>${s.note ? html`<dt>ملاحظة</dt><dd>${s.note}</dd>` : ''}</dl>
+      <h4 style="margin:.8rem 0 .4rem">القيد المحاسبي</h4><table class="table"><thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead><tbody>${lines.map((l) => html`<tr><td>${ACC[l.account] || l.account}</td><td>${l.amount > 0 ? money(l.amount) : ''}</td><td>${l.amount < 0 ? money(-l.amount) : ''}</td></tr>`)}</tbody></table></div>`,
+    foot: html`<button class="btn btn-primary" onclick="window.print()">🖨️ طباعة / PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+}
+
+async function pageSettlements({ query }) {
+  const c = shell('settlements', 'سجل التسويات المالية');
+  if (!can('finance.view')) return denied(c);
+  const { settlements } = await api.get(`/api/admin/finance/settlements?${qs({ method: query.method })}`);
+  const rows = settlements.map((s) => [s.id, s.created_at, s.courier_name, s.courier_phone, s.city_name, s.direction, s.method, s.amount, s.reference, s.settled_by_name]);
+  mount(c, html`<div class="filters"><select class="input" name="method"><option value="">كل الطرق</option>${Object.entries(METHOD_AR).map(([k, v]) => html`<option value="${k}" ${query.method === k ? 'selected' : ''}>${v}</option>`)}</select><span class="grow"></span><button class="btn btn-outline btn-sm" data-act="csv">⬇️ تصدير CSV</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>التاريخ</th><th>المندوب</th><th>المدينة</th><th>الاتجاه</th><th>الطريقة</th><th>المبلغ</th><th>المرجع</th><th>بواسطة</th><th></th></tr></thead><tbody>
+      ${settlements.length ? settlements.map((s) => html`<tr><td class="num">${s.id}</td><td class="small">${fmtDateTime(s.created_at)}</td><td><b>${s.courier_name}</b></td><td>${s.city_name}</td>
+        <td>${s.direction === 'courier_to_platform' ? html`<span class="indicator owes">من المندوب</span>` : s.direction === 'platform_to_courier' ? html`<span class="indicator owed">للمندوب</span>` : html`<span class="indicator even">مقاصة</span>`}</td>
+        <td class="small">${METHOD_AR[s.method]}</td><td><b>${money(s.amount)}</b></td><td class="num small">${s.reference || '—'}</td><td class="small">${s.settled_by_name}</td><td><button class="btn btn-sm btn-ghost" data-act="rcpt" data-id="${s.id}">🧾 إيصال</button></td></tr>`) : html`<tr><td colspan="10"><div class="empty">لا توجد تسويات</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/settlements', {});
+  bind(c, {
+    rcpt: (el) => receiptModal(Number(el.dataset.id)),
+    csv: () => {
+      const head = ['id', 'date', 'courier', 'phone', 'city', 'direction', 'method', 'amount', 'reference', 'settled_by'];
+      const csv = '﻿' + [head, ...rows].map((r) => r.map((x) => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `settlements-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    },
+  });
+}
+
+async function pagePayables() {
+  const c = shell('payables', 'مستحقات التجار');
+  if (!can('finance.view')) return denied(c);
+  const { merchants } = await api.get('/api/admin/finance/merchants');
+  mount(c, html`<p class="muted small" style="margin-bottom:1rem">صافي مستحقات التجار من الطلبات المسلّمة (قيمة المنتجات − العمولة − دعم التوصيل المجاني).</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المدينة</th><th>المستحق</th></tr></thead><tbody>
+    ${merchants.length ? merchants.map((s) => html`<tr><td><b>${s.logo} ${s.name}</b></td><td>${VERTICAL_AR[s.vertical]}</td><td>${s.city_name}</td><td><b>${money(s.payable)}</b></td></tr>`) : html`<tr><td colspan="4"><div class="empty">لا توجد مستحقات</div></td></tr>`}</tbody></table></div>`);
+}
+
+// ---------------- Orders ----------------
+async function pageOrders({ query }) {
+  const c = shell('orders', 'الطلبات والعمليات المباشرة');
+  if (!can('orders.view')) return denied(c);
+  const scope = query.scope ?? 'live';
+  const load = async () => {
+    const { orders } = await api.get(`/api/admin/orders?${qs({ ...query, scope })}`);
+    mount(c, html`<div class="tabs"><a href="#/orders?${qs({ ...query, scope: 'live' })}" class="${scope === 'live' ? 'active' : ''}">🔴 المباشرة</a><a href="#/orders?${qs({ ...query, scope: 'all' })}" class="${scope === 'all' ? 'active' : ''}">كل الطلبات</a></div>
+      <div class="filters"><input class="input search" name="q" placeholder="رقم الطلب، العميل، المتجر…" value="${query.q || ''}"><select class="input" name="status"><option value="">كل الحالات</option>${Object.entries(STATUS).map(([k, [v]]) => html`<option value="${k}" ${query.status === k ? 'selected' : ''}>${v}</option>`)}</select>
+        <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>الطلب</th><th>المتجر</th><th>العميل</th><th>المندوب</th><th>المدينة</th><th>الإجمالي</th><th>الحالة</th><th>العمر</th></tr></thead><tbody>
+        ${orders.length ? orders.map((o) => html`<tr class="click" data-act="open" data-id="${o.id}"><td class="num bold">${o.code}</td><td>${o.logo} ${o.store_name}</td><td>${o.customer_name}<div class="tiny muted num">${o.customer_phone}</div></td>
+          <td>${o.courier_name || html`<span class="muted small">${['PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? '🔎 بانتظار مندوب' : '—'}</span>`}</td><td>${o.city_name}</td><td>${money(o.total)}<div class="tiny muted">${PAYMENT_AR[o.payment_method]}</div></td>
+          <td>${statusBadge(o.status)}</td><td class="small ${scope === 'live' && o.age_min > 45 ? 'red bold' : 'muted'}">${scope === 'live' ? `${o.age_min} د` : fmtDateTime(o.created_at)}</td></tr>`) : html`<tr><td colspan="8"><div class="empty">${scope === 'live' ? 'لا توجد طلبات نشطة حالياً ✨' : 'لا توجد نتائج'}</div></td></tr>`}</tbody></table></div>`);
+    wireFilters(c, '#/orders', { scope });
+  };
+  await load();
+  bind(c, { open: (el) => orderDrawer(Number(el.dataset.id)) });
+  const off = api.on((ev) => { if (ev === 'order') debounced(); });
+  const debounced = debounce(load, 600);
+  routeCtl.signal.addEventListener('abort', off);
+}
+
+async function orderDrawer(id) {
+  const dr = drawer({ title: 'تفاصيل الطلب', body: html`<div class="center"><div class="spinner"></div></div>` });
+  const render = async () => {
+    const { order: o } = await api.get(`/api/admin/orders/${id}`);
+    const live = !['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status);
+    dr.setBody(html`<div class="card"><div class="row between"><h2 class="num">#${o.code}</h2>${statusBadge(o.status)}</div><p class="small muted">${fmtDateTime(o.created_at)} · ${PAYMENT_AR[o.payment_method]}${o.payment_ref ? ` (${o.payment_ref})` : ''}</p>
+      <dl class="kv" style="margin-top:.8rem"><dt>المتجر</dt><dd>${o.store.name}</dd><dt>العميل</dt><dd>${o.customer.name} — <span class="num">${o.customer.phone}</span></dd><dt>العنوان</dt><dd>${o.address_label} — ${o.address_details}</dd>
+        <dt>المندوب</dt><dd>${o.courier ? html`${o.courier.name} — <span class="num">${o.courier.phone}</span> ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">في المتجر</span>` : ''}` : '—'}</dd><dt>المسافة</dt><dd><span class="num">${o.distance_km}</span> كم</dd>
+        ${o.reject_reason || o.cancel_reason ? html`<dt>السبب</dt><dd class="red">${o.reject_reason || o.cancel_reason}</dd>` : ''}</dl></div>
+      <div class="card" style="margin-top:.8rem"><h4>الأصناف</h4>${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((x) => x.name).join('، ')})</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
+        <hr><div class="sum-row small"><span>التوصيل (للعميل / للمندوب)</span><span>${money(o.delivery_fee)} / ${money(o.courier_fee)}</span></div><div class="sum-row small"><span>الخدمة</span><span>${money(o.service_fee)}</span></div>
+        <div class="sum-row small"><span>الخصم ${o.promo_code ? `(${o.promo_code})` : ''}</span><span>−${money(o.discount)}</span></div><div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>
+        <div class="sum-row small"><span>العمولة (<span class="num">${o.commission_pct}</span>%)</span><span>${money(o.commission_amount)}</span></div><div class="sum-row total"><span>الإجمالي</span><span>${money(o.total)}</span></div>
+        ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${o.rx_file}">℞ عرض الوصفة</button>` : ''}</div>
+      <div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.6rem">سجل الحالة (Audit)</h4><ul class="timeline">${o.events.map((e) => html`<li class="done"><span class="dot">✓</span><b>${STATUS[e.to_status]?.[0] || e.to_status}</b> <span class="tiny muted">${fmtDateTime(e.created_at)} · ${{ customer: 'العميل', merchant: 'المتجر', courier: 'المندوب', staff: 'موظف', super_admin: 'المدير العام' }[e.actor_role]}</span>${e.note ? html`<div class="tiny muted">${e.note}</div>` : ''}</li>`)}</ul></div>`);
+    dr.setFoot(can('orders.intervene') && live ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>${['PLACED', 'PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reassign">إعادة تعيين المندوب</button>` : ''}` : html`<span class="small muted">${live ? '🔒 عرض فقط' : 'الطلب مكتمل'}</span>`);
+  };
+  await render();
+  bindActions(dr.el, {
+    file: (el) => viewFile(el.dataset.file, ''),
+    cancel: async () => { const reason = await confirmDialog({ title: 'إلغاء إداري', message: 'سيتم إبلاغ العميل والمتجر والمندوب، واسترداد المخزون.', confirmText: 'إلغاء الطلب', danger: true, choices: ['طلب العميل عبر الدعم', 'لا يوجد مندوب متاح', 'مشكلة في المتجر', 'اشتباه احتيال'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) { try { await api.post(`/api/admin/orders/${id}/cancel`, { reason }); toast('تم إلغاء الطلب', 'success'); render(); } catch (e) { errorToast(e); } } },
+    reassign: async () => {
+      const { couriers } = await api.get(`/api/admin/orders/${id}/couriers`);
+      const m = modal({ title: 'إعادة تعيين المندوب', body: html`<div class="col"><label class="pay-opt"><input type="radio" name="c" value="" checked><span class="grow"><b>إعادة الطلب لقائمة التوزيع</b><div class="tiny muted">يظهر لجميع المناديب المتصلين</div></span></label>
+        ${couriers.map((k) => html`<label class="pay-opt"><input type="radio" name="c" value="${k.user_id}"><span class="grow"><b>${k.name}</b> ${k.online ? html`<span class="badge green">متصل</span>` : html`<span class="badge">غير متصل</span>`}<div class="tiny muted">${VEHICLE_AR[k.vehicle_type]} · مهام نشطة: <span class="num">${k.active_orders}</span></div></span></label>`)}</div>`,
+      foot: html`<button class="btn btn-primary" id="ok">تأكيد</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => { const v = m.el.querySelector('[name=c]:checked').value; await api.post(`/api/admin/orders/${id}/reassign`, { courierId: v ? Number(v) : null }); m.close(); toast('تمت إعادة التعيين', 'success'); render(); }));
+    },
+  });
+}
+
+// ---------------- Customers ----------------
+async function pageCustomers({ query }) {
+  const c = shell('customers', 'العملاء');
+  if (!can('orders.view')) return denied(c);
+  const { customers } = await api.get(`/api/admin/customers?${qs({ q: query.q })}`);
+  mount(c, html`<div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف…" value="${query.q || ''}"><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>العميل</th><th>المدينة</th><th>الطلبات</th><th>الإنفاق</th><th>التسجيل</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${customers.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}</div></td><td>${u.city_name || '—'}</td><td class="num">${u.orders_count}</td><td>${money(u.spent)}</td><td class="small muted">${fmtDay(u.created_at)}</td>
+      <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}</td>
+      <td>${can('orders.intervene') ? html`<button class="btn btn-sm ${u.status === 'active' ? 'btn-danger' : 'btn-success'}" data-act="toggle" data-id="${u.id}" data-s="${u.status === 'active' ? 'suspended' : 'active'}">${u.status === 'active' ? 'إيقاف' : 'تفعيل'}</button>` : ''}</td></tr>`)}</tbody></table></div>`);
+  wireFilters(c, '#/customers', {});
+  bind(c, { toggle: async (el) => { if (await confirmDialog({ title: 'تغيير حالة العميل', message: el.dataset.s === 'suspended' ? 'لن يتمكن العميل من تسجيل الدخول.' : 'سيتم إعادة تفعيل الحساب.', danger: el.dataset.s === 'suspended' })) { await api.post(`/api/admin/customers/${el.dataset.id}/status`, { status: el.dataset.s }).catch(errorToast); router.run(); } } });
+}
+
+// ---------------- Content: banners ----------------
+const THEMES = { orange: 'برتقالي', black: 'أسود', sudanese: 'سوداني أصيل', fastfood: 'وجبات سريعة', pharmacy: 'صيدليات', supermarket: 'سوبر ماركت' };
+const bannerPreview = (b) => html`<div class="banner-prev ${b.image ? 'has-img' : `grad-${b.theme}`}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}"><h3>${b.title || 'عنوان البانر'}</h3><p>${b.subtitle || ''}</p>${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}</div>`;
+async function pageBanners() {
+  const c = shell('banners', 'الواجهة والصور المتغيرة', can('content.manage') ? html`<button class="btn btn-primary" id="addb">+ بانر جديد</button>` : '');
+  if (!can('content.view')) return denied(c);
+  const { banners } = await api.get('/api/admin/banners');
+  mount(c, html`<p class="muted small" style="margin-bottom:1rem">البانرات تدور تلقائياً في أعلى الصفحة الرئيسية للعملاء بالترتيب الظاهر هنا.</p>
+    <div class="grid grid-3">${banners.map((b, i) => html`<div class="card" style="${b.active ? '' : 'opacity:.55'}">${bannerPreview(b)}
+      <div class="row between" style="margin-top:.6rem"><span class="small">${b.active ? html`<span class="badge green">ظاهر</span>` : html`<span class="badge">مخفي</span>`} ${b.city_name ? html`<span class="badge">${b.city_name}</span>` : html`<span class="badge">كل المدن</span>`}</span>
+        <span class="tiny muted">${{ none: 'بدون رابط', store: 'متجر', vertical: 'قطاع', search: 'بحث' }[b.target_type]} ${b.target_value}</span></div>
+      ${can('content.manage') ? html`<div class="row" style="margin-top:.6rem"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${b.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="أعلى">▲</button><button class="btn btn-sm btn-ghost" data-act="down" data-i="${i}" ${i === banners.length - 1 ? 'disabled' : ''} aria-label="أسفل">▼</button><span class="grow"></span><button class="btn btn-sm btn-danger" data-act="del" data-id="${b.id}">حذف</button></div>` : ''}</div>`)}</div>`);
+  const reorder = async (i, j) => { const ids = banners.map((b) => b.id); [ids[i], ids[j]] = [ids[j], ids[i]]; await api.post('/api/admin/banners/reorder', { ids }).catch(errorToast); router.run(); };
+  bind(c, {
+    edit: (el) => bannerForm(banners.find((b) => b.id === Number(el.dataset.id))),
+    up: (el) => reorder(Number(el.dataset.i), Number(el.dataset.i) - 1),
+    down: (el) => reorder(Number(el.dataset.i), Number(el.dataset.i) + 1),
+    del: async (el) => { if (await confirmDialog({ title: 'حذف البانر', message: 'هل أنت متأكد؟', danger: true, confirmText: 'حذف' })) { await api.del(`/api/admin/banners/${el.dataset.id}`).catch(errorToast); router.run(); } },
+  });
+  $('#addb')?.addEventListener('click', () => bannerForm());
+}
+async function bannerForm(b = null) {
+  const cur = { title: '', subtitle: '', image: '', emoji: '🍔🍟', theme: 'orange', target_type: 'none', target_value: '', city_id: null, active: true, ...b, active: b ? !!b.active : true };
+  const m = modal({
+    title: b ? 'تعديل البانر' : 'بانر جديد', wide: true,
+    body: html`<div id="bp"></div><form id="bf" class="grid grid-2" style="margin-top:1rem">
+      <div class="field"><label>العنوان</label><input class="input" name="title" required minlength="2" maxlength="80" value="${cur.title}"></div>
+      <div class="field"><label>النص الفرعي</label><input class="input" name="subtitle" maxlength="160" value="${cur.subtitle}"></div>
+      <div class="field"><label>الثيم</label><select class="input" name="theme">${Object.entries(THEMES).map(([k, v]) => html`<option value="${k}" ${cur.theme === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+      <div class="field"><label>إيموجي العرض</label><input class="input" name="emoji" maxlength="24" value="${cur.emoji}"></div>
+      <div class="field"><label>نوع الرابط</label><select class="input" name="target_type">${[['none', 'بدون'], ['store', 'متجر (رقم المتجر)'], ['vertical', 'قطاع'], ['search', 'كلمة بحث']].map(([k, v]) => html`<option value="${k}" ${cur.target_type === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+      <div class="field"><label>قيمة الرابط</label><input class="input" name="target_value" maxlength="80" value="${cur.target_value}" placeholder="مثال: سوداني أو restaurant أو 4"></div>
+      <div class="field"><label>المدينة</label><select class="input" name="city_id" data-type="number"><option value="">كل المدن</option>${st.meta.cities.map((x) => html`<option value="${x.id}" ${cur.city_id === x.id ? 'selected' : ''}>${x.name_ar}</option>`)}</select></div>
+      <div class="field"><label>صورة الخلفية (اختياري)</label><div class="row"><label class="btn btn-outline btn-sm grow"><input type="file" accept="image/*" class="sr-only" id="bimg">📷 رفع صورة</label><button type="button" class="btn btn-sm btn-ghost" id="bclr">إزالة</button></div></div>
+      <label class="check"><input type="checkbox" name="active" ${cur.active ? 'checked' : ''}> ظاهر للعملاء</label></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const f = m.el.querySelector('#bf');
+  const prev = () => { const d = formData(f); mount(m.el.querySelector('#bp'), bannerPreview({ ...cur, ...d, image: cur.image })); };
+  prev(); f.addEventListener('input', prev); f.addEventListener('change', prev);
+  m.el.querySelector('#bimg').addEventListener('change', async (e) => { try { cur.image = (await api.post('/api/uploads', { dataUrl: await fileToDataUrl(e.target.files[0], { maxDim: 1600 }) })).url; prev(); } catch (err) { errorToast(err); } });
+  m.el.querySelector('#bclr').addEventListener('click', () => { cur.image = ''; prev(); });
+  m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    const d = formData(f);
+    const body = { ...d, image: cur.image, active: !!d.active, subtitle: d.subtitle || '', emoji: d.emoji || '', target_value: d.target_value || '', sort: b?.sort };
+    if (b) await api.put(`/api/admin/banners/${b.id}`, body); else await api.post('/api/admin/banners', body);
+    m.close(); toast('تم الحفظ', 'success'); router.run();
+  }));
+}
+
+// ---------------- Products moderation ----------------
+async function pageProducts({ query }) {
+  const c = shell('products', 'المنتجات والقوائم عبر كل المتاجر');
+  if (!can('content.view')) return denied(c);
+  const { products } = await api.get(`/api/admin/products?${qs(query)}`);
+  const edit = can('content.manage');
+  mount(c, html`<div class="filters"><input class="input search" name="q" placeholder="بحث بالمنتج أو المتجر…" value="${query.q || ''}">
+      <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>
+      <select class="input" name="stock"><option value="">كل المخزون</option><option value="out" ${query.stock === 'out' ? 'selected' : ''}>غير متوفر</option></select>
+      <select class="input" name="featured"><option value="">الكل</option><option value="1" ${query.featured === '1' ? 'selected' : ''}>المميزة</option></select>
+      ${query.storeId ? html`<a class="chip active" href="#/products">المتجر #${query.storeId} ✕</a>` : ''}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th></th><th>المنتج</th><th>المتجر</th><th>السعر</th><th>المخزون</th><th>متوفر</th><th>مميز</th><th>منشور</th><th></th></tr></thead><tbody>
+    ${products.length ? products.map((p) => html`<tr><td style="width:56px">${media(p.image, { emoji: '🛍️' })}<style>td .media{width:44px;height:44px;border-radius:10px}</style></td><td><b>${p.name}</b>${p.requires_rx ? html` <span class="badge red">℞</span>` : ''}<div class="tiny muted">${p.category_name || ''}</div></td>
+      <td>${p.store_name}<div class="tiny muted">${VERTICAL_AR[p.vertical]}</div></td><td>${money(p.price)}</td><td class="num">${p.stock_qty ?? '∞'}</td>
+      ${['in_stock', 'featured', 'active'].map((k) => html`<td><label class="switch"><input type="checkbox" data-flag="${k}" data-id="${p.id}" ${p[k] ? 'checked' : ''} ${edit ? '' : 'disabled'}><span></span></label></td>`)}
+      <td>${edit ? html`<button class="btn btn-sm btn-outline" data-act="price" data-id="${p.id}">السعر</button>` : ''}</td></tr>`) : html`<tr><td colspan="9"><div class="empty">لا توجد منتجات</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/products', { storeId: query.storeId });
+  const byId = Object.fromEntries(products.map((p) => [p.id, p]));
+  const save = async (p, patch) => { const r = await api.put(`/api/admin/products/${p.id}`, { ...p, ...patch, in_stock: !!(patch.in_stock ?? p.in_stock), featured: !!(patch.featured ?? p.featured), active: !!(patch.active ?? p.active), requires_rx: !!p.requires_rx }); Object.assign(p, r.product); };
+  c.querySelectorAll('[data-flag]').forEach((sw) => sw.addEventListener('change', async () => {
+    try { await save(byId[sw.dataset.id], { [sw.dataset.flag]: sw.checked }); toast('تم التحديث', 'success'); } catch (e) { sw.checked = !sw.checked; errorToast(e); }
+  }));
+  bind(c, {
+    price: async (el) => {
+      const p = byId[el.dataset.id];
+      const m = modal({ title: `تعديل سعر: ${p.name}`, body: html`<div class="field"><label>السعر الجديد (ج.س)</label><input class="input" type="number" min="0" id="np" value="${p.price}"></div><div class="field"><label>كمية المخزون (فارغ = غير محدود)</label><input class="input" type="number" min="0" id="nq" value="${p.stock_qty ?? ''}"></div>`,
+        foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => { const q = m.el.querySelector('#nq').value; await save(p, { price: Number(m.el.querySelector('#np').value), stock_qty: q === '' ? null : Number(q) }); m.close(); toast('تم الحفظ', 'success'); router.run(); }));
+    },
+  });
+}
+
+// ---------------- Promos ----------------
+async function pagePromos() {
+  const c = shell('promos', 'أكواد الخصم والعروض', can('content.manage') ? html`<button class="btn btn-primary" id="addp">+ كود جديد</button>` : '');
+  if (!can('content.view')) return denied(c);
+  const { promos } = await api.get('/api/admin/promos');
+  const TYPE = { percent: 'نسبة %', fixed: 'مبلغ ثابت', free_delivery: 'توصيل مجاني' };
+  mount(c, html`<div class="table-wrap"><table class="table"><thead><tr><th>الكود</th><th>الوصف</th><th>النوع</th><th>القيمة</th><th>الحد الأدنى</th><th>النطاق</th><th>الاستخدام</th><th>الانتهاء</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${promos.map((p) => html`<tr><td><b class="num orange">${p.code}</b></td><td class="small">${p.description}</td><td>${TYPE[p.type]}</td><td>${p.type === 'percent' ? html`<span class="num">${p.value}%</span>${p.max_discount ? html`<div class="tiny muted">حتى ${money(p.max_discount)}</div>` : ''}` : p.type === 'fixed' ? money(p.value) : '—'}</td>
+      <td>${money(p.min_subtotal)}</td><td class="small">${p.city_name || 'كل المدن'}${p.vertical ? ` · ${VERTICAL_AR[p.vertical]}` : ''}</td><td class="num">${p.used_count}${p.usage_limit ? ` / ${p.usage_limit}` : ''} <span class="tiny muted">(${p.per_user_limit}/عميل)</span></td>
+      <td class="small">${p.ends_at ? fmtDay(p.ends_at) : '—'}${p.ends_at && new Date(p.ends_at) < new Date() ? html` <span class="badge red">منتهي</span>` : ''}</td><td>${p.active ? html`<span class="badge green">مفعل</span>` : html`<span class="badge">موقوف</span>`}</td>
+      <td>${can('content.manage') ? html`<div class="row"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${p.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="del" data-id="${p.id}" aria-label="حذف">🗑</button></div>` : ''}</td></tr>`)}</tbody></table></div>`);
+  bind(c, {
+    edit: (el) => promoForm(promos.find((p) => p.id === Number(el.dataset.id))),
+    del: async (el) => { if (await confirmDialog({ title: 'حذف الكود', message: 'الأكواد المستخدمة سابقاً يتم إيقافها بدلاً من حذفها.', danger: true, confirmText: 'حذف' })) { await api.del(`/api/admin/promos/${el.dataset.id}`).catch(errorToast); router.run(); } },
+  });
+  $('#addp')?.addEventListener('click', () => promoForm());
+}
+function promoForm(p = null) {
+  const v = { code: '', description: '', type: 'percent', value: 10, max_discount: null, min_subtotal: 0, city_id: null, vertical: null, usage_limit: null, per_user_limit: 1, starts_at: null, ends_at: null, active: 1, ...p };
+  const dt = (s) => (s ? new Date(s).toISOString().slice(0, 16) : '');
+  const m = modal({
+    title: p ? `تعديل ${p.code}` : 'كود خصم جديد', wide: true,
+    body: html`<form id="pf" class="grid grid-2">
+      <div class="field"><label>الكود</label><input class="input" name="code" dir="ltr" required pattern="[A-Za-z0-9_\\-]{3,30}" value="${v.code}" style="text-transform:uppercase"></div>
+      <div class="field"><label>الوصف</label><input class="input" name="description" maxlength="160" value="${v.description}"></div>
+      <div class="field"><label>النوع</label><select class="input" name="type">${[['percent', 'نسبة مئوية'], ['fixed', 'مبلغ ثابت'], ['free_delivery', 'توصيل مجاني']].map(([k, t]) => html`<option value="${k}" ${v.type === k ? 'selected' : ''}>${t}</option>`)}</select></div>
+      <div class="field"><label>القيمة (% أو ج.س)</label><input class="input" type="number" min="0" name="value" data-type="number" value="${v.value}" required></div>
+      <div class="field"><label>الحد الأقصى للخصم (للنسبة)</label><input class="input" type="number" min="0" name="max_discount" data-type="number" value="${v.max_discount ?? ''}"></div>
+      <div class="field"><label>الحد الأدنى للسلة</label><input class="input" type="number" min="0" name="min_subtotal" data-type="number" value="${v.min_subtotal}" required></div>
+      <div class="field"><label>المدينة</label><select class="input" name="city_id" data-type="number"><option value="">كل المدن</option>${st.meta.cities.map((x) => html`<option value="${x.id}" ${v.city_id === x.id ? 'selected' : ''}>${x.name_ar}</option>`)}</select></div>
+      <div class="field"><label>القطاع</label><select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, t]) => html`<option value="${k}" ${v.vertical === k ? 'selected' : ''}>${t}</option>`)}</select></div>
+      <div class="field"><label>حد الاستخدام الكلي</label><input class="input" type="number" min="1" name="usage_limit" data-type="number" value="${v.usage_limit ?? ''}" placeholder="غير محدود"></div>
+      <div class="field"><label>مرات الاستخدام لكل عميل</label><input class="input" type="number" min="1" name="per_user_limit" data-type="number" value="${v.per_user_limit}" required></div>
+      <div class="field"><label>يبدأ</label><input class="input" type="datetime-local" name="starts_at" value="${dt(v.starts_at)}"></div>
+      <div class="field"><label>ينتهي</label><input class="input" type="datetime-local" name="ends_at" value="${dt(v.ends_at)}"></div>
+      <label class="check"><input type="checkbox" name="active" ${v.active ? 'checked' : ''}> مفعل</label></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return;
+    const b = formData(f);
+    const body = { ...b, code: b.code.toUpperCase(), active: !!b.active, description: b.description || '', value: b.type === 'free_delivery' ? 0 : b.value };
+    if (p) await api.put(`/api/admin/promos/${p.id}`, body); else await api.post('/api/admin/promos', body);
+    m.close(); toast('تم الحفظ', 'success'); router.run();
+  }));
+}
+
+// ---------------- Settings ----------------
+async function pageSettings() {
+  const c = shell('settings', 'إعدادات المنصة');
+  if (!can('content.view')) return denied(c);
+  const { settings: s } = await api.get('/api/admin/settings');
+  const dis = can('content.manage') ? '' : 'disabled';
+  mount(c, html`<form id="sf" class="card" style="max-width:640px">
+    <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}></div>
+    <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
+    <div class="field"><label>رقم الدعم الفني</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
+    <p class="hint">رسوم التوصيل والعمولة والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a>.</p>
+    ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
+  $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', formData($('#sf'))); toast('تم الحفظ', 'success'); }); });
+}
+
+// ---------------- Staff & RBAC ----------------
+async function pageStaff() {
+  const c = shell('staff', 'الموظفون والمشرفون والصلاحيات', isGM() ? html`<button class="btn btn-primary" id="adds">+ موظف / مشرف</button>` : '');
+  if (!isGM()) return denied(c);
+  const d = await api.get('/api/admin/staff');
+  mount(c, html`<div class="alert info" style="margin-bottom:1rem">🛡️ صلاحية <b>staff.manage</b> محصورة بالمدير العام فقط ولا يمكن منحها لأي موظف. كل الصلاحيات تُفرض في الواجهة والخادم معاً، وكل إجراء يُسجل في سجل النشاط.</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الاسم</th><th>الدور</th><th>المدن</th><th>الصلاحيات</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${d.staff.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}${u.email ? ` · ${u.email}` : ''}</div></td><td>${u.role === 'super_admin' ? html`<span class="badge solid">المدير العام</span>` : html`<span class="badge dark">موظف</span>`}</td>
+      <td class="small">${u.role === 'super_admin' || !u.cityIds.length ? 'كل المدن (29)' : u.cityIds.map(cityName).join('، ')}</td>
+      <td>${u.role === 'super_admin' ? html`<span class="badge orange">كل الصلاحيات</span>` : html`<div class="row wrap gap-xs">${u.permissions.map((p) => html`<span class="badge">${PERM_AR[p] || p}</span>`)}</div>`}</td>
+      <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}</td>
+      <td>${u.role === 'staff' ? html`<div class="row"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${u.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="del" data-id="${u.id}" aria-label="حذف">🗑</button></div>` : ''}</td></tr>`)}</tbody></table></div>`);
+  bind(c, {
+    edit: (el) => staffForm(d, d.staff.find((u) => u.id === Number(el.dataset.id))),
+    del: async (el) => { if (await confirmDialog({ title: 'حذف الموظف', message: 'إذا كان للموظف سجل نشاط سيتم إيقافه وسحب صلاحياته مع الاحتفاظ بالسجل.', danger: true, confirmText: 'حذف' })) { try { const r = await api.del(`/api/admin/staff/${el.dataset.id}`); toast(r.archived ? 'تم سحب الصلاحيات وأرشفة الحساب' : 'تم الحذف', 'success'); router.run(); } catch (e) { errorToast(e); } } },
+  });
+  $('#adds')?.addEventListener('click', () => staffForm(d));
+}
+function staffForm(d, u = null) {
+  const v = { name: '', phone: '', email: '', permissions: [], cityIds: [], status: 'active', ...u };
+  const groups = [['المدن', ['cities.view', 'cities.manage']], ['التجار', ['merchants.view', 'merchants.approve']], ['المناديب', ['couriers.view', 'couriers.approve']], ['المالية', ['finance.view', 'finance.settle']], ['الطلبات', ['orders.view', 'orders.intervene']], ['المحتوى', ['content.view', 'content.manage']]];
+  const m = modal({
+    title: u ? `تعديل: ${u.name}` : 'إضافة موظف / مشرف', wide: true,
+    body: html`<form id="sf"><div class="grid grid-2">
+      <div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2" value="${v.name}"></div>
+      <div class="field"><label>رقم الهاتف (اسم الدخول)</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}" value="${v.phone}"></div>
+      <div class="field"><label>البريد الإلكتروني</label><input class="input" name="email" type="email" dir="ltr" value="${v.email || ''}"></div>
+      <div class="field"><label>${u ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء)' : 'كلمة المرور (8 أحرف على الأقل)'}</label><input class="input" name="password" type="password" minlength="8" ${u ? '' : 'required'}></div>
+      ${u ? html`<div class="field"><label>الحالة</label><select class="input" name="status"><option value="active" ${v.status === 'active' ? 'selected' : ''}>نشط</option><option value="suspended" ${v.status === 'suspended' ? 'selected' : ''}>موقوف</option></select></div>` : ''}</div>
+      <hr><div class="row between"><h4>مصفوفة الصلاحيات</h4><div class="chips">${Object.keys(d.templates).map((k) => html`<button type="button" class="chip" data-tpl="${k}">${{ supervisor: 'مشرف عام', finance: 'المالية', onboarding: 'الاعتمادات', operations: 'العمليات', content: 'المحتوى' }[k]}</button>`)}</div></div>
+      <table class="matrix" style="margin-top:.5rem"><thead><tr><th>القسم</th><th>عرض</th><th>إدارة / تنفيذ</th></tr></thead><tbody>
+        ${groups.map(([g, [view, manage]]) => html`<tr><td><b>${g}</b></td><td><label class="check" style="justify-content:center" title="${view}"><input type="checkbox" name="permissions" data-multi="1" value="${view}" ${v.permissions.includes(view) ? 'checked' : ''}> <span class="tiny muted">${PERM_AR[view]}</span></label></td>
+          <td><label class="check" style="justify-content:center" title="${manage}"><input type="checkbox" name="permissions" data-multi="1" value="${manage}" ${v.permissions.includes(manage) ? 'checked' : ''}> <span class="tiny muted">${PERM_AR[manage]}</span></label></td></tr>`)}
+        <tr><td><b>الموظفون</b></td><td colspan="2"><span class="badge dark">🔒 staff.manage — للمدير العام فقط</span></td></tr></tbody></table>
+      <hr><div class="row between"><h4>نطاق المدن</h4><label class="check"><input type="checkbox" id="allc" ${!v.cityIds.length ? 'checked' : ''}> كل المدن (29)</label></div>
+      <div class="grid grid-4" id="cities" style="gap:.2rem;${!v.cityIds.length ? 'opacity:.4;pointer-events:none' : ''}">${st.meta.cities.map((x) => html`<label class="check small"><input type="checkbox" name="cityIds" data-multi="1" data-type="number" value="${x.id}" ${v.cityIds.includes(x.id) ? 'checked' : ''}> ${x.name_ar}</label>`)}</div></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const f = m.el.querySelector('#sf');
+  m.el.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => { const set = d.templates[b.dataset.tpl]; f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = set.includes(i.value); }); }));
+  m.el.querySelector('#allc').addEventListener('change', (e) => { const box = m.el.querySelector('#cities'); box.style.opacity = e.target.checked ? '.4' : '1'; box.style.pointerEvents = e.target.checked ? 'none' : ''; });
+  // "manage" implies "view"
+  f.addEventListener('change', (e) => { if (e.target.name === 'permissions' && e.target.checked && !e.target.value.endsWith('.view')) { const vw = f.querySelector(`[value="${e.target.value.split('.')[0]}.view"]`); if (vw) vw.checked = true; } });
+  m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    const b = formData(f);
+    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []) };
+    if (!body.permissions.length) throw new Error('يرجى اختيار صلاحية واحدة على الأقل');
+    if (!m.el.querySelector('#allc').checked && !body.cityIds.length) throw new Error('اختر مدينة واحدة على الأقل أو "كل المدن"');
+    if (u) await api.put(`/api/admin/staff/${u.id}`, body); else await api.post('/api/admin/staff', body);
+    m.close(); toast('تم الحفظ', 'success'); router.run();
+  }));
+}
+
+async function pageAudit({ query }) {
+  const c = shell('audit', 'سجل نشاط الإدارة');
+  if (!isGM()) return denied(c);
+  const { logs } = await api.get(`/api/admin/audit?${qs({ q: query.q })}`);
+  mount(c, html`<div class="filters"><input class="input search" name="q" placeholder="بحث في الإجراءات أو الموظفين…" value="${query.q || ''}"><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الوقت</th><th>المنفّذ</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead><tbody>
+    ${logs.map((l) => html`<tr><td class="small">${fmtDateTime(l.created_at)}<div class="tiny muted">${timeAgo(l.created_at)}</div></td><td><b>${l.actor_name}</b></td><td><span class="badge ${/reject|suspend|cancel|delete|revoke|invalid/.test(l.action) ? 'red' : /approve|verified|settled|created/.test(l.action) ? 'green' : ''}">${l.action}</span></td>
+      <td class="small">${l.entity} <span class="num">${l.entity_id ?? ''}</span></td><td class="tiny muted" style="max-width:380px;overflow-wrap:anywhere">${l.details === '{}' ? '' : l.details}</td></tr>`)}</tbody></table></div>`);
+  wireFilters(c, '#/audit', {});
+}
+
+// ---------------- Login & boot ----------------
+function pageLogin() {
+  mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">لوحة تحكم الإدارة</h2><p class="muted small" style="margin-bottom:1rem">للمدير العام والموظفين المصرح لهم فقط</p>
+    <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div><button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
+    <div class="alert info small" style="margin-top:1rem;display:block">المدير العام: <span class="num">0900000000</span> / <span class="num">Admin@12345</span><br>مشرفة الخرطوم: <span class="num">0911000001</span> · المالية: <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div></div></div>`);
+  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
+}
+
+const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
+const router = createRouter([
+  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
+  ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(pagePayables)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/login', pageLogin],
+], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
+
+let booted = false;
+async function boot(fromAuth = false) {
+  st.meta ||= await api.get('/api/meta');
+  if (api.token) {
+    try { st.me = (await api.get('/api/me')).user; } catch { st.me = null; }
+    if (st.me && !['staff', 'super_admin'].includes(st.me.role)) { api.setSession(null); st.me = null; }
+  }
+  if (!st.me) { if (location.hash !== '#/login') location.hash = '#/login'; else router.run(); return; }
+  await refreshBadges();
+  if (!booted) {
+    booted = true;
+    api.on((ev, d) => {
+      if (ev === 'badges' || ev === 'order') refreshBadges();
+      if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); beep(1); refreshBadges(); }
+    });
+  }
+  if (fromAuth || ['', '#/', '#/login'].includes(location.hash)) { if (location.hash === '#/overview') router.run(); else location.hash = '#/overview'; } else router.run();
+}
+boot();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});

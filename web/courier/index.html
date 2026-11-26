@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0F0F11">
+  <link rel="manifest" href="/courier/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="توصيلة مندوب">
+  <title>تطبيق المندوب — توصيلة</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/shared/styles.css">
+  <link rel="stylesheet" href="/customer/customer.css">
+  <link rel="stylesheet" href="/shared/portal.css">
+  <style>
+    .c-app { background: var(--canvas); }
+    .c-top { background: var(--black); color: #fff; } .c-top h2 { color: #fff; }
+    .online-card { border-radius: 22px; padding: 1.1rem; color: #fff; background: var(--black-3); display: flex; align-items: center; gap: 1rem; margin-top: 1rem; transition: background .3s; }
+    .online-card.on { background: linear-gradient(135deg, #FF7A1A, #FF5A00); }
+    .online-card h2 { color: #fff; }
+    .big-switch { width: 74px; height: 42px; } .big-switch span::before { width: 34px; height: 34px; top: 4px; right: 4px; } .big-switch input:checked + span { background: #0F0F11; } .big-switch input:checked + span::before { transform: translateX(-32px); }
+    .req { background: #fff; border-radius: 18px; box-shadow: var(--shadow); padding: 1rem; margin-top: .8rem; border-right: 5px solid var(--orange); }
+    .req .route { display: grid; grid-template-columns: 22px 1fr; gap: .2rem .5rem; margin: .6rem 0; font-size: .9rem; }
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: .3rem; margin: .9rem 0; }
+    .steps div { height: 6px; border-radius: 99px; background: var(--gray-200); } .steps div.on { background: var(--orange); }
+  </style>
+</head>
+<body>
+  <div class="c-app">
+    <header class="c-top" id="top"></header>
+    <main id="view" class="c-view"><div class="center"><div class="spinner"></div></div></main>
+    <nav class="c-nav hidden" id="nav">
+      <a href="#/" data-nav="/"><span>🏠</span>الطلبات</a>
+      <a href="#/active" data-nav="/active"><span>🛵</span>المهمة الحالية</a>
+      <a href="#/wallet" data-nav="/wallet"><span>💰</span>المحفظة</a>
+      <a href="#/account" data-nav="/account"><span>👤</span>حسابي</a>
+    </nav>
+  </div>
+  <script type="module" src="/courier/app.js"></script>
+</body>
+</html>
