@@ -2,6 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('admin');
 const root = $('#root');
@@ -25,7 +26,7 @@ const NAV = [
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view']]],
   ['المالية', [['finance', '💰', 'تسويات المناديب', 'finance.view', 'codLocked'], ['settlements', '📒', 'سجل التسويات', 'finance.view'], ['payables', '🏦', 'مستحقات التجار', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
-  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage']]],
+  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
 function shell(active, title, actions = '') {
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
@@ -35,12 +36,14 @@ function shell(active, title, actions = '') {
         return vis.length ? html`<div class="grp">${g}</div>${vis.map(([k, i, t, , badge]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}" title="${t}"><span class="i">${i}</span><span class="lbl">${t}</span>${badge && st.badges[badge] ? html`<span class="cnt num" data-badge="${badge}">${st.badges[badge]}</span>` : ''}</a>`)}` : '';
       })}
       <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
-        <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
+        <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="pw">🔑 تغيير كلمة المرور</button>
+        <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
     <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
       <h1 class="grow">${title}</h1>${actions}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
   bindActions(root, {
     logout: () => { api.setSession(null); st.me = null; location.hash = '#/login'; },
+    pw: () => changePasswordDialog(api),
     menu: () => $('#shell').classList.toggle('open'),
     collapse: () => { st.collapsed = !st.collapsed; localStorage.setItem('tw_a_col', st.collapsed ? '1' : '0'); $('#shell').classList.toggle('collapsed', st.collapsed); },
   }, { signal: routeCtl.signal });
@@ -73,6 +76,19 @@ async function viewFile(name, mime, title = 'عرض المستند') {
     const url = await api.fileUrl(name);
     modal({ title, wide: true, body: mime === 'application/pdf' || /\.pdf$/.test(name) ? html`<iframe class="viewer" src="${url}" title="${title}"></iframe>` : html`<img src="${url}" alt="${title}" style="max-width:100%;margin:auto;border-radius:12px">`,
       foot: html`<a class="btn btn-outline" href="${url}" download="${name}">⬇️ تنزيل</a><button class="btn btn-ghost" data-close>إغلاق</button>` });
+  } catch (e) { errorToast(e); }
+}
+
+/** Issue a temporary password for a user (shown once to the staff member). */
+async function resetPassword(userId, name) {
+  const ok = await confirmDialog({ title: 'إعادة تعيين كلمة المرور', message: `سيتم إنشاء كلمة مرور مؤقتة لـ "${name}". تحقق من هوية الشخص أولاً. سيُطلب منه تغييرها عند أول دخول.`, confirmText: 'إنشاء كلمة مرور مؤقتة' });
+  if (!ok) return;
+  try {
+    const r = await api.post(`/api/admin/users/${userId}/reset-password`);
+    const m = modal({ title: 'كلمة المرور المؤقتة', body: html`<p class="small muted">أرسلها إلى ${r.name} بطريقة آمنة. لن تظهر مرة أخرى.</p>
+      <div class="card flat row between" style="margin-top:.6rem"><b class="num" style="font-size:1.4rem;letter-spacing:.08em" id="tp">${r.tempPassword}</b><button class="btn btn-sm btn-outline" id="cp">نسخ</button></div>`,
+    foot: html`<button class="btn btn-primary" data-close>تم</button>` });
+    m.el.querySelector('#cp').addEventListener('click', () => navigator.clipboard?.writeText(r.tempPassword).then(() => toast('تم النسخ', 'success')).catch(() => toast('انسخها يدوياً')));
   } catch (e) { errorToast(e); }
 }
 
@@ -196,6 +212,7 @@ async function merchantDrawer(id) {
       ${s.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض الطلب</button>` : ''}
       ${s.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف المتجر</button>` : ''}
       ${s.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
+      <button class="btn btn-ghost" data-act="resetpw" data-uid="${d.owner.id}" data-name="${d.owner.name}">🔑 كلمة مرور مؤقتة</button>
       ${!allVerified && ['pending', 'rejected'].includes(s.approval_status) ? html`<span class="small muted">تحقق من جميع المستندات المطلوبة لتفعيل زر الاعتماد</span>` : ''}` : html`<span class="small muted">🔒 عرض فقط — لا تملك صلاحية الاعتماد</span>`);
   };
   await render();
@@ -208,6 +225,7 @@ async function merchantDrawer(id) {
     reject: async () => { const reason = await confirmDialog({ title: 'رفض طلب الانضمام', message: 'السبب إلزامي وسيظهر للتاجر.', confirmText: 'رفض', danger: true, choices: ['مستندات غير واضحة', 'السجل التجاري منتهي', 'ترخيص الصيدلة غير موجود', 'بيانات غير مكتملة'], input: { label: 'سبب الرفض', required: true, min: 3 } }); if (reason) act('reject', 'تم رفض الطلب', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),
+    resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
     save: (el) => busy(el, async () => { const f = dr.el.querySelector('#mf'); if (!f.reportValidity()) return; const b = formData(f); await api.patch(`/api/admin/merchants/${id}`, { ...b, featured: !!b.featured, free_delivery: !!b.free_delivery, promo_text: b.promo_text || '', tags: b.tags || '' }); toast('تم الحفظ', 'success'); await render(); }),
   });
 }
@@ -248,7 +266,8 @@ async function courierDrawer(id) {
     dr.setFoot(canAct ? html`${['pending', 'rejected'].includes(k.approval_status) ? html`<button class="btn btn-primary" data-act="approve">✓ اعتماد وتفعيل الحساب</button>` : ''}
       ${k.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض / طلب إعادة رفع</button>` : ''}
       ${k.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف</button>` : ''}${k.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
-      ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/finance?settle=${k.user_id}">💰 المحفظة</a>` : ''}` : html`<span class="small muted">🔒 عرض فقط</span>`);
+      ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/finance?settle=${k.user_id}">💰 المحفظة</a>` : ''}
+      <button class="btn btn-ghost" data-act="resetpw" data-uid="${k.user_id}" data-name="${k.name}">🔑 كلمة مرور مؤقتة</button>` : html`<span class="small muted">🔒 عرض فقط</span>`);
   };
   await render();
   const act = (path, msg, body) => busy(null, async () => { await api.post(`/api/admin/couriers/${id}/${path}`, body); toast(msg, 'success'); await render(); refreshBadges(); router.run(); });
@@ -258,6 +277,7 @@ async function courierDrawer(id) {
     reject: async () => { const reason = await confirmDialog({ title: 'رفض / طلب إعادة الرفع', message: 'السبب سيظهر للمندوب ليصحح المستندات.', confirmText: 'إرسال', danger: true, choices: ['صورة الهوية غير واضحة', 'رخصة القيادة منتهية', 'الصورة الشخصية غير واضحة', 'رقم اللوحة غير مطابق'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('reject', 'تم إرسال طلب إعادة الرفع', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المندوب', message: 'سيتم فصله فوراً من استقبال الطلبات.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم الإيقاف', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة التفعيل'),
+    resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
   });
 }
 
@@ -365,9 +385,41 @@ async function pagePayables() {
   const c = shell('payables', 'مستحقات التجار');
   if (!can('finance.view')) return denied(c);
   const { merchants } = await api.get('/api/admin/finance/merchants');
-  mount(c, html`<p class="muted small" style="margin-bottom:1rem">صافي مستحقات التجار من الطلبات المسلّمة (قيمة المنتجات − العمولة − دعم التوصيل المجاني).</p>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المدينة</th><th>المستحق</th></tr></thead><tbody>
-    ${merchants.length ? merchants.map((s) => html`<tr><td><b>${s.logo} ${s.name}</b></td><td>${VERTICAL_AR[s.vertical]}</td><td>${s.city_name}</td><td><b>${money(s.payable)}</b></td></tr>`) : html`<tr><td colspan="4"><div class="empty">لا توجد مستحقات</div></td></tr>`}</tbody></table></div>`);
+  const total = merchants.reduce((a, m) => a + Math.max(0, m.payable), 0);
+  mount(c, html`<div class="grid grid-2" style="margin-bottom:1rem"><div class="stat dark"><span class="k">إجمالي المستحق للتجار</span><span class="v">${money(total)}</span></div>
+      <div class="stat"><span class="k">عدد التجار المستحقين</span><span class="v num">${merchants.filter((m) => m.payable > 0).length}</span></div></div>
+    <p class="muted small" style="margin-bottom:1rem">المستحق = قيمة المنتجات في الطلبات المسلّمة − العمولة − دعم التوصيل المجاني − ما تم تحويله سابقاً.</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المدينة</th><th>المستحق</th><th></th></tr></thead><tbody>
+    ${merchants.length ? merchants.map((s) => html`<tr><td><b>${s.logo} ${s.name}</b></td><td>${VERTICAL_AR[s.vertical]}</td><td>${s.city_name}</td><td><b>${money(s.payable)}</b></td>
+      <td><button class="btn btn-sm ${can('finance.settle') && s.payable > 0 ? 'btn-primary' : 'btn-outline'}" data-act="open" data-id="${s.id}">${can('finance.settle') && s.payable > 0 ? 'تحويل المستحقات' : 'التفاصيل'}</button></td></tr>`) : html`<tr><td colspan="5"><div class="empty">لا توجد مستحقات</div></td></tr>`}</tbody></table></div>`);
+  bind(c, { open: (el) => merchantSettleModal(Number(el.dataset.id)) });
+}
+
+async function merchantSettleModal(storeId) {
+  const d = await api.get(`/api/admin/finance/merchants/${storeId}`);
+  const canSettle = can('finance.settle') && d.payable > 0;
+  const m = modal({
+    title: `مستحقات: ${d.store.name}`, wide: true,
+    body: html`<div class="stat dark"><span class="k">المستحق حالياً</span><span class="v">${money(d.payable)}</span></div>
+      ${canSettle ? html`<h4 style="margin:1rem 0 .5rem">تسجيل تحويل للتاجر</h4><form id="mf" class="grid grid-2">
+        <div class="field"><label>المبلغ (ج.س)</label><input class="input" type="number" min="1" max="${d.payable}" name="amount" data-type="number" value="${d.payable}" required></div>
+        <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
+        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60"></div>
+        <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div></form>` : ''}
+      <h4 style="margin:1rem 0 .5rem">التحويلات السابقة</h4>
+      ${d.settlements.length ? d.settlements.map((x) => html`<div class="sum-row small"><span>${fmtDateTime(x.created_at)} · ${x.method === 'cash_office' ? 'نقداً' : 'تحويل'} · ${x.reference || '—'} · ${x.settled_by_name}</span><b>${money(x.amount)}</b></div>`) : html`<p class="small muted">لا توجد تحويلات سابقة</p>`}
+      <h4 style="margin:1rem 0 .5rem">آخر الطلبات المسلّمة</h4>
+      <div class="table-wrap" style="max-height:220px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th><th>المنتجات</th><th>العمولة</th><th>دعم التوصيل</th><th>الصافي</th></tr></thead><tbody>
+        ${d.orders.map((o) => html`<tr><td class="num">${o.code}</td><td>${money(o.subtotal)}</td><td>${money(o.commission_amount)}</td><td>${money(o.subsidy)}</td><td><b>${money(o.net)}</b></td></tr>`)}</tbody></table></div>`,
+    foot: canSettle ? html`<button class="btn btn-primary" id="go">تسجيل التحويل</button><button class="btn btn-ghost" data-close>إغلاق</button>` : html`<button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+  m.el.querySelector('#go')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#mf'); if (!f.reportValidity()) return;
+    const b = formData(f);
+    if (!(await confirmDialog({ title: 'تأكيد التحويل', message: `تسجيل ${moneyText(b.amount)} للتاجر ${d.store.name}. القيد المحاسبي لا يمكن التراجع عنه.`, confirmText: 'تأكيد' }))) return;
+    await api.post(`/api/admin/finance/merchants/${storeId}/settle`, b);
+    m.close(); toast('تم تسجيل التحويل وإشعار التاجر', 'success'); router.run();
+  }));
 }
 
 // ---------------- Orders ----------------
@@ -407,7 +459,7 @@ async function orderDrawer(id) {
         <div class="sum-row small"><span>الخصم ${o.promo_code ? `(${o.promo_code})` : ''}</span><span>−${money(o.discount)}</span></div><div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>
         <div class="sum-row small"><span>العمولة (<span class="num">${o.commission_pct}</span>%)</span><span>${money(o.commission_amount)}</span></div><div class="sum-row total"><span>الإجمالي</span><span>${money(o.total)}</span></div>
         ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${o.rx_file}">℞ عرض الوصفة</button>` : ''}</div>
-      <div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.6rem">سجل الحالة (Audit)</h4><ul class="timeline">${o.events.map((e) => html`<li class="done"><span class="dot">✓</span><b>${STATUS[e.to_status]?.[0] || e.to_status}</b> <span class="tiny muted">${fmtDateTime(e.created_at)} · ${{ customer: 'العميل', merchant: 'المتجر', courier: 'المندوب', staff: 'موظف', super_admin: 'المدير العام' }[e.actor_role]}</span>${e.note ? html`<div class="tiny muted">${e.note}</div>` : ''}</li>`)}</ul></div>`);
+      <div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.6rem">سجل الحالة (Audit)</h4><ul class="timeline">${o.events.map((e) => html`<li class="done"><span class="dot">✓</span><b>${STATUS[e.to_status]?.[0] || e.to_status}</b> <span class="tiny muted">${fmtDateTime(e.created_at)} · ${{ customer: 'العميل', merchant: 'المتجر', courier: 'المندوب', staff: 'موظف', super_admin: 'المدير العام', system: 'النظام (تلقائي)' }[e.actor_role]}</span>${e.note ? html`<div class="tiny muted">${e.note}</div>` : ''}</li>`)}</ul></div>`);
     dr.setFoot(can('orders.intervene') && live ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>${['PLACED', 'PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reassign">إعادة تعيين المندوب</button>` : ''}` : html`<span class="small muted">${live ? '🔒 عرض فقط' : 'الطلب مكتمل'}</span>`);
   };
   await render();
@@ -433,9 +485,9 @@ async function pageCustomers({ query }) {
     <div class="table-wrap"><table class="table"><thead><tr><th>العميل</th><th>المدينة</th><th>الطلبات</th><th>الإنفاق</th><th>التسجيل</th><th>الحالة</th><th></th></tr></thead><tbody>
     ${customers.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}</div></td><td>${u.city_name || '—'}</td><td class="num">${u.orders_count}</td><td>${money(u.spent)}</td><td class="small muted">${fmtDay(u.created_at)}</td>
       <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}</td>
-      <td>${can('orders.intervene') ? html`<button class="btn btn-sm ${u.status === 'active' ? 'btn-danger' : 'btn-success'}" data-act="toggle" data-id="${u.id}" data-s="${u.status === 'active' ? 'suspended' : 'active'}">${u.status === 'active' ? 'إيقاف' : 'تفعيل'}</button>` : ''}</td></tr>`)}</tbody></table></div>`);
+      <td>${can('orders.intervene') ? html`<div class="row"><button class="btn btn-sm ${u.status === 'active' ? 'btn-danger' : 'btn-success'}" data-act="toggle" data-id="${u.id}" data-s="${u.status === 'active' ? 'suspended' : 'active'}">${u.status === 'active' ? 'إيقاف' : 'تفعيل'}</button><button class="btn btn-sm btn-ghost" data-act="resetpw" data-uid="${u.id}" data-name="${u.name}" title="كلمة مرور مؤقتة">🔑</button></div>` : ''}</td></tr>`)}</tbody></table></div>`);
   wireFilters(c, '#/customers', {});
-  bind(c, { toggle: async (el) => { if (await confirmDialog({ title: 'تغيير حالة العميل', message: el.dataset.s === 'suspended' ? 'لن يتمكن العميل من تسجيل الدخول.' : 'سيتم إعادة تفعيل الحساب.', danger: el.dataset.s === 'suspended' })) { await api.post(`/api/admin/customers/${el.dataset.id}/status`, { status: el.dataset.s }).catch(errorToast); router.run(); } } });
+  bind(c, { resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name), toggle: async (el) => { if (await confirmDialog({ title: 'تغيير حالة العميل', message: el.dataset.s === 'suspended' ? 'لن يتمكن العميل من تسجيل الدخول.' : 'سيتم إعادة تفعيل الحساب.', danger: el.dataset.s === 'suspended' })) { await api.post(`/api/admin/customers/${el.dataset.id}/status`, { status: el.dataset.s }).catch(errorToast); router.run(); } } });
 }
 
 // ---------------- Content: banners ----------------
@@ -577,7 +629,9 @@ async function pageSettings() {
   mount(c, html`<form id="sf" class="card" style="max-width:640px">
     <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}></div>
     <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
-    <div class="field"><label>رقم الدعم الفني</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
+    <div class="field"><label>رقم الدعم الفني (يظهر في "نسيت كلمة المرور")</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
+    <div class="field"><label>مهلة قبول الطلب من المتجر (دقيقة) — بعدها يُلغى تلقائياً</label><input class="input" type="number" min="0" max="120" name="merchant_accept_timeout_min" data-type="number" value="${s.merchant_accept_timeout_min}" ${dis}><span class="hint">0 = بدون إلغاء تلقائي</span></div>
+    <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والعمولة والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', formData($('#sf'))); toast('تم الحفظ', 'success'); }); });
@@ -648,11 +702,39 @@ async function pageAudit({ query }) {
   wireFilters(c, '#/audit', {});
 }
 
+async function pageBackups() {
+  const c = shell('backups', 'النسخ الاحتياطي لقاعدة البيانات', isGM() ? html`<button class="btn btn-primary" id="mk">+ نسخة الآن</button>` : '');
+  if (!isGM()) return denied(c);
+  const { backups } = await api.get('/api/admin/backups');
+  mount(c, html`<div class="alert info" style="margin-bottom:1rem">💾 تُنشأ نسخة تلقائياً كل 24 ساعة ويُحتفظ بآخر 14 نسخة على مساحة التخزين. للأمان الكامل نزّل نسخة دورياً واحفظها خارج الخادم (جهازك أو Google Drive).</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>النسخة</th><th>التاريخ</th><th>الحجم</th><th></th></tr></thead><tbody>
+    ${backups.length ? backups.map((b) => html`<tr><td class="num small">${b.name}</td><td>${fmtDateTime(b.created_at)}</td><td class="num">${(b.size / 1048576).toFixed(2)} MB</td><td><button class="btn btn-sm btn-outline" data-act="dl" data-name="${b.name}">⬇️ تنزيل</button></td></tr>`) : html`<tr><td colspan="4"><div class="empty">لا توجد نسخ بعد</div></td></tr>`}</tbody></table></div>`);
+  $('#mk')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api.post('/api/admin/backups'); toast('تم إنشاء النسخة', 'success'); router.run(); }));
+  bind(c, {
+    dl: (el) => busy(el, async () => {
+      const res = await fetch(`/api/admin/backups/${encodeURIComponent(el.dataset.name)}`, { headers: { Authorization: `Bearer ${api.token}` } });
+      if (!res.ok) throw new Error('تعذر تنزيل النسخة');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await res.blob()); a.download = el.dataset.name; document.body.appendChild(a); a.click(); a.remove();
+    }),
+  });
+}
+
+async function pageAccount() {
+  const c = shell('account', 'حسابي والإشعارات');
+  mount(c, html`<div class="card" style="max-width:640px"><h3>${st.me.name}</h3><p class="small muted num">${st.me.phone}</p><hr>
+    ${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك تنبيهات الاعتمادات الجديدة والطلبات المتأخرة على الجوال حتى لو كانت اللوحة مغلقة.</p><hr>
+    <button class="btn btn-outline" data-act="pw2">🔑 تغيير كلمة المرور</button></div>`);
+  wirePushToggle(c, api, 'admin');
+  bind(c, { pw2: () => changePasswordDialog(api) });
+}
+
 // ---------------- Login & boot ----------------
 function pageLogin() {
   mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">لوحة تحكم الإدارة</h2><p class="muted small" style="margin-bottom:1rem">للمدير العام والموظفين المصرح لهم فقط</p>
     <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div><button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
-    <div class="alert info small" style="margin-top:1rem;display:block">المدير العام: <span class="num">0900000000</span> / <span class="num">Admin@12345</span><br>مشرفة الخرطوم: <span class="num">0911000001</span> · المالية: <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div></div></div>`);
+    <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
+    ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem;display:block">المدير العام: <span class="num">0900000000</span> / <span class="num">Admin@12345</span><br>مشرفة الخرطوم: <span class="num">0911000001</span> · المالية: <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div>` : ''}</div></div>`);
+  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); modal({ title: 'نسيت كلمة المرور؟', body: html`<p>تواصل مع المدير العام ليصدر لك كلمة مرور مؤقتة من صفحة "الموظفون والصلاحيات". إذا كنت المدير العام، تواصل مع الدعم الفني لتوصيلة.</p>` }); });
   $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
 }
 
@@ -660,7 +742,7 @@ const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(pagePayables)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
-  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/login', pageLogin],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/login', pageLogin],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
 let booted = false;
@@ -671,6 +753,8 @@ async function boot(fromAuth = false) {
     if (st.me && !['staff', 'super_admin'].includes(st.me.role)) { api.setSession(null); st.me = null; }
   }
   if (!st.me) { if (location.hash !== '#/login') location.hash = '#/login'; else router.run(); return; }
+  if (st.me.mustChangePassword) { await changePasswordDialog(api, { force: true }); st.me.mustChangePassword = false; }
+  syncPush(api, 'admin');
   await refreshBadges();
   if (!booted) {
     booted = true;

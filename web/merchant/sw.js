@@ -1,9 +1,26 @@
 // Network-first service worker: installable app shell, works offline for static files, never caches API.
-const CACHE = 'tawseela-merchant-v2';
+const CACHE = 'tawseela-merchant-v3';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/merchant/", "/merchant/app.js", "/shared/styles.css", "/shared/ui.js", "/shared/api.js", "/shared/map.js", "/icons/icon-192.png", "/shared/portal.css"])).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-merchant') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   e.respondWith(fetch(e.request).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); } return res; }).catch(() => caches.match(e.request).then((r) => r || caches.match('/merchant/'))));
+});
+
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'توصيلة', body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'توصيلة', {
+    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', dir: 'rtl', lang: 'ar',
+    tag: d.link || undefined, renotify: true, vibrate: [120, 60, 120], data: { url: '/merchant/' + (d.link || '') },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = e.notification.data?.url || '/merchant/';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) if (c.url.includes('/merchant/') && 'focus' in c) { c.navigate(url); return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

@@ -3,12 +3,17 @@ import { config } from './config.js';
 import { openDb, q } from './db.js';
 import { seed } from './seed.js';
 import { createServer } from './app.js';
+import { startJobs } from './lib/jobs.js';
+import { getSetting, setSetting } from './db.js';
 
 openDb();
 if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
   console.log('First run — seeding database…');
   seed({ demo: process.env.SEED_DEMO !== 'false' });
 }
+// Databases seeded by an earlier version: detect demo data so login hints can show test accounts.
+if (getSetting('demo_mode', null) === null) setSetting('demo_mode', !!q.get("SELECT 1 FROM users WHERE phone = '0912000001'"));
+if (process.env.JOBS_DISABLED !== 'true') startJobs();
 
 const server = createServer({ quiet: process.env.LOG_REQUESTS === 'false' });
 server.listen(config.port, config.host, () => {

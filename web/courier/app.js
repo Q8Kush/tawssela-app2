@@ -3,6 +3,7 @@ import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, c
   bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { showMap, directionsUrl } from '/shared/map.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus } from '/shared/account.js';
 
 const api = createApi('courier');
 const view = $('#view');
@@ -40,6 +41,7 @@ async function pageHome() {
   mount(view, html`
     <div class="online-card ${p.online ? 'on' : ''}"><div class="grow"><h2>${p.online ? 'أنت متصل الآن' : 'أنت غير متصل'}</h2><p class="small" style="opacity:.85">${p.online ? 'ستصلك طلبات التوصيل القريبة منك' : 'فعّل الاتصال لاستقبال الطلبات'}</p></div>
       <label class="switch big-switch"><input type="checkbox" id="online" ${p.online ? 'checked' : ''} aria-label="متصل"><span></span></label></div>
+    <div id="push-nudge"></div>
     ${codLocked ? html`<div class="alert danger" style="margin-top:.8rem">🔒 تجاوزت حد النقد المسموح (${moneyText(codCap)}). لن تستقبل طلبات الدفع عند الاستلام حتى تقوم بالتسوية مع الإدارة.</div>` : ''}
     ${active ? html`<a class="alert dark" href="#/active" style="margin-top:.8rem;display:flex">🛵 لديك مهمة جارية: <b class="num">#${active.code}</b> — ${active.store.name}<span class="grow"></span>متابعة ←</a>` : ''}
     <div class="grid grid-3" style="margin-top:.8rem;grid-template-columns:repeat(3,1fr)">
@@ -55,6 +57,7 @@ async function pageHome() {
       pageHome();
     } catch (err) { e.target.checked = !e.target.checked; errorToast(err); }
   });
+  pushStatus('courier').then((ps) => { const n = $('#push-nudge'); if (n && ps !== 'on' && ps !== 'unsupported') n.innerHTML = '<a class="alert info" href="#/account" style="margin-top:.8rem">🔔 فعّل إشعارات الجوال لتصلك الطلبات والتطبيق مغلق ←</a>'; });
   const loadReqs = async () => {
     const box = $('#reqs');
     if (!box) return;
@@ -153,8 +156,11 @@ async function pageAccount() {
   mount(view, html`<div class="card" style="margin-top:1rem"><div class="row"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
       <div class="grow"><h3>${api.user?.name}</h3><div class="small muted num">${api.user?.phone}</div>${p.rating ? html`<div>${stars(p.rating)} <span class="small num">${p.rating}</span></div>` : ''}</div></div>
     <hr><dl class="small" style="display:grid;grid-template-columns:120px 1fr;gap:.4rem;margin:0"><dt class="muted">المدينة</dt><dd style="margin:0">${st.me.city.name_ar}</dd><dt class="muted">المركبة</dt><dd style="margin:0">${VEHICLE_AR[p.vehicle_type]} ${p.plate}</dd><dt class="muted">الحالة</dt><dd style="margin:0">${approvalBadge(p.approval_status)}</dd></dl></div>
-    <button class="btn btn-danger btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
-  bind({ logout: async () => { try { if (p.online) await api.post('/api/courier/online', { online: false }); } catch { /* ignore */ } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
+    <div class="card" style="margin-top:1rem">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك طلبات التوصيل الجديدة كإشعار حتى لو كان التطبيق مغلقاً.</p></div>
+    <button class="btn btn-outline btn-block" style="margin-top:1rem" data-act="pw">🔑 تغيير كلمة المرور</button>
+    <button class="btn btn-danger btn-block" style="margin-top:.6rem" data-act="logout">تسجيل الخروج</button>`);
+  wirePushToggle(view, api, 'courier');
+  bind({ pw: () => changePasswordDialog(api), logout: async () => { try { if (p.online) await api.post('/api/courier/online', { online: false }); } catch { /* ignore */ } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
 }
 
 // ---------------- Onboarding status ----------------
@@ -204,9 +210,11 @@ function pageLogin() {
   top.classList.add('hidden'); $('#nav').classList.add('hidden');
   mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">تطبيق المندوب</h2><p class="muted small" style="margin-bottom:1rem">وصّل الطلبات واكسب دخلاً إضافياً</p>
     <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
+    <p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
     <p class="small" style="text-align:center;margin-top:1rem">مندوب جديد؟ <a class="orange bold" href="#/register">قدّم الآن</a></p>
-    <div class="alert info small" style="margin-top:1rem">تجريبي: <span class="num">0933000001</span> / <span class="num">Demo@1234</span></div></div>`);
+    ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem">تجريبي: <span class="num">0933000001</span> / <span class="num">Demo@1234</span></div>` : ''}</div>`);
+  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة توصيلة'); });
   $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'courier' })); await boot(true); }); });
 }
 
@@ -216,11 +224,13 @@ function pageRegister() {
     <form id="rf"><div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div>
       <div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}"></div>
       <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
-      <div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${st.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div></form>
+      <div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${st.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div>
+      ${termsField()}</form>
     ${docsForm()}<p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div>`);
   wireDocs(async (b) => {
     const rf = $('#rf'); if (!rf.reportValidity()) throw new Error('يرجى تعبئة البيانات الأساسية');
     if (!b.idDoc || !b.photo) throw new Error('صورة الهوية والصورة الشخصية مطلوبتان');
+    b.acceptTerms = !!b.acceptTerms;
     api.setSession(await api.post('/api/auth/register-courier', b));
     toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
   }, () => formData($('#rf')));
@@ -242,7 +252,13 @@ let booted = false;
 async function boot(fromAuth = false) {
   st.meta ||= await api.get('/api/meta');
   if (api.token) {
-    try { await refreshMe(); } catch { api.setSession(null); }
+    try {
+      await refreshMe();
+      const me = (await api.get('/api/me')).user;
+      api.setSession({ token: api.token, user: me });
+      await enforcePasswordChange(api);
+      syncPush(api, 'courier');
+    } catch { api.setSession(null); }
   }
   if (!booted) {
     booted = true;

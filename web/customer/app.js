@@ -3,6 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation, showMap } from '/shared/map.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('customer');
 const view = $('#view');
@@ -625,13 +626,19 @@ async function pageAccount() {
     <div class="section card flat col">
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
       <a href="#/notifications" class="row between"><span>🔔 الإشعارات</span><span>←</span></a><hr>
+      ${pushRow()}<hr>
+      <button class="row between" style="border:0;background:none;padding:0;cursor:pointer;width:100%" data-act="pw"><span>🔑 تغيير كلمة المرور</span><span>←</span></button><hr>
       <button class="row between btn-ghost" style="border:0;background:none;padding:0;cursor:pointer" data-act="city"><span>🏙️ المدينة: <b>${city()?.name_ar}</b></span><span>←</span></button><hr>
       <a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr>
       <a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a><hr>
-      <a href="tel:${state.meta.support}" class="row between"><span>☎️ الدعم الفني</span><span class="num small">${state.meta.support}</span></a>
+      <a href="tel:${state.meta.support}" class="row between"><span>☎️ الدعم الفني</span><span class="num small">${state.meta.support}</span></a><hr>
+      <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span>←</span></a><hr>
+      <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span>←</span></a>
     </div>
     <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button><div style="height:1rem"></div>`);
+  wirePushToggle(view, api, 'customer');
   bind(view, {
+    pw: () => changePasswordDialog(api),
     logout: () => { api.setSession(null); toast('تم تسجيل الخروج'); location.hash = '#/'; },
     add: async () => { if (await addressForm()) pageAccount(); },
     editaddr: async (el) => { if (await addressForm(state.addresses.find((a) => a.id === Number(el.dataset.id)))) pageAccount(); },
@@ -639,13 +646,11 @@ async function pageAccount() {
     city: () => chooseCity(),
     edit: () => {
       const m = modal({ title: 'تعديل الملف الشخصي', body: html`<form id="pf"><div class="field"><label>الاسم</label><input class="input" name="name" value="${me.name}" required minlength="2"></div></form>
-        <hr><h4>تغيير كلمة المرور</h4><form id="pw" style="margin-top:.5rem"><div class="field"><label>الحالية</label><input class="input" type="password" name="current"></div><div class="field"><label>الجديدة (8 أحرف على الأقل)</label><input class="input" type="password" name="next" minlength="8"></div></form>`,
+`,
       foot: html`<button class="btn btn-primary" id="sv">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
       m.el.querySelector('#sv').addEventListener('click', (e) => busy(e.currentTarget, async () => {
         const r = await api.patch('/api/me', { name: m.el.querySelector('[name=name]').value });
         api.setSession({ token: api.token, user: r.user });
-        const pw = formData(m.el.querySelector('#pw'));
-        if (pw.current && pw.next) await api.post('/api/me/password', pw);
         m.close(); toast('تم الحفظ', 'success'); pageAccount();
       }));
     },
@@ -703,18 +708,22 @@ function authPage(mode) {
         <div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="\\+?[0-9]{9,14}" autocomplete="tel"></div>
         <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required minlength="${isReg ? 8 : 1}" autocomplete="${isReg ? 'new-password' : 'current-password'}">${isReg ? html`<span class="hint">8 أحرف على الأقل</span>` : ''}</div>
         ${isReg ? html`<div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${state.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}" ${c.id === state.cityId ? 'selected' : ''}>${c.name_ar}</option>`)}</select></div>` : ''}
+        ${isReg ? termsField() : html`<p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>`}
         <button class="btn btn-primary btn-lg btn-block" id="go">${isReg ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
       </form>
       <p class="small" style="text-align:center;margin-top:1rem">${isReg ? html`لديك حساب؟ <a class="orange bold" href="#/login">سجّل الدخول</a>` : html`ليس لديك حساب؟ <a class="orange bold" href="#/register">أنشئ حساباً</a>`}</p>
-      ${!isReg ? html`<div class="alert info small" style="margin-top:1rem">حساب تجريبي: <span class="num">0912000001</span> / <span class="num">Demo@1234</span></div>` : ''}
+      ${!isReg && state.meta.demo ? html`<div class="alert info small" style="margin-top:1rem">حساب تجريبي: <span class="num">0912000001</span> / <span class="num">Demo@1234</span></div>` : ''}
       <p style="text-align:center;margin-top:.8rem"><a class="small muted" href="#/">← متابعة التصفح كزائر</a></p></div>`);
     const f = $('#af');
+    $('#forgot')?.addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(state.meta.support); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       busy($('#go'), async () => {
         const b = formData(f);
-        const r = isReg ? await api.post('/api/auth/register', b) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
+        const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms }) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
         api.setSession(r);
+        await enforcePasswordChange(api);
+        syncPush(api, 'customer');
         if (r.user.cityId && !state.cityId) { state.cityId = r.user.cityId; localStorage.setItem('tw_city', state.cityId); }
         await loadAddresses();
         toast(`أهلاً ${r.user.name} 👋`, 'success');
@@ -749,6 +758,7 @@ async function boot() {
   await loadAddresses().catch(() => {});
   api.on((ev, d) => { if (ev === 'notification') toast(`🔔 ${d.title}`, 'orange'); });
   router.run();
+  if (api.token) api.get('/api/me').then((d) => { api.setSession({ token: api.token, user: d.user }); enforcePasswordChange(api); syncPush(api, 'customer'); }).catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
 }
 boot();

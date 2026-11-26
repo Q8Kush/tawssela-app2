@@ -211,6 +211,11 @@ export function registerMerchant(r) {
     return { ok: true };
   });
 
+  r.get('/api/merchant/settlements', guard, ({ user }) => {
+    const s = myStore(user);
+    return { payable: merchantPayable(s.id), settlements: q.all('SELECT id, amount, method, reference, note, balance_after, created_at FROM merchant_settlements WHERE store_id = ? ORDER BY id DESC LIMIT 100', s.id) };
+  });
+
   // ---- Analytics ----
   r.get('/api/merchant/analytics', guard, ({ user }) => {
     const s = myStore(user);

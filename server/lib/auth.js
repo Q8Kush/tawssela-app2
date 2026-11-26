@@ -51,7 +51,7 @@ export function verifyToken(token) {
 export function loadUser(token) {
   const t = verifyToken(token);
   if (!t) return null;
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id FROM users WHERE id = ?', t.uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password FROM users WHERE id = ?', t.uid);
   if (!u || u.status !== 'active') return null;
   u.permissions = u.role === 'super_admin' ? [...PERMISSIONS]
     : u.role === 'staff' ? q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((r) => r.permission) : [];

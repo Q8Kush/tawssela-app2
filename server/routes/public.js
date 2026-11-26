@@ -1,5 +1,5 @@
 // Public catalog & discovery endpoints (no auth required).
-import { q, getSetting } from '../db.js';
+import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability } from '../lib/geo.js';
 
@@ -38,6 +38,7 @@ export function registerPublic(r) {
     verticals: VERTICALS,
     cities: q.all('SELECT id, slug, name_ar, name_en, lat, lng, active, min_order FROM cities ORDER BY sort'),
     serviceFee: getSetting('service_fee', 500),
+    demo: getSetting('demo_mode', false),
     currency: 'ج.س',
     support: getSetting('support_phone', '0912345678'),
   }));
@@ -105,11 +106,11 @@ export function registerPublic(r) {
     const city = cityOr404(query.cityId);
     const term = String(query.q || '').trim();
     if (term.length < 2) throw bad('اكتب حرفين على الأقل للبحث');
-    const like = `%${term}%`;
-    const stores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved' AND (name LIKE ? OR tags LIKE ? OR description LIKE ?) LIMIT 30", city.id, like, like, like)
+    const like = `%${arNorm(term)}%`;
+    const stores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved' AND (ar_norm(name) LIKE ? OR ar_norm(tags) LIKE ? OR ar_norm(description) LIKE ?) LIMIT 30", city.id, like, like, like)
       .map((s) => storeCard(s, city, pointFrom(query)));
     const products = q.all(`SELECT p.id, p.name, p.price, p.image, p.unit_label, p.in_stock, p.store_id, s.name AS store_name, s.vertical, s.logo
-      FROM products p JOIN stores s ON s.id = p.store_id WHERE s.city_id = ? AND s.approval_status = 'approved' AND p.active = 1 AND (p.name LIKE ? OR p.description LIKE ?) LIMIT 40`, city.id, like, like);
+      FROM products p JOIN stores s ON s.id = p.store_id WHERE s.city_id = ? AND s.approval_status = 'approved' AND p.active = 1 AND (ar_norm(p.name) LIKE ? OR ar_norm(p.description) LIKE ?) LIMIT 40`, city.id, like, like);
     return { stores, products };
   });
 }

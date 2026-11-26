@@ -3,6 +3,7 @@ import { html, mount, $, $$, money, fmtDateTime, timeAgo, toast, errorToast, mod
   bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation } from '/shared/map.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('merchant');
 const root = $('#root');
@@ -20,7 +21,8 @@ function shell(active, content, title) {
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
       <div class="me-box">${logo(s.logo)}<style>.me-box .logo{width:36px;height:36px;border-radius:10px;margin-bottom:.4rem}</style><b style="color:#fff">${s.name}</b><div>${VERTICAL_AR[s.vertical]} · ${st.city?.name_ar || ''}</div>
-        <button class="btn btn-sm btn-dark" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button></div>
+        <button class="btn btn-sm btn-dark" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08)" data-act="pw">🔑 تغيير كلمة المرور</button>
+        <button class="btn btn-sm btn-dark" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button></div>
     </aside>
     <div class="main">
       <div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><h1 class="grow">${title}</h1>
@@ -31,6 +33,7 @@ function shell(active, content, title) {
     </div></div>`);
   bindActions(root, {
     logout: () => { api.setSession(null); st.store = null; location.hash = '#/login'; },
+    pw: () => changePasswordDialog(api),
     menu: () => $('#shell').classList.toggle('open'),
     sound: () => { st.soundOn = !st.soundOn; localStorage.setItem('tw_m_sound', st.soundOn ? '1' : '0'); if (st.soundOn) beep(1); router.run(); },
     opstatus: async (el) => {
@@ -281,6 +284,7 @@ async function pageStore() {
         <div id="coverprev" style="height:120px;border-radius:14px;overflow:hidden;margin-top:.8rem"></div>
         <label class="btn btn-sm btn-outline" style="margin-top:.5rem"><input type="file" accept="image/*" class="sr-only" id="coverfile">رفع صورة الغلاف</label>
       </div>
+      <div class="card">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك الطلبات الجديدة كإشعار على الجوال حتى لو كانت البوابة مغلقة.</p></div>
       <div class="card flat"><dl class="kv"><dt>المدينة</dt><dd>${st.city?.name_ar}</dd><dt>النوع</dt><dd>${VERTICAL_AR[s.vertical]}</dd><dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? st.city?.commission_pct}</span>%</dd><dt>الحالة</dt><dd>${approvalBadge(s.approval_status)}</dd></dl></div>
     </div>
     <div style="grid-column:1/-1"><button class="btn btn-primary btn-lg" id="save">حفظ التغييرات</button></div>
@@ -288,6 +292,7 @@ async function pageStore() {
   const showC = () => { $('#coords').textContent = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`; };
   const prevs = () => { mount($('#logoprev'), logo(logoVal)); $('#logoprev .logo') && ($('#logoprev .logo').style.cssText = 'width:64px;height:64px;border-radius:16px'); mount($('#coverprev'), media(cover, { emoji: logoVal && isEmoji(logoVal) ? logoVal : '🏪' })); $('#coverprev .media').style.height = '100%'; };
   showC(); prevs();
+  wirePushToggle(c, api, 'merchant');
   $('#pick').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = r; showC(); } });
   const up = async (file) => (await api.post('/api/uploads', { dataUrl: await fileToDataUrl(file, { maxDim: 1200 }) })).url;
   $('#logofile').addEventListener('change', async (e) => { try { logoVal = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
@@ -306,7 +311,7 @@ async function pageStore() {
 // ---------------- Reports ----------------
 async function pageReports() {
   const c = shell('reports', html`<div class="center"><div class="spinner"></div></div>`, 'التقارير والمبيعات');
-  const [a, s] = await Promise.all([api.get('/api/merchant/analytics'), api.get('/api/merchant/store')]);
+  const [a, s, setl] = await Promise.all([api.get('/api/merchant/analytics'), api.get('/api/merchant/store'), api.get('/api/merchant/settlements')]);
   const max = Math.max(1, ...a.week.map((d) => d.revenue));
   mount(c, html`
     <div class="grid grid-4">
@@ -320,7 +325,9 @@ async function pageReports() {
         <p class="small muted" style="margin-top:.6rem">صافي الأسبوع بعد العمولة: <b>${money(a.week.reduce((x, d) => x + d.net, 0))}</b></p></div>
       <div class="card"><h3 style="margin-bottom:.6rem">ملخص 7 أيام</h3><dl class="kv"><dt>إجمالي الطلبات</dt><dd class="num">${a.totals.total || 0}</dd><dt>تم توصيلها</dt><dd class="num green">${a.totals.delivered || 0}</dd><dt>مرفوضة</dt><dd class="num red">${a.totals.rejected || 0}</dd><dt>ملغاة</dt><dd class="num">${a.totals.cancelled || 0}</dd></dl>
         <h4 style="margin:1rem 0 .5rem">الأكثر مبيعاً (30 يوم)</h4>${a.top.length ? a.top.map((t, i) => html`<div class="sum-row small"><span>${i + 1}. ${t.name}</span><span><span class="num">${t.qty}</span> قطعة · ${money(t.revenue)}</span></div>`) : html`<p class="muted small">لا توجد بيانات بعد</p>`}</div>
-    </div>`);
+    </div>
+    <div class="card" style="margin-top:1rem"><div class="row between"><h3>💸 المبالغ المحوّلة لك من المنصة</h3><span class="small">المتبقي: <b>${money(setl.payable)}</b></span></div>
+      ${setl.settlements.length ? html`<div class="table-wrap" style="box-shadow:none;margin-top:.6rem"><table class="table"><thead><tr><th>التاريخ</th><th>المبلغ</th><th>الطريقة</th><th>المرجع</th></tr></thead><tbody>${setl.settlements.map((x) => html`<tr><td class="small">${fmtDateTime(x.created_at)}</td><td><b>${money(x.amount)}</b></td><td class="small">${x.method === 'cash_office' ? 'نقداً بالمكتب' : 'تحويل بنكي / بنكك'}</td><td class="num small">${x.reference || '—'}</td></tr>`)}</tbody></table></div>` : html`<p class="muted small" style="margin-top:.4rem">لم تُسجّل تحويلات بعد</p>`}</div>`);
 }
 
 // ---------------- Documents / onboarding status ----------------
@@ -364,9 +371,11 @@ async function pageDocuments() {
 function pageLogin() {
   mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">بوابة التجار</h2><p class="muted small" style="margin-bottom:1rem">للمطاعم والصيدليات والسوبر ماركت</p>
     <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
+    <p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
     <p class="small" style="text-align:center;margin-top:1rem">شريك جديد؟ <a class="orange bold" href="#/register">سجّل متجرك الآن</a></p>
-    <div class="alert info small" style="margin-top:1rem">تجريبي (برجر هاوس): <span class="num">0922000004</span> / <span class="num">Demo@1234</span></div></div></div>`);
+    ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem">تجريبي (برجر هاوس): <span class="num">0922000004</span> / <span class="num">Demo@1234</span></div>` : ''}</div></div>`);
+  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة توصيلة'); });
   $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'merchant' })); await boot(true); }); });
 }
 
@@ -388,7 +397,8 @@ function pageRegister() {
       <div class="field"><label>وصف مختصر</label><textarea class="input" name="description" maxlength="300"></textarea></div>
       <div class="field"><label>موقع المتجر على الخريطة</label><button type="button" class="btn btn-outline" id="pick">📍 تحديد الموقع</button><span class="hint" id="coords">لم يتم التحديد</span></div>
       <h4 style="margin:.6rem 0 .5rem">3. المستندات الرسمية</h4><div id="docs" class="col"></div>
-      <button class="btn btn-primary btn-lg btn-block" style="margin-top:1rem" id="go">إرسال طلب الانضمام</button>
+      <div style="margin-top:1rem">${termsField()}</div>
+      <button class="btn btn-primary btn-lg btn-block" id="go">إرسال طلب الانضمام</button>
     </form><p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div></div>`);
   const renderDocs = () => {
     const v = $('#vert').value;
@@ -413,7 +423,7 @@ function pageRegister() {
       const missing = REQUIRED[b.vertical].filter((t) => !docs[t]);
       if (missing.length) throw new Error(`يرجى رفع: ${missing.map((t) => DOC_AR[t]).join('، ')}`);
       const r = await api.post('/api/auth/register-merchant', {
-        name: b.name, phone: b.phone, password: b.password,
+        name: b.name, phone: b.phone, password: b.password, acceptTerms: !!b.acceptTerms,
         store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
         documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
       });
@@ -443,6 +453,7 @@ async function boot(fromAuth = false) {
     const d = await api.get('/api/merchant/store');
     st.store = d.store; st.docs = d.documents; st.city = d.city;
   } catch (e) { errorToast(e); api.setSession(null); location.hash = '#/login'; return; }
+  api.get('/api/me').then((r) => { api.setSession({ token: api.token, user: r.user }); enforcePasswordChange(api); syncPush(api, 'merchant'); }).catch(() => {});
   if (!booted) {
     booted = true;
     api.on((ev, d) => { if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); if (/اعتماد|إيقاف|رفض|تفعيل/.test(d.title)) api.get('/api/merchant/store').then((r) => { st.store = r.store; router.run(); }); } });

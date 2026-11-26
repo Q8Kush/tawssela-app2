@@ -271,6 +271,7 @@ export function seed({ demo = true } = {}) {
       Number(q.run('INSERT INTO users(role, name, phone, email, password_hash, city_id) VALUES (?,?,?,?,?,?)', role, name, phone, email, hashPassword(pw), cid).lastInsertRowid);
 
     user('super_admin', 'المدير العام', config.adminPhone, config.adminPassword, null, 'gm@tawseela.sd');
+    setSetting('demo_mode', !!demo);
     if (!demo) return;
 
     const P = 'Demo@1234';

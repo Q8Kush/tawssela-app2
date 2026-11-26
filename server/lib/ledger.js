@@ -103,3 +103,22 @@ export function settleCourier({ courierId, amount, method, reference, note, by }
     return { settlementId, before: pos, after };
   });
 }
+
+/** Pay out (part of) a merchant's payable balance. */
+export function settleMerchant({ storeId, amount, method, reference, note, by }) {
+  return tx(() => {
+    const before = merchantPayable(storeId);
+    if (before <= 0) throw bad('لا توجد مستحقات لهذا التاجر');
+    if (amount > before) throw bad(`المبلغ يتجاوز مستحقات التاجر (${before})`);
+    const journalId = postJournal({
+      type: 'merchant_settlement', refType: 'store', refId: storeId, memo: note || '', by,
+      lines: [
+        { account: 'MERCHANT_PAYABLE', partyType: 'store', partyId: storeId, amount },
+        { account: method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK', amount: -amount },
+      ],
+    });
+    const r = q.run(`INSERT INTO merchant_settlements(store_id, amount, method, reference, note, journal_id, balance_before, balance_after, settled_by)
+      VALUES (?,?,?,?,?,?,?,?,?)`, storeId, amount, method, reference || '', note || '', journalId, before, merchantPayable(storeId), by);
+    return { settlementId: Number(r.lastInsertRowid), before, after: merchantPayable(storeId) };
+  });
+}

@@ -6,6 +6,7 @@ import { v, parse, phone, password } from '../lib/validate.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, audit } from '../lib/auth.js';
 import { saveDataUrl, privatePath } from '../lib/files.js';
 import { subscribe, publish, notify } from '../lib/events.js';
+import { vapidKeys } from '../lib/push.js';
 
 const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff', 'super_admin'] };
 export const REQUIRED_DOCS = {
@@ -15,7 +16,11 @@ export const REQUIRED_DOCS = {
 };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
-const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [] });
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password });
+function requireTerms(body) {
+  if (body?.acceptTerms !== true) throw bad('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
+}
+const markTerms = (uid) => q.run("UPDATE users SET terms_accepted_at = datetime('now') WHERE id = ?", uid);
 
 function assertPhoneFree(p) {
   if (q.get('SELECT 1 FROM users WHERE phone = ?', p)) throw new HttpError(409, 'رقم الهاتف مسجل مسبقاً');
@@ -57,9 +62,11 @@ export function registerAuth(r) {
 
   r.post('/api/auth/register', ({ body }) => {
     const b = parse({ name: v.str({ min: 2, max: 80 }), phone, password, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }), cityId: v.int({ min: 1 }) }, body);
+    requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.cityId);
     const res = q.run("INSERT INTO users(role, name, phone, email, password_hash, city_id) VALUES ('customer',?,?,?,?,?)", b.name, b.phone, b.email || null, hashPassword(b.password), b.cityId);
+    markTerms(Number(res.lastInsertRowid));
     const u = q.get('SELECT * FROM users WHERE id = ?', Number(res.lastInsertRowid));
     return { token: signToken(u), user: publicUser(u) };
   });
@@ -74,11 +81,13 @@ export function registerAuth(r) {
       }),
       documents: v.arr(docShape, { min: 1, max: 6 }),
     }, body);
+    requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.store.cityId);
     return tx(() => {
       const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id) VALUES ('merchant',?,?,?,?)", b.name, b.phone, hashPassword(b.password), b.store.cityId);
       const uid = Number(u.lastInsertRowid);
+      markTerms(uid);
       const logo = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' }[b.store.vertical];
       const s = q.run(`INSERT INTO stores(owner_id, vertical, name, description, city_id, address, lat, lng, logo, owner_contact, approval_status)
         VALUES (?,?,?,?,?,?,?,?,?,?, 'pending')`, uid, b.store.vertical, b.store.name, b.store.description || '', b.store.cityId, b.store.address, b.store.lat, b.store.lng, logo, b.store.contact || b.phone);
@@ -98,11 +107,13 @@ export function registerAuth(r) {
       idDoc: v.str({ max: 8_000_000 }), licenseDoc: v.str({ max: 8_000_000, optional: true }), photo: v.str({ max: 8_000_000 }),
     }, body);
     if (b.vehicleType !== 'bicycle' && (!b.plate || !b.licenseDoc)) throw bad('رقم اللوحة ورخصة القيادة مطلوبان للدراجة النارية والسيارة');
+    requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.cityId);
     return tx(() => {
       const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id) VALUES ('courier',?,?,?,?)", b.name, b.phone, hashPassword(b.password), b.cityId);
       const uid = Number(u.lastInsertRowid);
+      markTerms(uid);
       const idDoc = saveDataUrl(b.idDoc, { visibility: 'private', field: 'idDoc' }).fileName;
       const lic = b.licenseDoc ? saveDataUrl(b.licenseDoc, { visibility: 'private', field: 'licenseDoc' }).fileName : null;
       const photo = saveDataUrl(b.photo, { visibility: 'private', field: 'photo' }).fileName;
@@ -127,7 +138,9 @@ export function registerAuth(r) {
     const b = parse({ current: v.str({ min: 1, max: 72, trim: false }), next: password }, body);
     const row = q.get('SELECT password_hash FROM users WHERE id = ?', user.id);
     if (!verifyPassword(b.current, row.password_hash)) throw bad('كلمة المرور الحالية غير صحيحة');
-    q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.next), user.id);
+    if (b.current === b.next) throw bad('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
+    q.run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hashPassword(b.next), user.id);
+    audit(user, 'user.password_changed', 'user', user.id, {});
     return { ok: true };
   });
 
@@ -163,6 +176,20 @@ export function registerAuth(r) {
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
     fs.createReadStream(file).pipe(res);
+  });
+
+  // Web Push subscriptions (notifications while the app is closed).
+  r.get('/api/push/key', () => ({ publicKey: vapidKeys().publicKey }));
+  r.post('/api/push/subscribe', requireAuth, ({ user, body }) => {
+    const b = parse({ endpoint: v.str({ min: 10, max: 1000, pattern: /^https:\/\// }), keys: v.obj({ p256dh: v.str({ min: 20, max: 200 }), auth: v.str({ min: 8, max: 100 }) }) }, body);
+    q.run(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth) VALUES (?,?,?,?)
+      ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`, user.id, b.endpoint, b.keys.p256dh, b.keys.auth);
+    return { ok: true };
+  });
+  r.post('/api/push/unsubscribe', requireAuth, ({ user, body }) => {
+    const b = parse({ endpoint: v.str({ min: 10, max: 1000 }) }, body);
+    q.run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', b.endpoint, user.id);
+    return { ok: true };
   });
 
   // Server-Sent Events. Token via query because EventSource cannot set headers.

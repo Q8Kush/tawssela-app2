@@ -1,5 +1,6 @@
 // Real-time engine: Server-Sent Events hub with channel subscriptions + notifications.
 import { q } from '../db.js';
+import { sendPush } from './push.js';
 
 /** @type {Map<string, Set<import('node:http').ServerResponse>>} */
 const channels = new Map();
@@ -34,6 +35,7 @@ export function publish(channel, event, data) {
 export function notify(userId, title, body = '', link = '') {
   const r = q.run('INSERT INTO notifications(user_id,title,body,link) VALUES (?,?,?,?)', userId, title, body, link);
   publish(`user:${userId}`, 'notification', { id: Number(r.lastInsertRowid), title, body, link });
+  if (process.env.PUSH_DISABLED !== 'true') sendPush(userId, { title, body, link }).catch(() => {});
 }
 
 /** Broadcast an order change to every interested party. */

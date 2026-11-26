@@ -9,6 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-test-'));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
+process.env.PUSH_DISABLED = 'true';
 
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -203,7 +204,7 @@ test('closed city and closed store block ordering', async () => {
 test('merchant onboarding: approval requires verified documents', async () => {
   const doc = { type: 'commercial_registration', dataUrl: PNG, name: 'cr.png' };
   const reg = await ok(api('POST', '/api/auth/register-merchant', { body: {
-    name: 'تاجر تجريبي', phone: '0999111222', password: 'Merchant@123',
+    name: 'تاجر تجريبي', phone: '0999111222', password: 'Merchant@123', acceptTerms: true,
     store: { name: 'مطعم تجريبي', vertical: 'restaurant', cityId: 1, address: 'الخرطوم شارع النيل', lat: 15.5, lng: 32.56 },
     documents: [doc, { ...doc, type: 'health_license' }],
   } }));
@@ -218,14 +219,14 @@ test('merchant onboarding: approval requires verified documents', async () => {
   assert.equal(me.store.approval_status, 'approved');
   // pharmacy without permit is rejected at registration
   const r = await api('POST', '/api/auth/register-merchant', { body: {
-    name: 'صيدلي', phone: '0999111333', password: 'Merchant@123',
+    name: 'صيدلي', phone: '0999111333', password: 'Merchant@123', acceptTerms: true,
     store: { name: 'صيدلية ناقصة', vertical: 'pharmacy', cityId: 1, address: 'الخرطوم', lat: 15.5, lng: 32.56 }, documents: [doc, { ...doc, type: 'health_license' }],
   } });
   assert.equal(r.status, 400);
 });
 
 test('courier onboarding: pending courier cannot go online until approved', async () => {
-  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG } }));
+  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true } }));
   assert.equal((await api('POST', '/api/courier/online', { token: reg.token, body: { online: true } })).status, 403);
   const uid = q.get("SELECT id FROM users WHERE phone = '0999222333'").id;
   assert.equal((await api('POST', `/api/admin/couriers/${uid}/reject`, { token: admin, body: {} })).status, 400, 'reason required');
@@ -262,4 +263,94 @@ test('admin content control: banners and promos CRUD reflect on the customer hom
   await ok(api('POST', '/api/admin/promos', { token: admin, body: { code: 'EID50', type: 'fixed', value: 1000, min_subtotal: 0, per_user_limit: 1, active: true } }));
   const qt = await ok(api('POST', '/api/customer/quote', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], promoCode: 'eid50' } }));
   assert.equal(qt.quote.discount, 1000);
+});
+
+test('registration requires accepting terms', async () => {
+  const body = { name: 'عميل', phone: '0999444555', password: 'Customer@1', cityId: 1 };
+  assert.equal((await api('POST', '/api/auth/register', { body })).status, 400);
+  await ok(api('POST', '/api/auth/register', { body: { ...body, acceptTerms: true } }));
+});
+
+test('Arabic search ignores hamza / taa-marbuta / alef-maqsura differences', async () => {
+  const d = await ok(api('GET', '/api/search?cityId=1&q=' + encodeURIComponent('اكله')));  // matches "أكلة" (tag/desc) or none; check a known item:
+  void d;
+  const kisra = await ok(api('GET', '/api/search?cityId=1&q=' + encodeURIComponent('قراصه')));
+  assert.ok(kisra.products.some((p) => p.name.includes('قراصة')));
+  const amox = await ok(api('GET', '/api/search?cityId=1&q=' + encodeURIComponent('اموكسيسيلين')));
+  assert.ok(amox.products.some((p) => p.name.startsWith('أموكسيسيلين')));
+});
+
+test('staff password reset forces a change on next login', async () => {
+  const uid = q.get("SELECT id FROM users WHERE phone = '0912000002'").id;
+  const sup = await login('0911000001', 'admin');
+  const r = await ok(api('POST', `/api/admin/users/${uid}/reset-password`, { token: sup }));
+  const fin = await login('0911000002', 'admin');
+  assert.equal((await api('POST', `/api/admin/users/${uid}/reset-password`, { token: fin })).status, 403, 'finance staff lacks orders.intervene');
+  const gmId = q.get("SELECT id FROM users WHERE role = 'super_admin'").id;
+  assert.equal((await api('POST', `/api/admin/users/${gmId}/reset-password`, { token: admin })).status, 403);
+  const l = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: r.tempPassword, portal: 'customer' } }));
+  assert.equal(l.user.mustChangePassword, true);
+  await ok(api('POST', '/api/me/password', { token: l.token, body: { current: r.tempPassword, next: 'NewPass@123' } }));
+  assert.equal((await ok(api('GET', '/api/me', { token: l.token }))).user.mustChangePassword, false);
+});
+
+test('merchant settlement pays out the payable balance through the ledger', async () => {
+  const fin = await login('0911000002', 'admin');
+  const before = (await ok(api('GET', `/api/admin/finance/merchants/${burger.id}`, { token: fin }))).payable;
+  assert.ok(before > 0);
+  assert.equal((await api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: 1000, method: 'bank_transfer' } })).status, 400, 'reference required');
+  assert.equal((await api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: before + 1, method: 'cash_office' } })).status, 400);
+  await ok(api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: 1000, method: 'bank_transfer', reference: 'BK-1' } }));
+  const mine = await ok(api('GET', '/api/merchant/settlements', { token: merchant }));
+  assert.equal(mine.payable, before - 1000);
+  assert.equal(mine.settlements[0].amount, 1000);
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM (SELECT journal_id, SUM(amount) s FROM ledger_lines GROUP BY journal_id HAVING s != 0)').n, 0);
+});
+
+test('background jobs: unaccepted orders auto-cancel, unassigned orders alert staff once', async () => {
+  const { expireUnacceptedOrders, alertUnassignedOrders } = await import('../server/lib/jobs.js');
+  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod' } }));
+  q.run("UPDATE orders SET created_at = datetime('now', '-30 minutes') WHERE id = ?", placed.order.id);
+  assert.ok(expireUnacceptedOrders() >= 1);
+  const o = q.get('SELECT status, cancelled_by FROM orders WHERE id = ?', placed.order.id);
+  assert.deepEqual([o.status, o.cancelled_by], ['CANCELLED', 'system']);
+
+  const p2 = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod' } }));
+  await ok(api('POST', `/api/merchant/orders/${p2.order.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
+  q.run("UPDATE orders SET accepted_at = datetime('now', '-30 minutes') WHERE id = ?", p2.order.id);
+  const gm = q.get("SELECT id FROM users WHERE role='super_admin'").id;
+  const n0 = q.get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ?', gm).n;
+  assert.ok(alertUnassignedOrders() >= 1);
+  assert.equal(alertUnassignedOrders(), 0, 'alerts only once');
+  assert.ok(q.get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ?', gm).n > n0);
+});
+
+test('web push payload encryption round-trips (RFC 8291)', async () => {
+  const crypto = await import('node:crypto');
+  const { encryptPayload, vapidKeys } = await import('../server/lib/push.js');
+  assert.equal(Buffer.from(vapidKeys().publicKey, 'base64url').length, 65);
+  const ua = crypto.createECDH('prime256v1'); ua.generateKeys();
+  const auth = crypto.randomBytes(16);
+  const msg = JSON.stringify({ title: 'طلب جديد', body: 'اختبار' });
+  const enc = encryptPayload(msg, ua.getPublicKey().toString('base64url'), auth.toString('base64url'));
+  const salt = enc.subarray(0, 16), idlen = enc[20], asPub = enc.subarray(21, 21 + idlen), ct = enc.subarray(21 + idlen);
+  const shared = ua.computeSecret(asPub);
+  const ikm = Buffer.from(crypto.hkdfSync('sha256', shared, auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua.getPublicKey(), asPub]), 32));
+  const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+  const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+  const d = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+  d.setAuthTag(ct.subarray(ct.length - 16));
+  const plain = Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+  assert.equal(plain[plain.length - 1], 2);
+  assert.equal(plain.subarray(0, -1).toString(), msg);
+  await ok(api('POST', '/api/push/subscribe', { token: customer, body: { endpoint: 'https://push.example.com/abc123', keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } } }));
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM push_subscriptions').n, 1);
+});
+
+test('backups: GM can create and list consistent snapshots; staff cannot', async () => {
+  const r = await ok(api('POST', '/api/admin/backups', { token: admin }));
+  assert.match(r.backup.name, /^tawseela-\d{8}-\d{6}\.db$/);
+  assert.ok(r.backup.size > 10000);
+  const sup = await login('0911000001', 'admin');
+  assert.equal((await api('GET', '/api/admin/backups', { token: sup })).status, 403);
 });

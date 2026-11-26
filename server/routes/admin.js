@@ -1,10 +1,14 @@
 // Super Admin Command Center API. Every route is guarded by a granular permission and city scope.
-import { q, tx, getSetting, setSetting } from '../db.js';
+import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
 import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS } from '../lib/auth.js';
 import { notify, publish } from '../lib/events.js';
-import { courierPosition, settleCourier, merchantPayable } from '../lib/ledger.js';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { courierPosition, settleCourier, merchantPayable, settleMerchant } from '../lib/ledger.js';
+import { createBackup, listBackups, backupPath } from '../lib/backup.js';
+import { forbidden } from '../lib/http.js';
 import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked } from '../lib/orders.js';
 import { REQUIRED_DOCS } from './auth.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
@@ -13,7 +17,7 @@ const staff = requireRole('staff', 'super_admin');
 const P = (perm) => requirePerm(perm);
 const superOnly = requireRole('super_admin');
 
-const like = (s) => `%${String(s || '').trim()}%`;
+const like = (s) => `%${arNorm(String(s || '').trim())}%`;
 const actorOf = (u) => ({ id: u.id, role: u.role, name: u.name });
 
 function storeOr404(id) {
@@ -113,7 +117,7 @@ export function registerAdmin(r) {
     if (query.status) { where.push('s.approval_status = ?'); params.push(query.status); }
     if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
     if (query.cityId) { where.push('s.city_id = ?'); params.push(Number(query.cityId)); }
-    if (query.q) { where.push('(s.name LIKE ? OR u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(s.name) LIKE ? OR ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
     const rows = q.all(`SELECT s.*, u.name AS owner_name, u.phone AS owner_phone, c.name_ar AS city_name,
       (SELECT COUNT(*) FROM store_documents d WHERE d.store_id = s.id) AS docs_count,
       (SELECT COUNT(*) FROM store_documents d WHERE d.store_id = s.id AND d.verify_status = 'verified') AS docs_verified,
@@ -196,7 +200,7 @@ export function registerAdmin(r) {
   r.get('/api/admin/products', P('content.view'), ({ user, query }) => {
     const cs = citySql(user, 's.city_id');
     const where = [cs.sql], params = [...cs.params];
-    if (query.q) { where.push('(p.name LIKE ? OR s.name LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(p.name) LIKE ? OR ar_norm(s.name) LIKE ?)'); params.push(like(query.q), like(query.q)); }
     if (query.storeId) { where.push('p.store_id = ?'); params.push(Number(query.storeId)); }
     if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
     if (query.stock === 'out') where.push('p.in_stock = 0');
@@ -230,7 +234,7 @@ export function registerAdmin(r) {
     if (query.status) { where.push('c.approval_status = ?'); params.push(query.status); }
     if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
     if (query.online === '1') where.push('c.online = 1');
-    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ? OR c.plate LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ? OR ar_norm(c.plate) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
     const rows = q.all(`SELECT c.*, u.name, u.phone, u.created_at, ci.name_ar AS city_name,
       (SELECT COUNT(*) FROM orders o WHERE o.courier_id = c.user_id AND o.status='DELIVERED') AS trips
       FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY c.approval_status = 'pending' DESC, u.id DESC LIMIT 300`, ...params);
@@ -264,7 +268,7 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'c.city_id');
     const where = [cs.sql, "c.approval_status IN ('approved','suspended')"], params = [...cs.params];
     if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
-    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ?)'); params.push(like(query.q), like(query.q)); }
     const rows = q.all(`SELECT c.user_id, c.city_id, c.online, c.approval_status, u.name, u.phone, ci.name_ar AS city_name, ci.cod_cap,
       (SELECT COUNT(*) FROM orders o WHERE o.courier_id = c.user_id AND o.status='DELIVERED' AND o.settlement_id IS NULL) AS unsettled_trips
       FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY u.name`, ...params);
@@ -337,7 +341,7 @@ export function registerAdmin(r) {
     if (query.status) { where.push('o.status = ?'); params.push(query.status); }
     if (query.cityId) { where.push('o.city_id = ?'); params.push(Number(query.cityId)); }
     if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
-    if (query.q) { where.push('(o.code LIKE ? OR u.name LIKE ? OR u.phone LIKE ? OR s.name LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(o.code) LIKE ? OR ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ? OR ar_norm(s.name) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q), like(query.q)); }
     const rows = q.all(`SELECT o.id, o.code, o.status, o.courier_status, o.total, o.payment_method, o.created_at, o.updated_at, o.city_id, o.courier_id,
       s.name AS store_name, s.vertical, s.logo, u.name AS customer_name, u.phone AS customer_phone, k.name AS courier_name, ci.name_ar AS city_name,
       CAST((julianday('now') - julianday(o.created_at)) * 1440 AS INTEGER) AS age_min
@@ -382,7 +386,7 @@ export function registerAdmin(r) {
   // ---------- Customers ----------
   r.get('/api/admin/customers', P('orders.view'), ({ query }) => {
     const where = ["u.role = 'customer'"], params = [];
-    if (query.q) { where.push('(u.name LIKE ? OR u.phone LIKE ?)'); params.push(like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ?)'); params.push(like(query.q), like(query.q)); }
     return {
       customers: q.all(`SELECT u.id, u.name, u.phone, u.email, u.status, u.created_at, c.name_ar AS city_name,
         (SELECT COUNT(*) FROM orders o WHERE o.customer_id = u.id) AS orders_count,
@@ -482,10 +486,16 @@ export function registerAdmin(r) {
   });
 
   r.get('/api/admin/settings', P('content.view'), () => ({
-    settings: { service_fee: getSetting('service_fee', 500), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678') },
+    settings: {
+      service_fee: getSetting('service_fee', 500), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678'),
+      merchant_accept_timeout_min: getSetting('merchant_accept_timeout_min', 8), dispatch_alert_min: getSetting('dispatch_alert_min', 10),
+    },
   }));
   r.put('/api/admin/settings', P('content.manage'), ({ user, body }) => {
-    const b = parse({ service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }) }, body);
+    const b = parse({
+      service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }),
+      merchant_accept_timeout_min: v.int({ min: 0, max: 120 }), dispatch_alert_min: v.int({ min: 0, max: 240 }),
+    }, body);
     for (const [k, val] of Object.entries(b)) setSetting(k, val);
     audit(user, 'settings.updated', 'settings', null, b);
     return { settings: b };
@@ -567,8 +577,63 @@ export function registerAdmin(r) {
     const where = ['1=1'], params = [];
     if (query.actorId) { where.push('actor_id = ?'); params.push(Number(query.actorId)); }
     if (query.entity) { where.push('entity = ?'); params.push(query.entity); }
-    if (query.q) { where.push('(action LIKE ? OR actor_name LIKE ? OR details LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
+    if (query.q) { where.push('(ar_norm(action) LIKE ? OR ar_norm(actor_name) LIKE ? OR ar_norm(details) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
     return { logs: q.all(`SELECT * FROM audit_logs WHERE ${where.join(' AND ')} AND action != 'rx.uploaded' ORDER BY id DESC LIMIT 300`, ...params) };
+  });
+
+  // ---------- Merchant settlements ----------
+  r.get('/api/admin/finance/merchants/:id', P('finance.view'), ({ user, params }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    return {
+      store: { id: s.id, name: s.name, logo: s.logo, vertical: s.vertical, owner_contact: s.owner_contact },
+      payable: merchantPayable(s.id),
+      orders: q.all(`SELECT id, code, subtotal, commission_amount, courier_fee - delivery_fee AS subsidy, subtotal - commission_amount - (courier_fee - delivery_fee) AS net, delivered_at
+        FROM orders WHERE store_id = ? AND status = 'DELIVERED' ORDER BY id DESC LIMIT 50`, s.id),
+      settlements: q.all('SELECT m.*, u.name AS settled_by_name FROM merchant_settlements m JOIN users u ON u.id = m.settled_by WHERE m.store_id = ? ORDER BY m.id DESC', s.id),
+    };
+  });
+  r.post('/api/admin/finance/merchants/:id/settle', P('finance.settle'), ({ user, params, body }) => {
+    const s = storeOr404(params.id);
+    assertCity(user, s.city_id);
+    const b = parse({ amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer']), reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }) }, body);
+    if (b.method === 'bank_transfer' && !b.reference) throw bad('رقم المرجع / الإيصال مطلوب للتحويل البنكي');
+    const r2 = settleMerchant({ storeId: s.id, amount: b.amount, method: b.method, reference: b.reference, note: b.note, by: user.id });
+    audit(user, 'finance.merchant_settled', 'store', s.id, { amount: b.amount, method: b.method, reference: b.reference });
+    notify(s.owner_id, 'تم تحويل مستحقاتك', `مبلغ ${b.amount} ج.س${b.reference ? ` — مرجع ${b.reference}` : ''}`, '#/reports');
+    return r2;
+  });
+
+  // ---------- Password reset by staff (no SMS yet) ----------
+  r.post('/api/admin/users/:id/reset-password', staff, ({ user, params }) => {
+    const target = q.get('SELECT id, role, name, city_id FROM users WHERE id = ?', Number(params.id));
+    if (!target) throw notFound('المستخدم غير موجود');
+    const need = { customer: 'orders.intervene', merchant: 'merchants.approve', courier: 'couriers.approve' }[target.role];
+    if (target.role === 'super_admin') throw forbidden('غيّر كلمة مرور المدير العام من حسابك');
+    if (target.role === 'staff' && user.role !== 'super_admin') throw forbidden();
+    if (need && !user.permissions.includes(need)) throw forbidden(`هذا الإجراء يتطلب الصلاحية: ${need}`);
+    if (target.role === 'merchant') { const st = q.get('SELECT city_id FROM stores WHERE owner_id = ?', target.id); if (st) assertCity(user, st.city_id); }
+    if (target.role === 'courier') { const c = q.get('SELECT city_id FROM courier_profiles WHERE user_id = ?', target.id); if (c) assertCity(user, c.city_id); }
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const temp = Array.from(crypto.randomBytes(10), (x) => alphabet[x % alphabet.length]).join('');
+    q.run('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', hashPassword(temp), target.id);
+    audit(user, 'user.password_reset', 'user', target.id, { role: target.role, name: target.name });
+    return { tempPassword: temp, name: target.name };
+  });
+
+  // ---------- Backups (General Manager only) ----------
+  r.get('/api/admin/backups', superOnly, () => ({ backups: listBackups() }));
+  r.post('/api/admin/backups', superOnly, ({ user }) => {
+    const b = createBackup();
+    audit(user, 'backup.created', 'backup', null, b);
+    return { backup: b, backups: listBackups() };
+  });
+  r.get('/api/admin/backups/:name', superOnly, ({ user, params, res }) => {
+    const f = backupPath(params.name);
+    if (!f) throw notFound('النسخة غير موجودة');
+    audit(user, 'backup.downloaded', 'backup', null, { name: params.name });
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${params.name}"`, 'Content-Length': fs.statSync(f).size });
+    fs.createReadStream(f).pipe(res);
   });
 
   r.get('/api/admin/permissions', staff, ({ user }) => ({ permissions: user.permissions, cityIds: user.cityIds, role: user.role, forbidden: user.role === 'staff' ? ['staff.manage'] : [] }));
