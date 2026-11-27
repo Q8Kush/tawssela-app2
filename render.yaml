@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: tawseela
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: commit
+    disk:
+      name: tawseela-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /app/data
+      - key: SEED_DEMO
+        value: "false"
+      - key: ADMIN_PHONE
+        value: "0900000000"
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TZ_OFFSET_HOURS
+        value: "2"
