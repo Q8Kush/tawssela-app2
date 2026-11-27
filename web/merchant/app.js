@@ -1,5 +1,5 @@
 // Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
-import { html, mount, $, $$, money, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
+import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation } from '/shared/map.js';
@@ -16,7 +16,7 @@ const REJECT_REASONS = ['المكونات غير متوفرة', 'المتجر م
 // ---------------- Shell ----------------
 function shell(active, content, title) {
   const s = st.store;
-  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['documents', '📄', 'المستندات والتراخيص']];
+  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['documents', '📄', 'المستندات والتراخيص']];
   mount(root, html`<div class="shell" id="shell">
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
@@ -55,13 +55,16 @@ function orderCard(o) {
   return html`<div class="ocard ${cls}" id="o-${o.id}">
     <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
     <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
+    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">💳 العميل يدفع لكم مباشرة: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}` : ''}
     ${itemsHtml(o)}
     ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
     ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}
     ${o.pharmacist_note ? html`<div class="small" style="margin-bottom:.4rem">👩‍⚕️ ${o.pharmacist_note}</div>` : ''}
     <div class="row between"><span class="small">الإجمالي للمتجر</span><b>${money(o.subtotal)}</b></div>
     ${prepLeft !== null ? html`<div class="small ${prepLeft < 0 ? 'red' : 'orange'} bold" style="margin-top:.3rem">⏱️ ${prepLeft >= 0 ? `متبقي ${prepLeft} دقيقة` : `متأخر ${-prepLeft} دقيقة`}</div>` : ''}
-    ${o.courier_name ? html`<div class="small" style="margin-top:.3rem">🛵 ${o.courier_name} ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">وصل المتجر</span>` : html`<span class="badge">في الطريق للمتجر</span>`}</div>` : o.status !== 'PLACED' ? html`<div class="small muted" style="margin-top:.3rem">🔎 جارٍ البحث عن مندوب…</div>` : ''}
+    ${o.courier_name ? html`<div class="small" style="margin-top:.3rem">🛵 ${o.courier_name} ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">وصل المتجر</span>` : html`<span class="badge">في الطريق للمتجر</span>`}</div>`
+      : o.status === 'READY_FOR_PICKUP' ? html`<div class="small muted" style="margin-top:.3rem">🔎 ${o.courier_status === 'COURIER_OFFERED' ? 'تم إرسال العرض لمندوب — بانتظار رده' : 'بانتظار مندوب متاح'}</div>`
+      : o.status === 'PREPARING' ? html`<div class="small muted" style="margin-top:.3rem">سيُطلب المندوب بعد الضغط على "جاهز للاستلام"</div>` : ''}
     <div class="row wrap" style="margin-top:.7rem">
       ${o.status === 'PLACED' ? html`<button class="btn btn-primary grow" data-act="accept" data-id="${o.id}">✓ قبول</button><button class="btn btn-danger" data-act="reject" data-id="${o.id}">رفض</button>` : ''}
       ${o.status === 'PREPARING' ? html`<button class="btn btn-success grow" data-act="ready" data-id="${o.id}">جاهز للاستلام</button>` : ''}
@@ -106,7 +109,8 @@ async function pageOrders() {
       const reason = await confirmDialog({ title: 'رفض الطلب', message: 'سيتم إبلاغ العميل وإلغاء الطلب واسترداد المبلغ تلقائياً.', confirmText: 'رفض الطلب', danger: true, choices: REJECT_REASONS, input: { label: 'سبب الرفض (يظهر للعميل)', required: true } });
       if (reason) { try { await api.post(`/api/merchant/orders/${el.dataset.id}/reject`, { reason }); toast('تم رفض الطلب'); load(); } catch (e) { errorToast(e); } }
     },
-    ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('تم إبلاغ المندوب أن الطلب جاهز', 'success'); await load(); }),
+    ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('الطلب جاهز — جارٍ إرسال العرض لأقرب مندوب', 'success'); await load(); }),
+    paid: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/payment-received`); toast('تم تأكيد استلام الدفع', 'success'); await load(); }),
     rx: async (el) => { try { const url = await api.fileUrl(el.dataset.file); modal({ title: 'الوصفة الطبية', body: html`<img src="${url}" alt="الوصفة" style="width:100%;border-radius:12px">`, wide: true }); } catch (e) { errorToast(e); } },
     print: (el) => printTicket(orders.find((x) => x.id === Number(el.dataset.id))),
   });
@@ -276,6 +280,7 @@ async function pageStore() {
         <p class="hint" style="margin-top:-.5rem;margin-bottom:.6rem">اجعل وقت الفتح = وقت الإغلاق للعمل 24 ساعة</p>
         <div class="grid grid-2"><div class="field"><label>وقت التحضير الافتراضي (دقيقة)</label><input class="input" type="number" min="5" max="120" name="prep_minutes" data-type="number" value="${s.prep_minutes}"></div>
           <div class="field"><label>الحد الأدنى للطلب (ج.س)</label><input class="input" type="number" min="0" name="min_order" data-type="number" value="${s.min_order}"></div></div>
+        <div class="field"><label>طريقة الدفع للعميل (تظهر عند إتمام الطلب)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: بنكك حساب رقم 1234567 باسم المتجر">${s.payment_info}</textarea><span class="hint">العميل يدفع لكم المبلغ كاملاً مباشرة. توصيلة لا تحصّل أي مبلغ.</span></div>
         <div class="field"><label>نص العرض الترويجي</label><input class="input" name="promo_text" maxlength="60" value="${s.promo_text}" placeholder="مثال: خصم 15%"></div>
         <label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني للعملاء (يتحمل المتجر رسوم المندوب)</label>
       </div>
@@ -302,7 +307,7 @@ async function pageStore() {
     e.preventDefault();
     busy($('#save'), async () => {
       const b = formData($('#sf'));
-      const r = await api.patch('/api/merchant/store', { ...b, free_delivery: !!b.free_delivery, description: b.description || '', tags: b.tags || '', promo_text: b.promo_text || '', owner_contact: b.owner_contact || '', logo: logoVal, cover: cover || '', lat: coords.lat, lng: coords.lng });
+      const r = await api.patch('/api/merchant/store', { ...b, free_delivery: !!b.free_delivery, description: b.description || '', tags: b.tags || '', promo_text: b.promo_text || '', owner_contact: b.owner_contact || '', payment_info: b.payment_info || '', logo: logoVal, cover: cover || '', lat: coords.lat, lng: coords.lng });
       st.store = r.store; toast('تم حفظ إعدادات المتجر', 'success'); router.run();
     });
   });
@@ -311,23 +316,63 @@ async function pageStore() {
 // ---------------- Reports ----------------
 async function pageReports() {
   const c = shell('reports', html`<div class="center"><div class="spinner"></div></div>`, 'التقارير والمبيعات');
-  const [a, s, setl] = await Promise.all([api.get('/api/merchant/analytics'), api.get('/api/merchant/store'), api.get('/api/merchant/settlements')]);
+  const [a, s] = await Promise.all([api.get('/api/merchant/analytics'), api.get('/api/merchant/store')]);
   const max = Math.max(1, ...a.week.map((d) => d.revenue));
   mount(c, html`
     <div class="grid grid-4">
       <div class="stat accent"><span class="ico">💰</span><span class="k">مبيعات اليوم</span><span class="v">${money(a.today.revenue)}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${a.today.orders}</span></div>
       <div class="stat"><span class="ico">⭐</span><span class="k">التقييم</span><span class="v">${a.rating ?? '—'} <span class="small muted">(${a.ratingCount})</span></span></div>
-      <div class="stat dark"><span class="ico">🏦</span><span class="k">مستحقاتك لدى المنصة</span><span class="v">${money(s.payable)}</span></div>
+      <a class="stat dark" href="#/statements"><span class="ico">📒</span><span class="k">${s.balance > 0 ? 'رصيد مستحق لتوصيلة' : s.balance < 0 ? 'رصيد مستحق لكم من توصيلة' : 'رصيد الحساب'}</span><span class="v">${money(Math.abs(s.balance))}</span></a>
     </div>
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
       <div class="card"><h3>المبيعات — آخر 7 أيام</h3><div class="bars">${a.week.map((d) => html`<div class="bar"><span class="num tiny">${d.revenue ? (d.revenue / 1000).toFixed(1) + 'k' : ''}</span><i style="height:${(d.revenue / max) * 100}%"></i><span>${d.date.slice(5)}</span></div>`)}</div>
         <p class="small muted" style="margin-top:.6rem">صافي الأسبوع بعد العمولة: <b>${money(a.week.reduce((x, d) => x + d.net, 0))}</b></p></div>
       <div class="card"><h3 style="margin-bottom:.6rem">ملخص 7 أيام</h3><dl class="kv"><dt>إجمالي الطلبات</dt><dd class="num">${a.totals.total || 0}</dd><dt>تم توصيلها</dt><dd class="num green">${a.totals.delivered || 0}</dd><dt>مرفوضة</dt><dd class="num red">${a.totals.rejected || 0}</dd><dt>ملغاة</dt><dd class="num">${a.totals.cancelled || 0}</dd></dl>
         <h4 style="margin:1rem 0 .5rem">الأكثر مبيعاً (30 يوم)</h4>${a.top.length ? a.top.map((t, i) => html`<div class="sum-row small"><span>${i + 1}. ${t.name}</span><span><span class="num">${t.qty}</span> قطعة · ${money(t.revenue)}</span></div>`) : html`<p class="muted small">لا توجد بيانات بعد</p>`}</div>
-    </div>
-    <div class="card" style="margin-top:1rem"><div class="row between"><h3>💸 المبالغ المحوّلة لك من المنصة</h3><span class="small">المتبقي: <b>${money(setl.payable)}</b></span></div>
-      ${setl.settlements.length ? html`<div class="table-wrap" style="box-shadow:none;margin-top:.6rem"><table class="table"><thead><tr><th>التاريخ</th><th>المبلغ</th><th>الطريقة</th><th>المرجع</th></tr></thead><tbody>${setl.settlements.map((x) => html`<tr><td class="small">${fmtDateTime(x.created_at)}</td><td><b>${money(x.amount)}</b></td><td class="small">${x.method === 'cash_office' ? 'نقداً بالمكتب' : 'تحويل بنكي / بنكك'}</td><td class="num small">${x.reference || '—'}</td></tr>`)}</tbody></table></div>` : html`<p class="muted small" style="margin-top:.4rem">لم تُسجّل تحويلات بعد</p>`}</div>`);
+    </div>`);
+}
+
+// ---------------- Weekly settlement statements ----------------
+async function pageStatements() {
+  const c = shell('statements', html`<div class="center"><div class="spinner"></div></div>`, 'التسويات الأسبوعية');
+  const { statements } = await api.get('/api/merchant/statements');
+  const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
+  mount(c, html`<div class="alert info" style="margin-bottom:1rem">العميل يدفع لكم المبلغ كاملاً. في نهاية كل أسبوع (السبت–الجمعة) يُصدر كشف يوضح ما حصّلتموه نيابةً عن توصيلة (رسوم التوصيل والخدمة والإكرامية) والعمولة المتفق عليها، والرصيد النهائي. راجع الكشف ثم أكّده أو اعترض عليه.</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>الفترة</th><th>الطلبات</th><th>قيمة المبيعات</th><th>الرصيد</th><th>المسدّد</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${statements.length ? statements.map((x) => html`<tr class="click" data-act="open" data-id="${x.id}"><td class="num">${x.id}</td><td class="small">${fmtDay(x.period_start)} – ${fmtDay(new Date(new Date(x.period_end).getTime() - 1))}</td><td class="num">${x.orders_count}</td><td>${money(x.orders_value)}</td>
+      <td><b>${money(Math.abs(x.closing_balance))}</b><div class="tiny muted">${dir(x)}</div></td><td>${money(x.verified_paid)}</td><td>${statementBadge(x.status)}${x.status === 'awaiting_confirmation' && !x.party_confirmed_at ? html` <span class="badge solid">بانتظار تأكيدكم</span>` : ''}</td><td><button class="btn btn-sm btn-outline">عرض</button></td></tr>`)
+      : html`<tr><td colspan="8"><div class="empty">لا توجد كشوف بعد — يصدر أول كشف بعد نهاية الأسبوع</div></td></tr>`}</tbody></table></div>`);
+  bind(c, { open: (el) => statementModal(Number(el.dataset.id)) });
+}
+
+async function statementModal(id) {
+  const d = await api.get(`/api/merchant/statements/${id}`);
+  const s = d.statement;
+  const row = (k, v2) => html`<div class="sum-row small"><span>${k}</span><span>${v2}</span></div>`;
+  const m = modal({
+    title: `كشف التسوية #${s.id}`, wide: true,
+    body: html`<div class="row between"><span class="small">${fmtDay(s.period_start)} – ${fmtDay(new Date(new Date(s.period_end).getTime() - 1))}</span>${statementBadge(s.status)}</div>
+      <div class="grid grid-2 stack-sm" style="margin-top:.8rem">
+        <div class="card flat"><h4 style="margin-bottom:.4rem">المبيعات (ملككم)</h4>${row('الطلبات المكتملة', s.orders_count)}${row('قيمة المنتجات', money(s.orders_value))}${row('طلبات ملغاة (لا تُحتسب)', s.cancelled_count)}${row('تعذّر توصيلها', s.failed_count)}</div>
+        <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص توصيلة</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${row('خصومات أكواد توصيلة (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
+      <div class="card ${s.closing_balance > 0 ? '' : 'card-dark'}" style="margin-top:.8rem;${s.closing_balance > 0 ? 'background:var(--orange);color:#fff' : ''}">
+        <div class="small">${s.closing_balance > 0 ? 'المبلغ المستحق منكم لتوصيلة' : s.closing_balance < 0 ? 'المبلغ المستحق لكم من توصيلة' : 'لا يوجد مبلغ مستحق'}</div><div style="font-size:1.6rem;font-weight:800">${money(Math.abs(s.closing_balance))}</div>
+        <div class="small">المسدّد والمؤكَّد: ${money(s.verified_paid)} · المتبقي: ${money(Math.abs(s.remaining))}${s.previous_balance ? html` · أرصدة كشوف سابقة مفتوحة: ${money(s.previous_balance)}` : ''}</div></div>
+      ${s.dispute_reason ? html`<div class="alert warn" style="margin-top:.6rem">ملاحظة: ${s.dispute_reason}</div>` : ''}
+      <h4 style="margin:1rem 0 .4rem">الطلبات</h4><div class="table-wrap" style="max-height:240px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th><th>المنتجات</th><th>التوصيل</th><th>الخدمة</th><th>الإكرامية</th><th>العمولة</th><th>الخصم</th></tr></thead><tbody>
+        ${d.orders.map((o) => html`<tr><td class="num">${o.code}</td><td>${money(o.subtotal)}</td><td>${money(o.courier_fee)}</td><td>${money(o.service_fee)}</td><td>${money(o.tip)}</td><td>${money(o.commission_amount)}</td><td>${money(o.discount)}</td></tr>`)}</tbody></table></div>
+      ${d.adjustments.length ? html`<h4 style="margin:1rem 0 .4rem">التسويات</h4>${d.adjustments.map((a) => row(a.reason, money(a.amount)))}` : ''}
+      ${s.payments.length ? html`<h4 style="margin:1rem 0 .4rem">الدفعات</h4>${s.payments.map((p) => row(`${fmtDateTime(p.recorded_at)} · ${p.reference || p.method}`, html`${money(p.amount)} ${p.status === 'verified' ? html`<span class="badge green">مؤكَّدة</span>` : p.status === 'rejected' ? html`<span class="badge red">مرفوضة</span>` : html`<span class="badge amber">قيد التحقق</span>`}`))}` : ''}`,
+    foot: s.status === 'awaiting_confirmation' && !s.party_confirmed_at
+      ? html`<button class="btn btn-primary" id="cf">✓ تأكيد الكشف</button><button class="btn btn-danger" id="dp">اعتراض</button><button class="btn btn-ghost" data-close>إغلاق</button>`
+      : html`${s.party_confirmed_at ? html`<span class="small green">أكّدتم الكشف ${fmtDateTime(s.party_confirmed_at)}</span>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+  m.el.querySelector('#cf')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api.post(`/api/merchant/statements/${id}/confirm`); m.close(); toast('تم تأكيد الكشف', 'success'); router.run(); }));
+  m.el.querySelector('#dp')?.addEventListener('click', async () => {
+    const reason = await confirmDialog({ title: 'اعتراض على الكشف', message: 'اذكر سبب الاعتراض بالتفصيل وأرقام الطلبات المعنية.', confirmText: 'إرسال الاعتراض', danger: true, input: { label: 'سبب الاعتراض', required: true, min: 5 } });
+    if (reason) { try { await api.post(`/api/merchant/statements/${id}/dispute`, { reason }); m.close(); toast('تم إرسال الاعتراض للإدارة'); router.run(); } catch (err) { errorToast(err); } }
+  });
 }
 
 // ---------------- Documents / onboarding status ----------------
@@ -436,7 +481,7 @@ function pageRegister() {
 const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash = '#/login'; return undefined; } return fn(ctx); };
 const router = createRouter([
   ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
-  ['/store', authed(pageStore)], ['/reports', authed(pageReports)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
+  ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
 
 document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });

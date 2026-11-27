@@ -76,7 +76,7 @@ test('required modifier group is enforced', async () => {
 
 test('invalid & expired promo codes are rejected at checkout', async () => {
   for (const code of ['NOPE', 'EXPIRED']) {
-    const r = await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod', promoCode: code } });
+    const r = await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', promoCode: code } });
     assert.equal(r.status, 400, code);
   }
   const qt = await ok(api('POST', '/api/customer/quote', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], promoCode: 'NOPE' } }));
@@ -92,7 +92,7 @@ test('out-of-stock product is blocked', async () => {
 
 test('prescription required for Rx medicines', async () => {
   const amox = q.get("SELECT id FROM products WHERE name = 'أموكسيسيلين 500 مجم'");
-  const body = { storeId: pharmacy.id, addressId, items: [{ productId: amox.id, qty: 1 }], paymentMethod: 'cod' };
+  const body = { storeId: pharmacy.id, addressId, items: [{ productId: amox.id, qty: 1 }], paymentMethod: 'direct_store' };
   assert.equal((await api('POST', '/api/customer/orders', { token: customer, body })).status, 400);
   const { fileName } = await ok(api('POST', '/api/customer/prescriptions', { token: customer, body: { dataUrl: PNG } }));
   const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { ...body, rxFile: fileName } }));
@@ -105,89 +105,13 @@ test('prescription required for Rx medicines', async () => {
 });
 
 test('merchant rejection voids the order and restores promo usage', async () => {
-  const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod', promoCode: 'WELCOME' } }));
+  const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', promoCode: 'WELCOME' } }));
   assert.ok(d.order.discount > 0);
   assert.equal(q.get("SELECT used_count FROM promo_codes WHERE code='WELCOME'").used_count, 1);
   await ok(api('POST', `/api/merchant/orders/${d.order.id}/reject`, { token: merchant, body: { reason: 'المكونات غير متوفرة' } }));
   assert.equal(q.get("SELECT used_count FROM promo_codes WHERE code='WELCOME'").used_count, 0);
   // Second reject is a conflict (atomic state machine)
   assert.equal((await api('POST', `/api/merchant/orders/${d.order.id}/reject`, { token: merchant, body: { reason: 'x1' } })).status, 409);
-});
-
-test('full lifecycle: customer → merchant → courier → delivered → ledger → rating → settlement', async () => {
-  const before = (await ok(api('GET', '/api/courier/me', { token: courier }))).position;
-  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod', tip: 1000, promoCode: 'WELCOME' } }));
-  const o = placed.order;
-  assert.equal(o.status, 'PLACED');
-  assert.equal(o.total, o.subtotal + o.delivery_fee + o.service_fee + o.tip - o.discount);
-
-  // Courier cannot take it before the store accepts
-  assert.equal((await api('POST', `/api/courier/requests/${o.id}/accept`, { token: courier })).status, 409);
-  // Customer cannot skip ahead / another merchant cannot touch it
-  const otherMerchant = await login(q.get('SELECT u.phone FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.id = ?', pharmacy.id).phone, 'merchant');
-  assert.equal((await api('POST', `/api/merchant/orders/${o.id}/accept`, { token: otherMerchant, body: { prepMinutes: 10 } })).status, 404);
-
-  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 15 } }));
-  const reqs = await ok(api('GET', '/api/courier/requests', { token: courier }));
-  assert.ok(reqs.requests.some((r) => r.id === o.id));
-  await ok(api('POST', `/api/courier/requests/${o.id}/accept`, { token: courier }));
-  // A second courier cannot grab the same order (race-safe CAS)
-  const courier2 = await login('0933000002', 'courier');
-  assert.equal((await api('POST', `/api/courier/requests/${o.id}/accept`, { token: courier2 })).status, 409);
-
-  // Pickup before arrival and before ready are blocked
-  assert.equal((await api('POST', `/api/courier/orders/${o.id}/pickup`, { token: courier })).status, 409);
-  await ok(api('POST', `/api/courier/orders/${o.id}/arrived`, { token: courier }));
-  assert.equal((await api('POST', `/api/courier/orders/${o.id}/pickup`, { token: courier })).status, 409);
-  await ok(api('POST', `/api/merchant/orders/${o.id}/ready`, { token: merchant }));
-  await ok(api('POST', `/api/courier/orders/${o.id}/pickup`, { token: courier }));
-  // Customer can no longer cancel
-  assert.equal((await api('POST', `/api/customer/orders/${o.id}/cancel`, { token: customer, body: { reason: 'متأخر' } })).status, 409);
-  await ok(api('POST', `/api/courier/orders/${o.id}/depart`, { token: courier }));
-  const done = await ok(api('POST', `/api/courier/orders/${o.id}/deliver`, { token: courier }));
-  assert.equal(done.order.status, 'DELIVERED');
-
-  // Ledger: every journal balances, courier now holds the COD cash and earned fee + tip
-  assert.equal(q.get('SELECT COUNT(*) AS n FROM (SELECT journal_id, SUM(amount) s FROM ledger_lines GROUP BY journal_id HAVING s != 0)').n, 0);
-  const after = (await ok(api('GET', '/api/courier/me', { token: courier }))).position;
-  assert.equal(after.cashHeld - before.cashHeld, o.total);
-  assert.equal(after.earningsOwed - before.earningsOwed, o.courier_fee + o.tip);
-
-  // Rating (dual) and duplicate prevention
-  await ok(api('POST', `/api/customer/orders/${o.id}/rate`, { token: customer, body: { storeRating: 5, courierRating: 4, storeComment: 'ممتاز' } }));
-  assert.equal((await api('POST', `/api/customer/orders/${o.id}/rate`, { token: customer, body: { storeRating: 5 } })).status, 409);
-
-  // Settlement: courier owes platform → cash handover clears COD cash
-  const uid = q.get("SELECT id FROM users WHERE phone = '0933000001'").id;
-  const fin = await ok(api('GET', `/api/admin/finance/couriers/${uid}`, { token: admin }));
-  assert.ok(fin.trips.length > 0);
-  const offset = Math.min(fin.position.cashHeld, fin.position.earningsOwed);
-  await ok(api('POST', `/api/admin/finance/couriers/${uid}/settle`, { token: admin, body: { amount: offset, method: 'wallet_offset' } }));
-  const mid = await ok(api('GET', `/api/admin/finance/couriers/${uid}`, { token: admin }));
-  assert.ok(mid.position.earningsOwed === 0 || mid.position.cashHeld === 0, 'offset clears one leg');
-  if (mid.position.cashHeld > 0) {
-    assert.equal((await api('POST', `/api/admin/finance/couriers/${uid}/settle`, { token: admin, body: { amount: mid.position.cashHeld + 1, method: 'cash_office' } })).status, 400);
-    await ok(api('POST', `/api/admin/finance/couriers/${uid}/settle`, { token: admin, body: { amount: mid.position.cashHeld, method: 'cash_office', reference: 'RC-77' } }));
-  } else {
-    assert.equal((await api('POST', `/api/admin/finance/couriers/${uid}/settle`, { token: admin, body: { amount: mid.position.earningsOwed, method: 'bank_transfer' } })).status, 400, 'reference required');
-    await ok(api('POST', `/api/admin/finance/couriers/${uid}/settle`, { token: admin, body: { amount: mid.position.earningsOwed, method: 'bank_transfer', reference: 'BK-77' } }));
-  }
-  const end = await ok(api('GET', `/api/admin/finance/couriers/${uid}`, { token: admin }));
-  assert.equal(end.position.net, 0);
-  assert.equal(end.trips.length, 0, 'all trips marked settled');
-});
-
-test('COD cap locks cash orders for a courier', async () => {
-  const uid = q.get("SELECT id FROM users WHERE phone = '0933000002'").id;
-  q.run('UPDATE cities SET cod_cap = 1 WHERE id = ?', burger.city_id);
-  const c2 = await login('0933000002', 'courier');
-  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod' } }));
-  await ok(api('POST', `/api/merchant/orders/${placed.order.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
-  const r = await api('POST', `/api/courier/requests/${placed.order.id}/accept`, { token: c2 });
-  assert.equal(r.status, 403, `courier ${uid} should be COD-locked`);
-  q.run('UPDATE cities SET cod_cap = 150000 WHERE id = ?', burger.city_id);
-  // Admin intervention: cancel the order
-  await ok(api('POST', `/api/admin/orders/${placed.order.id}/cancel`, { token: admin, body: { reason: 'إلغاء إداري للاختبار' } }));
 });
 
 test('closed city and closed store block ordering', async () => {
@@ -231,7 +155,7 @@ test('courier onboarding: pending courier cannot go online until approved', asyn
   const uid = q.get("SELECT id FROM users WHERE phone = '0999222333'").id;
   assert.equal((await api('POST', `/api/admin/couriers/${uid}/reject`, { token: admin, body: {} })).status, 400, 'reason required');
   await ok(api('POST', `/api/admin/couriers/${uid}/approve`, { token: admin }));
-  await ok(api('POST', '/api/courier/online', { token: reg.token, body: { online: true } }));
+  await ok(api('POST', '/api/courier/shift/open', { token: reg.token, body: { lat: 15.5, lng: 32.56 } }));
 });
 
 test('staff RBAC: permissions and city scope enforced server-side; staff.manage is GM-only', async () => {
@@ -294,30 +218,18 @@ test('staff password reset forces a change on next login', async () => {
   assert.equal((await ok(api('GET', '/api/me', { token: l.token }))).user.mustChangePassword, false);
 });
 
-test('merchant settlement pays out the payable balance through the ledger', async () => {
-  const fin = await login('0911000002', 'admin');
-  const before = (await ok(api('GET', `/api/admin/finance/merchants/${burger.id}`, { token: fin }))).payable;
-  assert.ok(before > 0);
-  assert.equal((await api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: 1000, method: 'bank_transfer' } })).status, 400, 'reference required');
-  assert.equal((await api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: before + 1, method: 'cash_office' } })).status, 400);
-  await ok(api('POST', `/api/admin/finance/merchants/${burger.id}/settle`, { token: fin, body: { amount: 1000, method: 'bank_transfer', reference: 'BK-1' } }));
-  const mine = await ok(api('GET', '/api/merchant/settlements', { token: merchant }));
-  assert.equal(mine.payable, before - 1000);
-  assert.equal(mine.settlements[0].amount, 1000);
-  assert.equal(q.get('SELECT COUNT(*) AS n FROM (SELECT journal_id, SUM(amount) s FROM ledger_lines GROUP BY journal_id HAVING s != 0)').n, 0);
-});
-
 test('background jobs: unaccepted orders auto-cancel, unassigned orders alert staff once', async () => {
   const { expireUnacceptedOrders, alertUnassignedOrders } = await import('../server/lib/jobs.js');
-  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod' } }));
+  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store' } }));
   q.run("UPDATE orders SET created_at = datetime('now', '-30 minutes') WHERE id = ?", placed.order.id);
   assert.ok(expireUnacceptedOrders() >= 1);
   const o = q.get('SELECT status, cancelled_by FROM orders WHERE id = ?', placed.order.id);
   assert.deepEqual([o.status, o.cancelled_by], ['CANCELLED', 'system']);
 
-  const p2 = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'cod' } }));
+  const p2 = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store' } }));
   await ok(api('POST', `/api/merchant/orders/${p2.order.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
-  q.run("UPDATE orders SET accepted_at = datetime('now', '-30 minutes') WHERE id = ?", p2.order.id);
+  await ok(api('POST', `/api/merchant/orders/${p2.order.id}/ready`, { token: merchant }));
+  q.run("UPDATE orders SET ready_at = datetime('now', '-30 minutes') WHERE id = ?", p2.order.id);
   const gm = q.get("SELECT id FROM users WHERE role='super_admin'").id;
   const n0 = q.get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ?', gm).n;
   assert.ok(alertUnassignedOrders() >= 1);

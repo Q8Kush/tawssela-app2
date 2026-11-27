@@ -2,11 +2,14 @@
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
-import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS } from '../lib/auth.js';
+import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity } from '../lib/auth.js';
+const canAccessCityFor = (user, cityId) => !cityId || canAccessCity(user, cityId);
 import { notify, publish } from '../lib/events.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { courierPosition, settleCourier, merchantPayable, settleMerchant } from '../lib/ledger.js';
+import { courierPosition, settleCourier, storeBalance, courierEarnings, postAdjustment } from '../lib/ledger.js';
+import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
+import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
 import { createBackup, listBackups, backupPath } from '../lib/backup.js';
 import { forbidden } from '../lib/http.js';
 import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked } from '../lib/orders.js';
@@ -79,6 +82,8 @@ export function registerAdmin(r) {
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
         .filter((c) => courierCodLocked(c.user_id, c.city_id).locked).length,
+      statements: q.get("SELECT (SELECT COUNT(*) FROM statement_payments WHERE status = 'pending_verification') + (SELECT COUNT(*) FROM statements WHERE status IN ('disputed','pending_review')) AS n").n,
+      review: q.get(`SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1 AND ${cs.sql}`, ...cs.params).n,
     };
   });
 
@@ -135,7 +140,7 @@ export function registerAdmin(r) {
       city: q.get('SELECT id, name_ar, commission_pct FROM cities WHERE id = ?', s.city_id),
       documents: q.all('SELECT * FROM store_documents WHERE store_id = ? ORDER BY id', s.id),
       requiredDocs: REQUIRED_DOCS[s.vertical],
-      payable: merchantPayable(s.id),
+      payable: storeBalance(s.id),
       stats: q.get("SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders WHERE store_id = ?", s.id),
     };
   });
@@ -233,13 +238,15 @@ export function registerAdmin(r) {
     const where = [cs.sql], params = [...cs.params];
     if (query.status) { where.push('c.approval_status = ?'); params.push(query.status); }
     if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
-    if (query.online === '1') where.push('c.online = 1');
+    if (query.online === '1') where.push('c.shift_id IS NOT NULL');
     if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ? OR ar_norm(c.plate) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
     const rows = q.all(`SELECT c.*, u.name, u.phone, u.created_at, ci.name_ar AS city_name,
       (SELECT COUNT(*) FROM orders o WHERE o.courier_id = c.user_id AND o.status='DELIVERED') AS trips
       FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY c.approval_status = 'pending' DESC, u.id DESC LIMIT 300`, ...params);
     const countsRows = q.all(`SELECT approval_status, COUNT(*) AS n FROM courier_profiles c WHERE ${cs.sql} GROUP BY approval_status`, ...cs.params);
-    return { couriers: rows.map((c) => ({ ...c, position: courierPosition(c.user_id) })), counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
+    const cur = (id) => q.get("SELECT id, code, status FROM orders WHERE courier_id = ? AND status IN ('PREPARING','READY_FOR_PICKUP','PICKED_UP','ON_THE_WAY') LIMIT 1", id);
+    return { couriers: rows.map((c) => ({ ...c, position: courierPosition(c.user_id), earnings: courierEarnings(c.user_id), eligibility: courierEligibility(c.user_id), current: cur(c.user_id),
+      shift: c.shift_id ? q.get('SELECT started_at FROM courier_shifts WHERE id = ?', c.shift_id) : null })), gpsMaxAgeSec: gpsMaxAgeSec(), counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
   });
   r.get('/api/admin/couriers/:id', P('couriers.view'), ({ user, params }) => {
     const c = courierOr404(params.id);
@@ -252,6 +259,7 @@ export function registerAdmin(r) {
     const needsReason = to === 'rejected' || to === 'suspended';
     const b = parse({ reason: v.str({ min: needsReason ? 3 : 0, max: 300, optional: !needsReason }) }, body);
     if (!from.includes(c.approval_status)) throw conflict('لا يمكن تنفيذ هذا الإجراء في الحالة الحالية');
+    if (to !== 'approved' && c.shift_id) closeShift({ id: c.user_id }, { force: true });
     q.run('UPDATE courier_profiles SET approval_status = ?, rejection_reason = ?, online = CASE WHEN ? = \'approved\' THEN online ELSE 0 END WHERE user_id = ?', to, b.reason || null, to, c.user_id);
     audit(user, action, 'courier', c.user_id, { reason: b.reason });
     notify(c.user_id, title, b.reason || '', '#/');
@@ -329,7 +337,7 @@ export function registerAdmin(r) {
     const cs = citySql(user, 's.city_id');
     return {
       merchants: q.all(`SELECT s.id, s.name, s.vertical, s.logo, ci.name_ar AS city_name FROM stores s JOIN cities ci ON ci.id = s.city_id WHERE ${cs.sql} AND s.approval_status IN ('approved','suspended')`, ...cs.params)
-        .map((s) => ({ ...s, payable: merchantPayable(s.id) })).filter((s) => s.payable !== 0).sort((a, b) => b.payable - a.payable),
+        .map((s) => ({ ...s, balance: storeBalance(s.id) })).filter((s) => s.balance !== 0).sort((a, b) => b.balance - a.balance),
     };
   });
 
@@ -489,12 +497,15 @@ export function registerAdmin(r) {
     settings: {
       service_fee: getSetting('service_fee', 500), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678'),
       merchant_accept_timeout_min: getSetting('merchant_accept_timeout_min', 8), dispatch_alert_min: getSetting('dispatch_alert_min', 10),
+      offer_timeout_sec: getSetting('offer_timeout_sec', 60), gps_max_age_sec: getSetting('gps_max_age_sec', 180), courier_delivery_share_pct: getSetting('courier_delivery_share_pct', 40),
     },
   }));
   r.put('/api/admin/settings', P('content.manage'), ({ user, body }) => {
+    if (user.role !== 'super_admin' && Number(body?.courier_delivery_share_pct) !== Number(getSetting('courier_delivery_share_pct', 40))) throw forbidden('تعديل نسبة المندوب من رسوم التوصيل للمدير العام فقط');
     const b = parse({
       service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }),
       merchant_accept_timeout_min: v.int({ min: 0, max: 120 }), dispatch_alert_min: v.int({ min: 0, max: 240 }),
+      offer_timeout_sec: v.int({ min: 15, max: 600 }), gps_max_age_sec: v.int({ min: 30, max: 3600 }), courier_delivery_share_pct: v.int({ min: 0, max: 100 }),
     }, body);
     for (const [k, val] of Object.entries(b)) setSetting(k, val);
     audit(user, 'settings.updated', 'settings', null, b);
@@ -581,27 +592,151 @@ export function registerAdmin(r) {
     return { logs: q.all(`SELECT * FROM audit_logs WHERE ${where.join(' AND ')} AND action != 'rx.uploaded' ORDER BY id DESC LIMIT 300`, ...params) };
   });
 
-  // ---------- Merchant settlements ----------
-  r.get('/api/admin/finance/merchants/:id', P('finance.view'), ({ user, params }) => {
-    const s = storeOr404(params.id);
-    assertCity(user, s.city_id);
+  // ---------- Settlement statements (stores weekly, couriers on demand) ----------
+  const stmtView = (st) => {
+    const name = st.party_type === 'store' ? q.get('SELECT name, logo, city_id FROM stores WHERE id = ?', st.party_id) : q.get('SELECT u.name, p.city_id FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', st.party_id);
+    return { ...st, party_name: name?.name, party_logo: name?.logo, city_id: name?.city_id };
+  };
+  const stmtGuard = (user, st) => { const v2 = stmtView(st); assertCity(user, v2.city_id); return v2; };
+  r.get('/api/admin/statements', P('finance.view'), ({ user, query }) => {
+    const where = ['1=1'], params = [];
+    if (query.party) { where.push('party_type = ?'); params.push(query.party); }
+    if (query.status) { where.push('status = ?'); params.push(query.status); }
+    if (query.segment) { where.push('segment = ?'); params.push(query.segment); }
+    const rows = q.all(`SELECT id FROM statements WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 300`, ...params).map((x) => stmtView(getStatement(x.id)))
+      .filter((x) => canAccessCityFor(user, x.city_id));
+    const counts = Object.fromEntries(q.all('SELECT status, COUNT(*) AS n FROM statements GROUP BY status').map((x) => [x.status, x.n]));
+    return { statements: rows, counts, statusAr: STATEMENT_STATUS_AR, lastWeek: weekBounds(new Date(), -1), thisWeek: weekBounds(new Date(), 0) };
+  });
+  r.get('/api/admin/statements/:id', P('finance.view'), ({ user, params }) => {
+    const st = stmtGuard(user, getStatement(Number(params.id)));
+    return { statement: st, ...statementLines(st) };
+  });
+  r.post('/api/admin/statements/generate-weekly', P('finance.settle'), ({ user, body }) => {
+    const b = parse({ week: v.oneOf(['last', 'current'], { optional: true }) }, body);
+    const { start, end } = weekBounds(new Date(), b.week === 'current' ? 0 : -1);
+    const made = generateWeeklyStoreStatements({ periodStart: start, periodEnd: b.week === 'current' ? new Date().toISOString() : end, by: user.id });
+    audit(user, 'statement.generated_weekly', 'statement', null, { count: made.length, start });
+    return { count: made.length };
+  });
+  r.post('/api/admin/statements/generate-store/:id', P('finance.settle'), ({ user, params }) => {
+    const store = storeOr404(params.id);
+    assertCity(user, store.city_id);
+    const { start } = weekBounds(new Date(), 0);
+    const st = generateStoreStatement(store.id, { periodStart: start, periodEnd: new Date().toISOString(), by: user.id });
+    if (!st) throw bad('لا توجد طلبات أو تسويات جديدة لهذا المتجر');
+    audit(user, 'statement.generated', 'statement', st.id, { store: store.id });
+    return { statement: st };
+  });
+  r.post('/api/admin/statements/generate-courier/:id', P('finance.settle'), ({ user, params }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    const st = generateCourierStatement(c.user_id, { by: user.id });
+    audit(user, 'statement.generated', 'statement', st.id, { courier: c.user_id });
+    return { statement: st };
+  });
+  const stmtAction = (fn, action) => ({ user, params, body }) => {
+    stmtGuard(user, getStatement(Number(params.id)));
+    const st = fn(Number(params.id), user, body || {});
+    audit(user, action, 'statement', Number(params.id), body || {});
+    return { statement: st };
+  };
+  r.post('/api/admin/statements/:id/send', P('finance.settle'), stmtAction((id, u) => sendStatement(id, u), 'statement.sent'));
+  r.post('/api/admin/statements/:id/approve', P('finance.settle'), stmtAction((id, u, b) => approveStatement(id, u, { overrideReason: parse({ overrideReason: v.str({ max: 300, optional: true }) }, b).overrideReason }), 'statement.approved'));
+  r.post('/api/admin/statements/:id/cancel', P('finance.settle'), stmtAction((id, u, b) => cancelStatement(id, u, parse({ reason: v.str({ min: 3, max: 300 }) }, b).reason), 'statement.cancelled'));
+  r.post('/api/admin/statements/:id/payments', P('finance.settle'), ({ user, params, body }) => {
+    stmtGuard(user, getStatement(Number(params.id)));
+    const b = parse({ amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer']), reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }) }, body);
+    const p = recordPayment(Number(params.id), user, b);
+    audit(user, 'statement.payment_recorded', 'statement', Number(params.id), { paymentId: p.id, amount: b.amount, reference: b.reference });
+    return { payment: p, statement: getStatement(Number(params.id)) };
+  });
+  r.post('/api/admin/payments/:id/verify', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ approve: v.bool() }, body);
+    const p = q.get('SELECT * FROM statement_payments WHERE id = ?', Number(params.id));
+    if (!p) throw notFound('الدفعة غير موجودة');
+    stmtGuard(user, getStatement(p.statement_id));
+    const st = verifyPayment(p.id, user, b.approve);
+    audit(user, b.approve ? 'statement.payment_verified' : 'statement.payment_rejected', 'statement', st.id, { paymentId: p.id, amount: p.amount });
+    return { statement: st };
+  });
+
+  // ---------- Adjustments (traceable corrections) ----------
+  r.get('/api/admin/adjustments', P('finance.view'), () => ({
+    adjustments: q.all(`SELECT a.*, u.name AS created_by_name, o.code AS order_code,
+      CASE WHEN a.party_type = 'store' THEN (SELECT name FROM stores WHERE id = a.party_id) ELSE (SELECT name FROM users WHERE id = a.party_id) END AS party_name
+      FROM adjustments a JOIN users u ON u.id = a.created_by LEFT JOIN orders o ON o.id = a.order_id ORDER BY a.id DESC LIMIT 300`),
+  }));
+  r.post('/api/admin/adjustments', P('finance.settle'), ({ user, body }) => {
+    const b = parse({ partyType: v.oneOf(['store', 'courier']), partyId: v.int({ min: 1 }), orderCode: v.str({ max: 20, optional: true }), amount: v.int({ min: -100_000_000, max: 100_000_000 }), reason: v.str({ min: 5, max: 300 }) }, body);
+    if (!b.amount) throw bad('المبلغ يجب ألا يكون صفراً');
+    let order = null, segment = null, cityId;
+    if (b.partyType === 'store') { const st = storeOr404(b.partyId); cityId = st.city_id; segment = st.vertical; } else { cityId = courierOr404(b.partyId).city_id; }
+    assertCity(user, cityId);
+    if (b.orderCode) {
+      order = q.get('SELECT * FROM orders WHERE code = ?', b.orderCode.trim().toUpperCase());
+      if (!order) throw bad('رقم الطلب غير موجود');
+      if (b.partyType === 'store' ? order.store_id !== b.partyId : order.courier_id !== b.partyId) throw bad('الطلب لا يخص هذا الطرف');
+      segment = order.vertical || segment;
+    }
+    const id = postAdjustment({ partyType: b.partyType, partyId: b.partyId, orderId: order?.id, amount: b.amount, reason: b.reason, by: user.id, segment });
+    if (order) q.run('UPDATE orders SET needs_review = 0 WHERE id = ?', order.id);
+    audit(user, 'finance.adjustment', b.partyType, b.partyId, { adjustmentId: id, amount: b.amount, order: b.orderCode, reason: b.reason });
+    return { id };
+  });
+  r.get('/api/admin/orders-review', P('orders.view'), ({ user }) => {
+    const cs = citySql(user, 'o.city_id');
+    return { orders: q.all(`SELECT o.id, o.code, o.status, o.cancel_stage, o.cancel_reason, o.failure_reason, o.cancelled_by, o.total, o.updated_at, s.name AS store_name, o.store_id, o.courier_id
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.needs_review = 1 AND ${cs.sql} ORDER BY o.id DESC LIMIT 200`, ...cs.params) };
+  });
+  r.post('/api/admin/orders/:id/reviewed', P('orders.intervene'), ({ user, params, body }) => {
+    const b = parse({ note: v.str({ min: 3, max: 300 }) }, body);
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    q.run('UPDATE orders SET needs_review = 0 WHERE id = ?', o.id);
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', o.id, o.status, o.status, user.id, user.role, `مراجعة مالية: ${b.note}`);
+    audit(user, 'order.financial_review', 'order', o.id, { note: b.note });
+    return { ok: true };
+  });
+
+  // ---------- Financial dashboard: separate categories, never one blended "revenue" ----------
+  r.get('/api/admin/finance/summary', P('finance.view'), ({ query }) => {
+    const from = query.from || weekBounds(new Date(), 0).start, to = query.to || new Date(Date.now() + 60e3).toISOString();
+    const seg = (v2) => q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal),0) AS sales, COALESCE(SUM(courier_fee),0) AS delivery_fees, COALESCE(SUM(courier_share),0) AS courier_share,
+        COALESCE(SUM(platform_delivery_share),0) AS platform_share, COALESCE(SUM(commission_amount),0) AS commissions, COALESCE(SUM(service_fee),0) AS service_fees,
+        COALESCE(SUM(tip),0) AS tips, COALESCE(SUM(discount),0) AS discounts
+      FROM orders WHERE status = 'DELIVERED' AND vertical = ? AND payment_method = 'direct_store' AND julianday(delivered_at) >= julianday(?) AND julianday(delivered_at) < julianday(?)`, v2, from, to);
+    const segments = Object.fromEntries(['restaurant', 'pharmacy', 'supermarket'].map((k) => [k, seg(k)]));
+    const stores = q.all('SELECT id FROM stores').map((x) => storeBalance(x.id));
+    const couriersOwed = q.all('SELECT user_id FROM courier_profiles').reduce((a, c) => a + Math.max(0, courierEarnings(c.user_id)), 0);
+    const paid = (party, dir) => q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE p.status = 'verified' AND s.party_type = ? AND p.direction = ?
+      AND julianday(p.verified_at) >= julianday(?) AND julianday(p.verified_at) < julianday(?)`, party, dir, from, to).s;
     return {
-      store: { id: s.id, name: s.name, logo: s.logo, vertical: s.vertical, owner_contact: s.owner_contact },
-      payable: merchantPayable(s.id),
-      orders: q.all(`SELECT id, code, subtotal, commission_amount, courier_fee - delivery_fee AS subsidy, subtotal - commission_amount - (courier_fee - delivery_fee) AS net, delivered_at
-        FROM orders WHERE store_id = ? AND status = 'DELIVERED' ORDER BY id DESC LIMIT 50`, s.id),
-      settlements: q.all('SELECT m.*, u.name AS settled_by_name FROM merchant_settlements m JOIN users u ON u.id = m.settled_by WHERE m.store_id = ? ORDER BY m.id DESC', s.id),
+      from, to, segments,
+      outstanding: { storesOweTawseela: stores.filter((b2) => b2 > 0).reduce((a, b2) => a + b2, 0), tawseelaOwesStores: -stores.filter((b2) => b2 < 0).reduce((a, b2) => a + b2, 0), courierEarningsOwed: couriersOwed },
+      payments: { fromStores: paid('store', 'to_platform'), toStores: paid('store', 'from_platform'), toCouriers: paid('courier', 'from_platform') },
+      pendingVerification: q.get("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS s FROM statement_payments WHERE status = 'pending_verification'"),
+      needsReview: q.get('SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1').n,
+      sharePct: Number(getSetting('courier_delivery_share_pct', 40)),
     };
   });
-  r.post('/api/admin/finance/merchants/:id/settle', P('finance.settle'), ({ user, params, body }) => {
-    const s = storeOr404(params.id);
-    assertCity(user, s.city_id);
-    const b = parse({ amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer']), reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }) }, body);
-    if (b.method === 'bank_transfer' && !b.reference) throw bad('رقم المرجع / الإيصال مطلوب للتحويل البنكي');
-    const r2 = settleMerchant({ storeId: s.id, amount: b.amount, method: b.method, reference: b.reference, note: b.note, by: user.id });
-    audit(user, 'finance.merchant_settled', 'store', s.id, { amount: b.amount, method: b.method, reference: b.reference });
-    notify(s.owner_id, 'تم تحويل مستحقاتك', `مبلغ ${b.amount} ج.س${b.reference ? ` — مرجع ${b.reference}` : ''}`, '#/reports');
-    return r2;
+  r.get('/api/admin/finance/ledger', P('finance.view'), ({ query }) => {
+    const where = ['1=1'], params = [];
+    if (query.account) { where.push('l.account = ?'); params.push(query.account); }
+    if (query.segment) { where.push('j.segment = ?'); params.push(query.segment); }
+    if (query.partyType) { where.push('l.party_type = ?'); params.push(query.partyType); }
+    if (query.partyId) { where.push('l.party_id = ?'); params.push(Number(query.partyId)); }
+    return {
+      accounts: q.all('SELECT account, COALESCE(SUM(amount),0) AS balance, COUNT(*) AS lines FROM ledger_lines GROUP BY account ORDER BY account'),
+      lines: q.all(`SELECT l.*, j.type, j.ref_type, j.ref_id, j.memo, j.segment, j.created_at FROM ledger_lines l JOIN ledger_journals j ON j.id = l.journal_id WHERE ${where.join(' AND ')} ORDER BY l.id DESC LIMIT 300`, ...params),
+    };
+  });
+  r.get('/api/admin/orders/:id/eligible-couriers', P('orders.view'), ({ user, params }) => {
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    return { couriers: eligibleCouriers(o), offers: q.all('SELECT f.*, u.name FROM delivery_offers f JOIN users u ON u.id = f.courier_id WHERE f.order_id = ? ORDER BY f.id', o.id) };
   });
 
   // ---------- Password reset by staff (no SMS yet) ----------

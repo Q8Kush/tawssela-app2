@@ -5,7 +5,7 @@ import { q, tx, setSetting } from './db.js';
 import { config } from './config.js';
 import { hashPassword } from './lib/auth.js';
 import { roadKm, deliveryFee } from './lib/geo.js';
-import { postOrderDelivered, settleCourier } from './lib/ledger.js';
+import { postOrderDeliveredDirect, splitDelivery } from './lib/ledger.js';
 import { saveDataUrl } from './lib/files.js';
 
 export const CITIES = [
@@ -264,6 +264,9 @@ export function seed({ demo = true } = {}) {
     setSetting('service_fee', 500);
     setSetting('max_delivery_km', 25);
     setSetting('support_phone', '0912345678');
+    setSetting('courier_delivery_share_pct', 40); // approved: courier 40% / Tawseela 60% of delivery charges
+    setSetting('offer_timeout_sec', 60);
+    setSetting('gps_max_age_sec', 180);
 
     const cityId = (slug) => q.get('SELECT id FROM cities WHERE slug = ?', slug).id;
     const city = (slug) => q.get('SELECT * FROM cities WHERE slug = ?', slug);
@@ -384,20 +387,20 @@ export function seed({ demo = true } = {}) {
         const commission = Math.round((subtotal * kh.commission_pct) / 100);
         const total = subtotal + fee + 500 + tip;
         const courierId = couriers[n % 3];
-        const pay = n % 3 === 0 ? 'bankak' : 'cod';
+        const split = splitDelivery(courierFee, 40);
         const created = new Date(Date.now() - day * 86400e3 - (k + 1) * 47 * 60e3);
-        const delivered = new Date(created.getTime() + (25 + (n % 5) * 6) * 60e3);
+        const delivered = new Date(Math.min(created.getTime() + (25 + (n % 5) * 6) * 60e3, Date.now() - 60e3));
         const iso = (d) => d.toISOString().replace('T', ' ').slice(0, 19);
-        const oid = Number(q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, courier_id, courier_status, payment_method, payment_ref,
-          subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, distance_km, prep_minutes, created_at, updated_at, accepted_at, delivered_at)
-          VALUES (?,?,?,?,?,?,?,?, 'DELIVERED', ?, 'ARRIVED_AT_STORE', ?, ?, ?,?,?,?,0,?,?,?,?,?,?,?,?,?,?)`,
-        'TW' + crypto.randomInt(100000, 999999), custs[n % 3], s.id, kh.id, 'البيت', 'الخرطوم', dest.lat, dest.lng, courierId, pay, pay === 'bankak' ? `BK${100000 + n}` : null,
-        subtotal, fee, courierFee, 500, tip, total, kh.commission_pct, commission, km, s.prep_minutes, iso(created), iso(delivered), iso(created), iso(delivered)).lastInsertRowid);
+        const oid = Number(q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, courier_id, courier_status, payment_method, payment_status, payment_confirmed_at,
+          subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, distance_km, prep_minutes, created_at, updated_at, accepted_at, ready_at, delivered_at, vertical, courier_share, platform_delivery_share)
+          VALUES (?,?,?,?,?,?,?,?, 'DELIVERED', ?, 'ARRIVED_AT_STORE', 'direct_store', 'confirmed', ?, ?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        'TW' + crypto.randomInt(100000, 999999), custs[n % 3], s.id, kh.id, 'البيت', 'الخرطوم', dest.lat, dest.lng, courierId, iso(created),
+        subtotal, fee, courierFee, 500, tip, total, kh.commission_pct, commission, km, s.prep_minutes, iso(created), iso(delivered), iso(created), iso(created), iso(delivered), s.vertical, split.courier, split.platform).lastInsertRowid);
         for (const l of lines) q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, line_total) VALUES (?,?,?,?,?,?,?)', oid, l.p.id, l.p.name, l.p.price, l.qty, '[]', l.p.price * l.qty);
         for (const [from, to, role, actor] of [[null, 'PLACED', 'customer', custs[n % 3]], ['PLACED', 'PREPARING', 'merchant', s.owner_id], ['PREPARING', 'READY_FOR_PICKUP', 'merchant', s.owner_id], ['READY_FOR_PICKUP', 'PICKED_UP', 'courier', courierId], ['PICKED_UP', 'ON_THE_WAY', 'courier', courierId], ['ON_THE_WAY', 'DELIVERED', 'courier', courierId]]) {
           q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, created_at) VALUES (?,?,?,?,?,?)', oid, from, to, actor, role, iso(created));
         }
-        postOrderDelivered(q.get('SELECT * FROM orders WHERE id = ?', oid));
+        postOrderDeliveredDirect(q.get('SELECT * FROM orders WHERE id = ?', oid));
         const rating = 3 + (n % 3);
         q.run("INSERT INTO reviews(order_id, target_type, target_id, customer_id, rating, comment) VALUES (?, 'store', ?, ?, ?, ?)", oid, s.id, custs[n % 3], rating, ['ممتاز وسريع', 'الأكل لذيذ', 'جيد جداً'][n % 3]);
         q.run('UPDATE stores SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE id = ?', rating, s.id);
@@ -406,9 +409,12 @@ export function seed({ demo = true } = {}) {
         n++;
       }
     }
-    // One historical settlement so the audit log isn't empty.
-    const gm = q.get("SELECT id FROM users WHERE role = 'super_admin'").id;
-    const cash = q.get("SELECT COALESCE(SUM(amount),0) AS b FROM ledger_lines WHERE account='COURIER_CASH' AND party_id = ?", couriers[1]).b;
-    if (cash > 10000) settleCourier({ courierId: couriers[1], amount: Math.floor(cash / 2), method: 'cash_office', reference: 'RC-0001', note: 'تسليم نقدي بالمكتب', by: gm });
+    // Couriers marked online start with an open shift.
+    for (const c of q.all('SELECT user_id, city_id FROM courier_profiles WHERE online = 1')) {
+      const sid = Number(q.run('INSERT INTO courier_shifts(courier_id, city_id) VALUES (?,?)', c.user_id, c.city_id).lastInsertRowid);
+      q.run('UPDATE courier_profiles SET shift_id = ? WHERE user_id = ?', sid, c.user_id);
+    }
+    // Example store payment instructions (editable by each store).
+    q.run("UPDATE stores SET payment_info = 'بنكك: حساب المتجر رقم 1234567 (اكتب رقم الطلب في الملاحظات)'");
   });
 }

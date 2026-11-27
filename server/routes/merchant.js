@@ -3,9 +3,10 @@ import { q, tx } from '../db.js';
 import { bad, notFound, forbidden } from '../lib/http.js';
 import { v, parse, parsePartial } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
-import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, STATUS_AR, ACTIVE } from '../lib/orders.js';
+import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
+import { getStatement, statementLines, partyConfirm, partyDispute } from '../lib/statements.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
-import { merchantPayable } from '../lib/ledger.js';
+import { storeBalance } from '../lib/ledger.js';
 import { publish } from '../lib/events.js';
 
 const guard = requireRole('merchant');
@@ -42,7 +43,7 @@ const storeShape = {
   logo: v.str({ max: 300, optional: true }), cover: v.str({ max: 300, optional: true }), tags: v.str({ max: 200, optional: true }),
   op_status: v.oneOf(['open', 'busy', 'closed']), open_time: v.str({ pattern: HHMM }), close_time: v.str({ pattern: HHMM }),
   prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }), free_delivery: v.bool(),
-  promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }),
+  promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }), payment_info: v.str({ max: 300, optional: true }),
   lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
 };
 const productShape = {
@@ -98,7 +99,7 @@ export function registerMerchant(r) {
       store: s,
       city: q.get('SELECT id, name_ar, commission_pct, min_order FROM cities WHERE id = ?', s.city_id),
       documents: q.all('SELECT id, doc_type, file_name, mime, original_name, verify_status, note, uploaded_at FROM store_documents WHERE store_id = ?', s.id),
-      payable: merchantPayable(s.id),
+      balance: storeBalance(s.id),
     };
   });
 
@@ -149,6 +150,10 @@ export function registerMerchant(r) {
     const s = approvedStore(user);
     const b = parse({ reason: v.str({ min: 2, max: 200 }) }, body);
     return { order: merchantReject(myOrder(s, params.id), user, b.reason) };
+  });
+  r.post('/api/merchant/orders/:id/payment-received', guard, ({ user, params }) => {
+    const s = approvedStore(user);
+    return { order: merchantConfirmPayment(myOrder(s, params.id), user) };
   });
   r.post('/api/merchant/orders/:id/ready', guard, ({ user, params }) => {
     const s = approvedStore(user);
@@ -211,9 +216,39 @@ export function registerMerchant(r) {
     return { ok: true };
   });
 
+  // ---- Weekly settlement statements ----
+  const myStatement = (user, id) => {
+    const s = myStore(user);
+    const st = getStatement(Number(id));
+    if (st.party_type !== 'store' || st.party_id !== s.id) throw notFound('الكشف غير موجود');
+    return st;
+  };
+  r.get('/api/merchant/statements', guard, ({ user }) => {
+    const s = myStore(user);
+    return { statements: q.all("SELECT id FROM statements WHERE party_type = 'store' AND party_id = ? AND status != 'pending_review' ORDER BY id DESC LIMIT 60", s.id).map((x) => getStatement(x.id)) };
+  });
+  r.get('/api/merchant/statements/:id', guard, ({ user, params }) => {
+    const st = myStatement(user, params.id);
+    if (st.status === 'pending_review') throw notFound('الكشف غير موجود');
+    return { statement: st, ...statementLines(st) };
+  });
+  r.post('/api/merchant/statements/:id/confirm', guard, ({ user, params }) => {
+    myStatement(user, params.id);
+    const st = partyConfirm(Number(params.id), user);
+    audit(user, 'statement.store_confirmed', 'statement', st.id, {});
+    return { statement: st };
+  });
+  r.post('/api/merchant/statements/:id/dispute', guard, ({ user, params, body }) => {
+    myStatement(user, params.id);
+    const b = parse({ reason: v.str({ min: 5, max: 500 }) }, body);
+    const st = partyDispute(Number(params.id), user, b.reason);
+    audit(user, 'statement.disputed', 'statement', st.id, { reason: b.reason });
+    return { statement: st };
+  });
+
   r.get('/api/merchant/settlements', guard, ({ user }) => {
     const s = myStore(user);
-    return { payable: merchantPayable(s.id), settlements: q.all('SELECT id, amount, method, reference, note, balance_after, created_at FROM merchant_settlements WHERE store_id = ? ORDER BY id DESC LIMIT 100', s.id) };
+    return { balance: storeBalance(s.id), settlements: q.all('SELECT id, amount, method, reference, note, balance_after, created_at FROM merchant_settlements WHERE store_id = ? ORDER BY id DESC LIMIT 100', s.id) };
   });
 
   // ---- Analytics ----

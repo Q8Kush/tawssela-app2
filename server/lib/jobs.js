@@ -4,6 +4,8 @@ import { cancelOrder } from './orders.js';
 import { audit } from './auth.js';
 import { notify, publish } from './events.js';
 import { createBackup, listBackups } from './backup.js';
+import { runDispatch } from './dispatch.js';
+import { weeklyStatementJob } from './statements.js';
 
 function notifyStaff(perm, title, body, link) {
   const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin'
@@ -33,8 +35,8 @@ export function alertUnassignedOrders() {
   const mins = Number(getSetting('dispatch_alert_min', 10));
   if (!mins) return 0;
   const rows = q.all(`SELECT o.id, o.code, s.name AS store_name FROM orders o JOIN stores s ON s.id = o.store_id
-    WHERE o.status IN ('PREPARING','READY_FOR_PICKUP') AND o.courier_id IS NULL AND o.dispatch_alerted = 0
-    AND julianday('now') - julianday(o.accepted_at) > ? / 1440.0`, mins);
+    WHERE o.status = 'READY_FOR_PICKUP' AND o.courier_id IS NULL AND o.dispatch_alerted = 0
+    AND julianday('now') - julianday(COALESCE(o.ready_at, o.accepted_at)) > ? / 1440.0`, mins);
   for (const o of rows) {
     q.run('UPDATE orders SET dispatch_alerted = 1 WHERE id = ?', o.id);
     notifyStaff('orders.intervene', `⚠️ الطلب ${o.code} بدون مندوب`, `${o.store_name} — لم يقبله أي مندوب خلال ${mins} دقائق`, '#/orders');
@@ -51,10 +53,11 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup]) {
+    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };
   setTimeout(tick, 5000);
+  setInterval(() => { try { runDispatch(); } catch (e) { console.error('[jobs] dispatch:', e.message); } }, 10_000);
   return setInterval(tick, 60_000);
 }

@@ -16,7 +16,7 @@ const itemShape = v.obj({
 const cartShape = {
   storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
-  paymentMethod: v.oneOf(['cod', 'bankak']), paymentRef: v.str({ max: 40, optional: true }),
+  paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }),
   notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
 const addressShape = {
@@ -61,7 +61,7 @@ export function registerCustomer(r) {
   });
 
   r.post('/api/customer/quote', guard, ({ user, body }) => {
-    const b = parse(cartShape, { paymentMethod: 'cod', ...body });
+    const b = parse(cartShape, { ...body, paymentMethod: 'direct_store' });
     const a = ownAddress(user, b.addressId);
     return { quote: publicQuote(quote({ ...b, userId: user.id, address: a })) };
   });

@@ -4,7 +4,8 @@ import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound, forbidden } from './http.js';
 import { roadKm, deliveryFee, storeAvailability, etaMinutes } from './geo.js';
 import { publishOrder, notify } from './events.js';
-import { postOrderDelivered, courierPosition } from './ledger.js';
+import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
+import { dispatchOrder, withdrawOffers } from './dispatch.js';
 
 export const STATUS = {
   PLACED: 'PLACED',
@@ -15,15 +16,22 @@ export const STATUS = {
   DELIVERED: 'DELIVERED',
   REJECTED: 'REJECTED',
   CANCELLED: 'CANCELLED',
+  DELIVERY_FAILED: 'DELIVERY_FAILED',
 };
-export const COURIER_STATUS = { RIDER_ASSIGNED: 'RIDER_ASSIGNED', ARRIVED_AT_STORE: 'ARRIVED_AT_STORE' };
-export const TERMINAL = [STATUS.DELIVERED, STATUS.REJECTED, STATUS.CANCELLED];
+// Courier sub-status while the order is READY_FOR_PICKUP: offered → accepted → arrived. RIDER_ASSIGNED is legacy.
+export const COURIER_STATUS = { OFFERED: 'COURIER_OFFERED', ACCEPTED: 'COURIER_ACCEPTED', RIDER_ASSIGNED: 'RIDER_ASSIGNED', ARRIVED_AT_STORE: 'ARRIVED_AT_STORE' };
+export const TERMINAL = [STATUS.DELIVERED, STATUS.REJECTED, STATUS.CANCELLED, STATUS.DELIVERY_FAILED];
 export const ACTIVE = Object.values(STATUS).filter((s) => !TERMINAL.includes(s));
-export const DISPATCHABLE = [STATUS.PREPARING, STATUS.READY_FOR_PICKUP];
+export const DISPATCHABLE = [STATUS.READY_FOR_PICKUP];
+export const PAYMENT_METHODS = ['direct_store'];
 
 export const STATUS_AR = {
   PLACED: 'بانتظار قبول المتجر', PREPARING: 'قيد التحضير', READY_FOR_PICKUP: 'جاهز للاستلام', PICKED_UP: 'تم الاستلام من المتجر',
-  ON_THE_WAY: 'في الطريق إليك', DELIVERED: 'تم التوصيل', REJECTED: 'رفضه المتجر', CANCELLED: 'ملغي',
+  ON_THE_WAY: 'في الطريق إليك', DELIVERED: 'تم التوصيل', REJECTED: 'رفضه المتجر', CANCELLED: 'ملغي', DELIVERY_FAILED: 'تعذّر التوصيل',
+};
+export const CANCEL_STAGE_AR = {
+  before_acceptance: 'قبل قبول المتجر', after_acceptance: 'أثناء التحضير (بعد القبول)', waiting_courier: 'جاهز وبانتظار مندوب',
+  after_courier_assignment: 'بعد تعيين المندوب', after_pickup: 'بعد الاستلام من المتجر',
 };
 
 /** Validate a promo code against the cart context. Returns { promo, discount }. */
@@ -130,15 +138,15 @@ export function placeOrder({ user, input, address, rxFile }) {
   return tx(() => {
     const qt = quote({ ...input, userId: user.id, address, strictPromo: true });
     if (qt.requiresRx && !rxFile) throw bad('هذا الطلب يحتوي على أدوية تتطلب وصفة طبية، يرجى إرفاق صورة الوصفة');
-    if (input.paymentMethod === 'bankak' && !input.paymentRef) throw bad('يرجى إدخال رقم عملية التحويل (بنكك)');
+    if (!PAYMENT_METHODS.includes(input.paymentMethod)) throw bad('طريقة الدفع غير مدعومة — الدفع يتم مباشرة للمتجر');
     let code = newCode();
     while (q.get('SELECT 1 FROM orders WHERE code = ?', code)) code = newCode();
     const r = q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, payment_method, payment_ref,
-      subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, promo_code, distance_km, notes, rx_file, pharmacist_note)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, promo_code, distance_km, notes, rx_file, pharmacist_note, vertical, payment_status)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
     code, user.id, qt.store.id, qt.city.id, address.label, address.details, address.lat, address.lng, STATUS.PLACED, input.paymentMethod, input.paymentRef || null,
     qt.subtotal, qt.deliveryFee, qt.courierFee, qt.serviceFee, qt.discount, qt.tip, qt.total, qt.commissionPct, qt.commission, qt.promoCode, qt.distanceKm,
-    input.notes || '', rxFile || null, input.pharmacistNote || '');
+    input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
     const orderId = Number(r.lastInsertRowid);
     for (const l of qt.lines) {
       q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, exclusions, note, line_total) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -219,8 +227,21 @@ export function merchantReject(order, user, reason) {
 }
 
 export function merchantReady(order, user) {
-  const o = transition({ orderId: order.id, from: [STATUS.PREPARING], to: STATUS.READY_FOR_PICKUP, actor: { id: user.id, role: 'merchant' } });
+  const o = transition({ orderId: order.id, from: [STATUS.PREPARING], to: STATUS.READY_FOR_PICKUP, actor: { id: user.id, role: 'merchant' }, set: { ready_at: new Date().toISOString() } });
   if (o.courier_id) notify(o.courier_id, 'الطلب جاهز للاستلام', `الطلب ${o.code} جاهز في المتجر`, `#/active`);
+  else dispatchOrder(o.id); // offer to the nearest eligible courier
+  return getOrder(o.id);
+}
+
+/** Store confirms it received the customer's payment (direct-to-store model). */
+export function merchantConfirmPayment(order, user) {
+  if (order.payment_method !== 'direct_store') throw bad('هذا الطلب بنظام دفع قديم');
+  if (['REJECTED', 'CANCELLED'].includes(order.status)) throw conflict('الطلب ملغي');
+  const r = q.run("UPDATE orders SET payment_status = 'confirmed', payment_confirmed_at = datetime('now') WHERE id = ? AND payment_status = 'pending'", order.id);
+  if (!r.changes) throw conflict('تم تأكيد الدفع مسبقاً');
+  q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', order.id, order.status, order.status, user.id, 'merchant', 'أكّد المتجر استلام الدفع من العميل');
+  const o = getOrder(order.id);
+  publishOrder(o);
   return o;
 }
 
@@ -231,28 +252,6 @@ export function courierCodLocked(courierId, cityId) {
   return { locked: pos.cashHeld >= cap, cap, ...pos };
 }
 
-export function courierAccept(orderId, courier) {
-  return tx(() => {
-    const profile = q.get('SELECT * FROM courier_profiles WHERE user_id = ?', courier.id);
-    if (!profile || profile.approval_status !== 'approved') throw forbidden('حسابك غير مفعل بعد');
-    if (!profile.online) throw bad('يجب أن تكون متصلاً لقبول الطلبات');
-    const active = q.get(`SELECT id FROM orders WHERE courier_id = ? AND status IN ('PREPARING','READY_FOR_PICKUP','PICKED_UP','ON_THE_WAY')`, courier.id);
-    if (active) throw conflict('لديك طلب نشط بالفعل، أكمله أولاً');
-    const order = getOrder(orderId);
-    if (!order) throw notFound('الطلب غير موجود');
-    if (order.city_id !== profile.city_id) throw forbidden('الطلب خارج مدينتك');
-    if (order.payment_method === 'cod' && courierCodLocked(courier.id, order.city_id).locked) {
-      throw forbidden('تجاوزت الحد المسموح للنقد المحصّل، يرجى التسوية مع الإدارة لاستقبال طلبات الدفع عند الاستلام');
-    }
-    const o = transition({
-      orderId, from: DISPATCHABLE, to: order.status, actor: { id: courier.id, role: 'courier' }, note: 'تم تعيين المندوب',
-      set: { courier_id: courier.id, courier_status: COURIER_STATUS.RIDER_ASSIGNED }, where: 'AND courier_id IS NULL',
-    });
-    notify(o.customer_id, 'تم تعيين مندوب لطلبك', `${courier.name} سيستلم طلبك`, `#/order/${o.id}`);
-    return o;
-  });
-}
-
 function assertCourierOwns(order, courier) {
   if (!order) throw notFound('الطلب غير موجود');
   if (order.courier_id !== courier.id) throw forbidden('هذا الطلب ليس مسنداً إليك');
@@ -261,7 +260,7 @@ function assertCourierOwns(order, courier) {
 export function courierArrived(order, courier) {
   assertCourierOwns(order, courier);
   return tx(() => {
-    const r = q.run("UPDATE orders SET courier_status = 'ARRIVED_AT_STORE', updated_at = datetime('now') WHERE id = ? AND courier_id = ? AND courier_status = 'RIDER_ASSIGNED' AND status IN ('PREPARING','READY_FOR_PICKUP')", order.id, courier.id);
+    const r = q.run("UPDATE orders SET courier_status = 'ARRIVED_AT_STORE', updated_at = datetime('now') WHERE id = ? AND courier_id = ? AND courier_status IN ('RIDER_ASSIGNED','COURIER_ACCEPTED') AND status IN ('PREPARING','READY_FOR_PICKUP')", order.id, courier.id);
     if (!r.changes) throw conflict('لا يمكن تأكيد الوصول في هذه المرحلة');
     q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', order.id, order.status, order.status, courier.id, 'courier', 'وصل المندوب إلى المتجر');
     const o = getOrder(order.id);
@@ -287,8 +286,13 @@ export function courierDepart(order, courier) {
 export function courierDeliver(order, courier) {
   assertCourierOwns(order, courier);
   return tx(() => {
-    const o = transition({ orderId: order.id, from: [STATUS.ON_THE_WAY], to: STATUS.DELIVERED, actor: { id: courier.id, role: 'courier' }, set: { delivered_at: new Date().toISOString() }, where: 'AND courier_id = ?', whereParams: [courier.id] });
-    postOrderDelivered(o);
+    const direct = order.payment_method === 'direct_store';
+    const split = splitDelivery(order.courier_fee, Number(getSetting('courier_delivery_share_pct', 40)));
+    const o = transition({
+      orderId: order.id, from: [STATUS.ON_THE_WAY], to: STATUS.DELIVERED, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id],
+      set: { delivered_at: new Date().toISOString(), ...(direct ? { courier_share: split.courier, platform_delivery_share: split.platform } : {}) },
+    });
+    if (direct) postOrderDeliveredDirect(o); else postOrderDelivered(o);
     notify(o.customer_id, 'تم توصيل طلبك 🎉', 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
     return o;
   });
@@ -298,8 +302,12 @@ export function courierDeliver(order, courier) {
 export function cancelOrder(order, actor, reason) {
   const allowed = actor.role === 'customer' ? [STATUS.PLACED] : [STATUS.PLACED, STATUS.PREPARING, STATUS.READY_FOR_PICKUP, STATUS.PICKED_UP, STATUS.ON_THE_WAY];
   if (actor.role === 'customer' && order.status !== STATUS.PLACED) throw conflict('لا يمكن إلغاء الطلب بعد قبوله من المتجر، تواصل مع الدعم');
+  const stage = order.status === STATUS.PLACED ? 'before_acceptance' : order.status === STATUS.PREPARING ? 'after_acceptance'
+    : [STATUS.PICKED_UP, STATUS.ON_THE_WAY].includes(order.status) ? 'after_pickup' : order.courier_id ? 'after_courier_assignment' : 'waiting_courier';
   return tx(() => {
-    const o = transition({ orderId: order.id, from: allowed, to: STATUS.CANCELLED, actor, note: reason, set: { cancel_reason: reason, cancelled_by: actor.role } });
+    // No automatic charge to any party: cancellations after acceptance are flagged for financial review.
+    const o = transition({ orderId: order.id, from: allowed, to: STATUS.CANCELLED, actor, note: `${CANCEL_STAGE_AR[stage]} — ${reason}`, set: { cancel_reason: reason, cancelled_by: actor.role, cancel_stage: stage, needs_review: stage === 'before_acceptance' ? 0 : 1 } });
+    withdrawOffers(o.id);
     releaseOrder(o);
     const store = q.get('SELECT owner_id FROM stores WHERE id = ?', o.store_id);
     notify(store.owner_id, `تم إلغاء الطلب ${o.code}`, reason, '#/orders');
@@ -319,12 +327,30 @@ export function reassignOrder(order, actor, courierId) {
       if (c.city_id !== order.city_id) throw bad('المندوب في مدينة مختلفة');
     }
     const previous = order.courier_id;
-    q.run("UPDATE orders SET courier_id = ?, courier_status = ?, updated_at = datetime('now') WHERE id = ?", courierId || null, courierId ? COURIER_STATUS.RIDER_ASSIGNED : null, order.id);
+    withdrawOffers(order.id);
+    q.run("UPDATE orders SET courier_id = ?, courier_status = ?, updated_at = datetime('now') WHERE id = ?", courierId || null, courierId ? COURIER_STATUS.ACCEPTED : null, order.id);
     q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', order.id, order.status, order.status, actor.id, actor.role, courierId ? `إعادة تعيين للمندوب #${courierId}` : 'إعادة الطلب إلى قائمة التوزيع');
     const o = getOrder(order.id);
     publishOrder(o);
     if (previous && previous !== courierId) notify(previous, `تم سحب الطلب ${o.code} منك`, 'قامت الإدارة بإعادة تعيين الطلب', '#/');
     if (courierId) notify(courierId, `تم إسناد الطلب ${o.code} إليك`, 'من قبل الإدارة', '#/active');
+    else if (o.status === STATUS.READY_FOR_PICKUP) dispatchOrder(o.id);
+    return getOrder(o.id);
+  });
+}
+
+/** Courier reports a failed delivery (customer unreachable, wrong address…). No automatic financial consequence. */
+export function courierFail(order, courier, reason) {
+  assertCourierOwns(order, courier);
+  return tx(() => {
+    const o = transition({ orderId: order.id, from: [STATUS.PICKED_UP, STATUS.ON_THE_WAY], to: STATUS.DELIVERY_FAILED, actor: { id: courier.id, role: 'courier' }, note: reason,
+      set: { failure_reason: reason, needs_review: 1 }, where: 'AND courier_id = ?', whereParams: [courier.id] });
+    notify(o.customer_id, 'تعذّر توصيل طلبك', reason, `#/order/${o.id}`);
+    const store = q.get('SELECT owner_id FROM stores WHERE id = ?', o.store_id);
+    notify(store.owner_id, `تعذّر توصيل الطلب ${o.code}`, reason, '#/history');
+    for (const s of q.all("SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'orders.intervene')))")) {
+      notify(s.id, `⚠️ فشل توصيل ${o.code}`, reason, '#/orders?scope=all');
+    }
     return o;
   });
 }

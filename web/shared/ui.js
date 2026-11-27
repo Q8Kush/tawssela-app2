@@ -39,12 +39,21 @@ export const VERTICAL_AR = { restaurant: 'مطعم', pharmacy: 'صيدلية', s
 export const VERTICAL_EMOJI = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' };
 export const STATUS = {
   PLACED: ['بانتظار قبول المتجر', 'amber'], PREPARING: ['قيد التحضير', 'orange'], READY_FOR_PICKUP: ['جاهز للاستلام', 'blue'],
-  PICKED_UP: ['تم الاستلام', 'dark'], ON_THE_WAY: ['في الطريق', 'dark'], DELIVERED: ['تم التوصيل', 'green'], REJECTED: ['مرفوض', 'red'], CANCELLED: ['ملغي', 'red'],
+  PICKED_UP: ['تم الاستلام', 'dark'], ON_THE_WAY: ['في الطريق', 'dark'], DELIVERED: ['تم التوصيل', 'green'], REJECTED: ['مرفوض', 'red'], CANCELLED: ['ملغي', 'red'], DELIVERY_FAILED: ['تعذّر التوصيل', 'red'],
 };
 export const statusBadge = (s) => html`<span class="badge ${(STATUS[s] || ['', ''])[1]}">${(STATUS[s] || [s])[0]}</span>`;
 export const APPROVAL = { pending: ['قيد المراجعة', 'amber'], approved: ['معتمد', 'green'], rejected: ['مرفوض', 'red'], suspended: ['موقوف', 'dark'] };
 export const approvalBadge = (s) => html`<span class="badge ${(APPROVAL[s] || ['', ''])[1]}">${(APPROVAL[s] || [s])[0]}</span>`;
-export const PAYMENT_AR = { cod: 'الدفع عند الاستلام', bankak: 'تحويل بنكك' };
+export const PAYMENT_AR = { direct_store: 'الدفع مباشرة للمتجر', cod: 'الدفع عند الاستلام (نظام قديم)', bankak: 'تحويل بنكك (نظام قديم)' };
+export const COURIER_STATUS_AR = { COURIER_OFFERED: 'تم إرسال العرض لمندوب', COURIER_ACCEPTED: 'المندوب قبل وفي الطريق للمتجر', RIDER_ASSIGNED: 'تم تعيين مندوب', ARRIVED_AT_STORE: 'المندوب وصل المتجر' };
+/** Human label for an order including the courier sub-status while it waits at the store. */
+export function orderStageAr(o) {
+  if (o.status === 'READY_FOR_PICKUP') return o.courier_status ? COURIER_STATUS_AR[o.courier_status] : 'جاهز — بانتظار مندوب';
+  return (STATUS[o.status] || [o.status])[0];
+}
+export const STATEMENT_AR = { pending_review: ['قيد المراجعة', 'amber'], awaiting_confirmation: ['بانتظار تأكيد المتجر', 'blue'], approved: ['معتمد', 'orange'], partially_settled: ['مسدّد جزئياً', 'amber'], settled: ['مسدّد', 'green'], disputed: ['معترض عليه', 'red'], cancelled: ['ملغي / معدّل', 'dark'] };
+export const statementBadge = (s) => html`<span class="badge ${(STATEMENT_AR[s] || ['', ''])[1]}">${(STATEMENT_AR[s] || [s])[0]}</span>`;
+export const CANCEL_STAGE_AR = { before_acceptance: 'قبل قبول المتجر', after_acceptance: 'بعد قبول المتجر', waiting_courier: 'جاهز وبانتظار مندوب', after_courier_assignment: 'بعد تعيين المندوب', after_pickup: 'بعد الاستلام' };
 export const VEHICLE_AR = { motorcycle: 'دراجة نارية', car: 'سيارة', bicycle: 'دراجة هوائية' };
 export const DOC_AR = { commercial_registration: 'السجل التجاري', health_license: 'الترخيص الصحي / البلدي', pharmacy_permit: 'ترخيص الصيدلة', tax_id: 'الرقم الضريبي' };
 

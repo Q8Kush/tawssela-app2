@@ -1,6 +1,6 @@
 // Customer app — discovery, storefronts, cart, checkout, live tracking, history, account.
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
-  createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR } from '/shared/ui.js';
+  createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
@@ -385,22 +385,20 @@ async function pageCheckout() {
   if (!requireLogin()) return;
   if (!cart.data.items.length) { location.hash = '#/cart'; return; }
   await loadAddresses();
-  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'cod', rx: null, quote: null, error: null };
+  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null };
   const items = () => cart.data.items.map((i) => ({ productId: i.productId, qty: i.qty, optionIds: i.optionIds, exclusions: i.exclusions, note: i.note }));
   const vertical = cart.data.vertical;
-  const storeCity = async () => { const d = await api.get(`/api/stores/${cart.data.storeId}`); return d.store.cityId; };
-  const sc = await storeCity().catch(() => state.cityId);
+  const storeInfo = await api.get(`/api/stores/${cart.data.storeId}`).then((d) => d.store).catch(() => ({ cityId: state.cityId, paymentInfo: '' }));
+  const sc = storeInfo.cityId;
   const eligible = () => state.addresses.filter((a) => a.city_id === sc);
   if (!eligible().some((a) => a.id === state.addressId)) state.addressId = eligible()[0]?.id || null;
 
   mount(view, html`
     <div class="section"><div class="section-head"><h3>📍 عنوان التوصيل</h3><button class="btn btn-sm btn-outline" data-act="addaddr">+ عنوان جديد</button></div><div id="addr"></div></div>
-    <div class="section"><h3 style="margin-bottom:.5rem">💳 طريقة الدفع</h3>
-      <div class="col">
-        <label class="pay-opt"><input type="radio" name="pay" value="cod" checked><span class="grow"><b>الدفع نقداً عند الاستلام</b><div class="tiny muted">ادفع للمندوب عند وصول طلبك</div></span><span>💵</span></label>
-        <label class="pay-opt"><input type="radio" name="pay" value="bankak"><span class="grow"><b>تحويل بنكك</b><div class="tiny muted">حوّل المبلغ ثم أدخل رقم العملية</div></span><span>🏦</span></label>
-        <div id="bankak" class="hidden card flat"><p class="small">حوّل المبلغ الإجمالي إلى حساب بنكك: <b class="num">1234567</b> باسم <b>توصيلة للخدمات</b>، ثم أدخل رقم العملية.</p><input class="input" id="payref" dir="ltr" placeholder="رقم العملية" maxlength="40" style="margin-top:.5rem"></div>
-      </div></div>
+    <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع</h3>
+      <div class="card flat" style="border-color:var(--orange)"><div class="row"><span style="font-size:1.4rem">🏪</span><div class="grow"><b>تدفع المبلغ كاملاً للمتجر مباشرة</b><div class="tiny muted">توصيلة لا تحصّل أي مبلغ منك، والمندوب لا يستلم نقوداً</div></div></div>
+        ${storeInfo.paymentInfo ? html`<div class="alert info small" style="margin-top:.6rem">طريقة الدفع للمتجر: ${storeInfo.paymentInfo}</div>` : html`<p class="small muted" style="margin-top:.6rem">سيتواصل معك المتجر بطريقة الدفع بعد قبول الطلب.</p>`}
+        <input class="input" id="payref" dir="ltr" placeholder="رقم عملية التحويل (إن دفعت مسبقاً — اختياري)" maxlength="40" style="margin-top:.6rem"></div></div>
     ${vertical === 'pharmacy' ? html`<div class="section"><h3 style="margin-bottom:.5rem">℞ الوصفة الطبية</h3><div class="card flat col"><p class="small muted" id="rx-hint">إرفاق الوصفة اختياري إلا إذا كانت السلة تحتوي على أدوية تتطلب وصفة.</p>
       <label class="btn btn-outline"><input type="file" accept="image/*" id="rxfile" class="sr-only">📷 إرفاق صورة الوصفة</label><div id="rxprev"></div>
       <textarea class="input" id="pnote" placeholder="ملاحظة للصيدلي (اختياري): الحساسية، البديل المقبول..." maxlength="300"></textarea></div></div>` : ''}
@@ -429,7 +427,7 @@ async function pageCheckout() {
       <div class="sum-row"><span>رسوم الخدمة</span><span>${money(q.serviceFee)}</span></div>
       ${q.tip ? html`<div class="sum-row"><span>إكرامية المندوب</span><span>${money(q.tip)}</span></div>` : ''}
       ${q.discount ? html`<div class="sum-row green"><span>الخصم (${q.promoCode})</span><span>−${money(q.discount)}</span></div>` : ''}
-      <div class="sum-row total"><span>الإجمالي</span><span class="orange">${money(q.total)}</span></div>
+      <div class="sum-row total"><span>الإجمالي (يُدفع للمتجر)</span><span class="orange">${money(q.total)}</span></div>
       <p class="tiny muted" style="margin-top:.4rem">⏱️ الوصول المتوقع خلال <span class="num">${q.etaMinutes}</span> دقيقة${q.busy ? ' — المتجر مزدحم حالياً' : ''}</p>`);
     const pm = $('#promo-msg');
     if (st.promo) pm.innerHTML = q.promoError ? `<span class="red">✗ ${q.promoError}</span>` : q.promoCode ? `<span class="green">✓ تم تطبيق الكود — وفّرت ${moneyText(q.discount)}</span>` : '';
@@ -450,7 +448,6 @@ async function pageCheckout() {
   }, 200);
   renderAddr(); refresh();
 
-  view.querySelectorAll('[name=pay]').forEach((r) => r.addEventListener('change', () => { st.pay = r.value; $('#bankak').classList.toggle('hidden', st.pay !== 'bankak'); }));
   $('#rxfile')?.addEventListener('change', async (e) => {
     try {
       const dataUrl = await fileToDataUrl(e.target.files[0]);
@@ -465,11 +462,10 @@ async function pageCheckout() {
     tip: (el) => { st.tip = Number(el.dataset.v); view.querySelectorAll('[data-act=tip]').forEach((b) => b.classList.toggle('active', b === el)); refresh(); },
   });
   $('#place').addEventListener('click', (e) => busy(e.currentTarget, async () => {
-    if (st.pay === 'bankak' && !$('#payref').value.trim()) throw new Error('يرجى إدخال رقم عملية التحويل');
     if (st.quote?.requiresRx && !st.rx) throw new Error('يرجى إرفاق صورة الوصفة الطبية');
     const d = await api.post('/api/customer/orders', {
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay,
-      paymentRef: st.pay === 'bankak' ? $('#payref').value.trim() : null, notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
+      paymentRef: $('#payref').value.trim() || null, notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
     });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');
@@ -505,15 +501,15 @@ async function pageOrder({ params }) {
   const load = async () => {
     const { order: o } = await api.get(`/api/customer/orders/${params.id}`);
     const idx = TRACK_STEPS.findIndex(([s]) => s === o.status);
-    const failed = ['CANCELLED', 'REJECTED'].includes(o.status);
+    const failed = ['CANCELLED', 'REJECTED', 'DELIVERY_FAILED'].includes(o.status);
     const rated = o.reviews.some((r) => r.target_type === 'store');
     const eta = o.prep_minutes ? Math.max(0, Math.round((new Date(o.accepted_at).getTime() + (o.prep_minutes + o.distance_km * 2.4 + 5) * 60e3 - Date.now()) / 60e3)) : null;
     mount(view, html`
       <div class="track-hero">
         <div class="tiny" style="opacity:.7">طلب رقم <span class="num">${o.code}</span></div>
-        <h2 style="margin:.3rem 0">${failed ? (o.status === 'REJECTED' ? 'تعذر على المتجر قبول طلبك' : 'تم إلغاء الطلب') : TRACK_STEPS[idx]?.[1]}</h2>
-        <p class="small" style="opacity:.85;max-width:70%">${failed ? (o.reject_reason || o.cancel_reason || '') : o.status === 'DELIVERED' ? 'بالهناء والشفاء! 🧡' : eta !== null ? `الوصول المتوقع خلال ${eta} دقيقة تقريباً` : 'سنخبرك فور قبول المتجر'}</p>
-        ${failed && o.payment_method === 'bankak' ? html`<p class="small" style="color:#FFB27A;margin-top:.4rem">سيتم استرداد مبلغ التحويل خلال 24 ساعة</p>` : ''}
+        <h2 style="margin:.3rem 0">${failed ? ({ REJECTED: 'تعذر على المتجر قبول طلبك', DELIVERY_FAILED: 'تعذّر توصيل الطلب', CANCELLED: 'تم إلغاء الطلب' }[o.status]) : o.status === 'READY_FOR_PICKUP' ? orderStageAr(o) : TRACK_STEPS[idx]?.[1]}</h2>
+        <p class="small" style="opacity:.85;max-width:70%">${failed ? (o.reject_reason || o.cancel_reason || o.failure_reason || '') : o.status === 'DELIVERED' ? 'بالهناء والشفاء! 🧡' : eta !== null ? `الوصول المتوقع خلال ${eta} دقيقة تقريباً` : 'سنخبرك فور قبول المتجر'}</p>
+        ${failed && o.payment_status === 'confirmed' ? html`<p class="small" style="color:#FFB27A;margin-top:.4rem">دفعت للمتجر مسبقاً؟ تواصل مع الدعم لمتابعة الاسترداد مع المتجر</p>` : ''}
         ${!failed ? html`<div class="progress" style="margin-top:.9rem;background:rgba(255,255,255,.15)"><i style="width:${((idx + 1) / TRACK_STEPS.length) * 100}%"></i></div>` : ''}
       </div>
       ${o.courier && !failed && o.status !== 'DELIVERED' ? html`<div class="card row" style="margin-top:.8rem"><div class="media" style="width:48px;height:48px;border-radius:50%"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
@@ -524,13 +520,14 @@ async function pageOrder({ params }) {
         const ev = o.events.find((e) => e.to_status === s);
         const cls = failed ? (ev ? 'done' : '') : i < idx ? 'done' : i === idx ? (s === 'DELIVERED' ? 'done' : 'current') : '';
         return html`<li class="${cls}"><span class="dot">${cls === 'done' ? '✓' : ''}</span><b>${t}</b>${ev ? html` <span class="tiny muted">${fmtDateTime(ev.created_at)}</span>` : ''}${sub && i === idx ? html`<div class="tiny muted">${sub}</div>` : ''}</li>`;
-      })}${failed ? html`<li class="failed"><span class="dot">✕</span><b>${o.status === 'REJECTED' ? 'رفض المتجر الطلب' : 'تم الإلغاء'}</b><div class="tiny muted">${o.reject_reason || o.cancel_reason}</div></li>` : ''}</ul></div>
+      })}${failed ? html`<li class="failed"><span class="dot">✕</span><b>${{ REJECTED: 'رفض المتجر الطلب', DELIVERY_FAILED: 'تعذّر التوصيل' }[o.status] || 'تم الإلغاء'}</b><div class="tiny muted">${o.reject_reason || o.cancel_reason || o.failure_reason}</div></li>` : ''}</ul></div>
       ${o.status === 'DELIVERED' && !rated ? html`<div class="section card" id="rate"><h3>كيف كانت تجربتك؟</h3>
         <p class="small muted" style="margin:.3rem 0">قيّم ${o.store.name}</p><div class="rate-stars" data-k="store">${[5, 4, 3, 2, 1].map((n) => html`<button data-n="${n}" aria-label="${n}">★</button>`)}</div>
         ${o.courier ? html`<p class="small muted" style="margin:.6rem 0 .3rem">قيّم المندوب ${o.courier.name}</p><div class="rate-stars" data-k="courier">${[5, 4, 3, 2, 1].map((n) => html`<button data-n="${n}" aria-label="${n}">★</button>`)}</div>` : ''}
         <textarea class="input" id="rcomment" placeholder="اكتب رأيك (اختياري)" style="margin-top:.6rem" maxlength="300"></textarea>
         <button class="btn btn-primary btn-block" style="margin-top:.6rem" data-act="rate">إرسال التقييم</button></div>` : ''}
       <div class="section card"><div class="row between"><h3>${o.store.name}</h3><span class="small muted">${PAYMENT_AR[o.payment_method]}</span></div>
+        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">ادفع للمتجر مباشرة — بانتظار تأكيده</span>`}</div>` : ''}
         ${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}${i.exclusions ? html` <span class="red">— ${i.exclusions}</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
         <hr><div class="sum-row small"><span>التوصيل</span><span>${money(o.delivery_fee)}</span></div><div class="sum-row small"><span>الخدمة</span><span>${money(o.service_fee)}</span></div>
         ${o.tip ? html`<div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>` : ''}${o.discount ? html`<div class="sum-row small green"><span>الخصم</span><span>−${money(o.discount)}</span></div>` : ''}

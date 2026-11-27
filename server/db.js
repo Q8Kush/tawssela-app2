@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL,
   courier_id INTEGER REFERENCES users(id),
   courier_status TEXT,
-  payment_method TEXT NOT NULL CHECK (payment_method IN ('cod','bankak')),
+  payment_method TEXT NOT NULL,
   payment_ref TEXT,
   subtotal INTEGER NOT NULL,
   delivery_fee INTEGER NOT NULL,
@@ -344,6 +344,102 @@ CREATE TABLE IF NOT EXISTS merchant_settlements (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Courier work shifts: offers are only sent to couriers with an open shift.
+CREATE TABLE IF NOT EXISTS courier_shifts (
+  id INTEGER PRIMARY KEY,
+  courier_id INTEGER NOT NULL REFERENCES users(id),
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ended_at TEXT,
+  deliveries INTEGER NOT NULL DEFAULT 0,
+  earnings INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_shifts_courier ON courier_shifts(courier_id, ended_at);
+
+-- Delivery offers: one eligible courier at a time, with a response deadline.
+CREATE TABLE IF NOT EXISTS delivery_offers (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  courier_id INTEGER NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','accepted','rejected','expired','withdrawn')),
+  distance_km REAL,
+  offered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  responded_at TEXT,
+  UNIQUE (order_id, courier_id)
+);
+CREATE INDEX IF NOT EXISTS idx_offers_status ON delivery_offers(status, expires_at);
+
+-- Settlement statements for stores (weekly) and couriers (earnings). Never overwritten.
+CREATE TABLE IF NOT EXISTS statements (
+  id INTEGER PRIMARY KEY,
+  party_type TEXT NOT NULL CHECK (party_type IN ('store','courier')),
+  party_id INTEGER NOT NULL,
+  segment TEXT,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending_review' CHECK (status IN ('pending_review','awaiting_confirmation','approved','partially_settled','settled','disputed','cancelled')),
+  orders_count INTEGER NOT NULL DEFAULT 0,
+  orders_value INTEGER NOT NULL DEFAULT 0,
+  cancelled_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  delivery_fees INTEGER NOT NULL DEFAULT 0,
+  service_fees INTEGER NOT NULL DEFAULT 0,
+  commissions INTEGER NOT NULL DEFAULT 0,
+  tips INTEGER NOT NULL DEFAULT 0,
+  discounts INTEGER NOT NULL DEFAULT 0,
+  subsidies INTEGER NOT NULL DEFAULT 0,
+  adjustments_total INTEGER NOT NULL DEFAULT 0,
+  previous_balance INTEGER NOT NULL DEFAULT 0,
+  period_net INTEGER NOT NULL DEFAULT 0,
+  closing_balance INTEGER NOT NULL DEFAULT 0,
+  verified_paid INTEGER NOT NULL DEFAULT 0,
+  details TEXT NOT NULL DEFAULT '{}',
+  dispute_reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_by INTEGER,
+  sent_at TEXT,
+  party_confirmed_at TEXT,
+  approved_at TEXT,
+  approved_by INTEGER,
+  cancelled_at TEXT,
+  cancelled_by INTEGER,
+  cancel_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_statements_party ON statements(party_type, party_id, period_start);
+
+-- Recorded settlement payments. Posted to the ledger only once verified.
+CREATE TABLE IF NOT EXISTS statement_payments (
+  id INTEGER PRIMARY KEY,
+  statement_id INTEGER NOT NULL REFERENCES statements(id),
+  direction TEXT NOT NULL CHECK (direction IN ('to_platform','from_platform')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  method TEXT NOT NULL CHECK (method IN ('cash_office','bank_transfer')),
+  reference TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending_verification' CHECK (status IN ('pending_verification','verified','rejected')),
+  recorded_by INTEGER NOT NULL REFERENCES users(id),
+  recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  verified_by INTEGER,
+  verified_at TEXT,
+  journal_id INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_ref ON statement_payments(statement_id, reference) WHERE reference != '' AND status != 'rejected';
+
+-- Traceable financial adjustments (corrections never edit original records).
+CREATE TABLE IF NOT EXISTS adjustments (
+  id INTEGER PRIMARY KEY,
+  party_type TEXT NOT NULL CHECK (party_type IN ('store','courier')),
+  party_id INTEGER NOT NULL,
+  order_id INTEGER REFERENCES orders(id),
+  amount INTEGER NOT NULL CHECK (amount != 0),
+  reason TEXT NOT NULL,
+  journal_id INTEGER NOT NULL REFERENCES ledger_journals(id),
+  statement_id INTEGER,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -357,6 +453,20 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
   ['orders', 'dispatch_alerted', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'vertical', 'TEXT'],
+  ['orders', 'payment_status', "TEXT NOT NULL DEFAULT 'pending'"],
+  ['orders', 'payment_confirmed_at', 'TEXT'],
+  ['orders', 'statement_id', 'INTEGER'],
+  ['orders', 'courier_statement_id', 'INTEGER'],
+  ['orders', 'courier_share', 'INTEGER'],
+  ['orders', 'platform_delivery_share', 'INTEGER'],
+  ['orders', 'ready_at', 'TEXT'],
+  ['orders', 'cancel_stage', 'TEXT'],
+  ['orders', 'failure_reason', 'TEXT'],
+  ['orders', 'needs_review', 'INTEGER NOT NULL DEFAULT 0'],
+  ['stores', 'payment_info', "TEXT NOT NULL DEFAULT ''"],
+  ['ledger_journals', 'segment', 'TEXT'],
+  ['courier_profiles', 'shift_id', 'INTEGER'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'terms_accepted_at', 'TEXT'],
 ];
@@ -375,6 +485,7 @@ let db;
 export function openDb(file = config.dbFile) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   db = new DatabaseSync(file);
+  relaxOrdersPaymentCheck(db);
   db.exec(SCHEMA);
   for (const [table, col, def] of MIGRATIONS) {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -382,6 +493,21 @@ export function openDb(file = config.dbFile) {
   }
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;
+}
+
+/** Databases from v1 restricted payment_method to cod/bankak; rebuild the table without that CHECK, keeping all rows. */
+function relaxOrdersPaymentCheck(d) {
+  const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'").get();
+  if (!row || !row.sql.includes("CHECK (payment_method IN ('cod','bankak'))")) return;
+  d.exec('PRAGMA foreign_keys = OFF');
+  d.exec('BEGIN');
+  try {
+    d.exec(`CREATE TABLE orders__new ${row.sql.slice(row.sql.indexOf('(')).replace("payment_method TEXT NOT NULL CHECK (payment_method IN ('cod','bankak'))", 'payment_method TEXT NOT NULL')}`);
+    d.exec('INSERT INTO orders__new SELECT * FROM orders');
+    d.exec('DROP TABLE orders');
+    d.exec('ALTER TABLE orders__new RENAME TO orders');
+    d.exec('COMMIT');
+  } catch (e) { d.exec('ROLLBACK'); throw e; } finally { d.exec('PRAGMA foreign_keys = ON'); }
 }
 
 export function getDb() {

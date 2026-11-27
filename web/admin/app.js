@@ -1,6 +1,6 @@
 // Super Admin Command Center — full platform control with granular RBAC enforced in UI (and server-side).
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
-  createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS } from '/shared/ui.js';
+  createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
@@ -24,7 +24,8 @@ const NAV = [
   ['الرئيسية', [['overview', '📊', 'نظرة عامة', null]]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view']]],
-  ['المالية', [['finance', '💰', 'تسويات المناديب', 'finance.view', 'codLocked'], ['settlements', '📒', 'سجل التسويات', 'finance.view'], ['payables', '🏦', 'مستحقات التجار', 'finance.view']]],
+  ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
+    ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
@@ -102,8 +103,8 @@ async function pageOverview({ query }) {
   const vmax = Math.max(1, ...d.byVertical.map((v) => v.gmv));
   mount(c, html`
     <div class="grid grid-4">
-      <div class="stat accent"><span class="ico">💰</span><span class="k">إجمالي قيمة الطلبات اليوم (GMV)</span><span class="v">${money(d.today.gmv)}</span></div>
-      <div class="stat dark"><span class="ico">🏦</span><span class="k">إيراد المنصة اليوم</span><span class="v">${money(d.today.revenue)}</span></div>
+      <div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
+      <a class="stat dark" href="#/finance-summary"><span class="ico">📈</span><span class="k">عمولات ورسوم خدمة اليوم (بعد الخصومات)</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">التفاصيل حسب الفئة ←</span></a>
       <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
       <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
@@ -239,12 +240,14 @@ async function pageCouriers({ query }) {
   const tabs = [['pending', 'قيد المراجعة'], ['approved', 'معتمد / نشط'], ['rejected', 'مرفوض'], ['suspended', 'موقوف'], ['', 'الكل']];
   mount(c, html`
     <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/couriers?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
-    <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف أو اللوحة…" value="${query.q || ''}">${cityFilter(query.cityId)}<select class="input" name="online"><option value="">الكل</option><option value="1" ${query.online === '1' ? 'selected' : ''}>المتصلون فقط</option></select><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>المركبة</th><th>الحالة</th><th>متصل</th><th>الرحلات</th><th>الرصيد الصافي</th><th>التسجيل</th></tr></thead><tbody>
+    <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف أو اللوحة…" value="${query.q || ''}">${cityFilter(query.cityId)}<select class="input" name="online"><option value="">الكل</option><option value="1" ${query.online === '1' ? 'selected' : ''}>في وردية فقط</option></select><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>المركبة</th><th>الحالة</th><th>الوردية</th><th>GPS</th><th>المهمة الحالية</th><th>الرحلات</th><th>أرباح مستحقة</th></tr></thead><tbody>
       ${d.couriers.length ? d.couriers.map((k) => html`<tr class="click" data-act="open" data-id="${k.user_id}"><td><b>${k.name}</b><div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${VEHICLE_AR[k.vehicle_type]} <span class="tiny muted">${k.plate}</span></td>
-        <td>${approvalBadge(k.approval_status)}</td><td>${k.online ? html`<span class="badge green">● متصل</span>` : html`<span class="badge">غير متصل</span>`}</td><td class="num">${k.trips}</td>
-        <td>${k.position.net > 0 ? html`<span class="indicator owes">عليه ${money(k.position.net)}</span>` : k.position.net < 0 ? html`<span class="indicator owed">له ${money(-k.position.net)}</span>` : html`<span class="indicator even">متوازن</span>`}</td><td class="small muted">${fmtDay(k.created_at)}</td></tr>`)
-      : html`<tr><td colspan="8"><div class="empty">لا يوجد مناديب في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+        <td>${approvalBadge(k.approval_status)}</td><td>${k.shift ? html`<span class="badge green">● منذ ${fmtTime(k.shift.started_at)}</span>` : html`<span class="badge">مغلقة</span>`}</td>
+        <td>${k.eligibility.gpsAgeSec === null ? html`<span class="badge">—</span>` : k.eligibility.gpsAgeSec <= d.gpsMaxAgeSec ? html`<span class="badge green">حديث</span>` : html`<span class="badge red">قديم (${Math.round(k.eligibility.gpsAgeSec / 60)} د)</span>`}</td>
+        <td>${k.current ? html`<span class="num small">${k.current.code}</span> ${statusBadge(k.current.status)}` : k.shift ? html`<span class="small ${k.eligibility.ok ? 'green' : 'muted'}">${k.eligibility.ok ? 'متاح للعروض' : k.eligibility.reasons.join('، ')}</span>` : '—'}</td>
+        <td class="num">${k.trips}</td><td>${money(k.earnings)}</td></tr>`)
+      : html`<tr><td colspan="9"><div class="empty">لا يوجد مناديب في هذا القسم</div></td></tr>`}</tbody></table></div>`);
   wireFilters(c, '#/couriers', { status });
   bind(c, { open: (el) => courierDrawer(Number(el.dataset.id)) });
 }
@@ -283,7 +286,7 @@ async function courierDrawer(id) {
 
 // ---------------- Finance ----------------
 async function pageFinance({ query }) {
-  const c = shell('finance', 'تسويات المناديب والمحافظ');
+  const c = shell('finance', 'أرباح المناديب');
   if (!can('finance.view')) return denied(c);
   const d = await api.get(`/api/admin/finance/couriers?${qs({ cityId: query.cityId, q: query.q, filter: query.filter })}`);
   const t = d.totals;
@@ -295,14 +298,18 @@ async function pageFinance({ query }) {
       <div class="stat"><span class="k">مناديب تجاوزوا سقف النقد</span><span class="v num ${t.locked ? 'red' : ''}">${t.locked}</span></div></div>
     <div class="filters" style="margin-top:1rem"><div class="seg">${[['', 'الكل'], ['owes', 'عليهم للمنصة'], ['owed', 'لهم عند المنصة'], ['locked', '🔒 موقوفون نقدياً']].map(([k, v]) => html`<button class="${(query.filter || '') === k ? 'active' : ''}" data-act="flt" data-v="${k}">${v}</button>`)}</div>
       <input class="input search" name="q" placeholder="بحث…" value="${query.q || ''}">${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>نقد محصّل (التزام)</th><th>أرباح المندوب</th><th>صافي المركز</th><th>سقف النقد</th><th>رحلات غير مسوّاة</th><th></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>نقد قديم بحوزته</th><th>أرباح مستحقة</th><th>صافي المركز</th><th>سقف النقد</th><th>رحلات غير مسوّاة</th><th></th></tr></thead><tbody>
       ${d.couriers.length ? d.couriers.map((k) => html`<tr><td><b>${k.name}</b><div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${money(k.cashHeld)}</td><td>${money(k.earningsOwed)}</td>
         <td>${k.net > 0 ? html`<span class="indicator owes">▲ المندوب مدين للمنصة ${money(k.net)}</span>` : k.net < 0 ? html`<span class="indicator owed">▼ المنصة مدينة للمندوب ${money(-k.net)}</span>` : html`<span class="indicator even">متوازن</span>`}</td>
         <td>${k.codLocked ? html`<span class="badge red">🔒 تجاوز ${money(k.cod_cap)}</span>` : html`<span class="small muted">${Math.round((k.cashHeld / Math.max(1, k.cod_cap)) * 100)}% من ${money(k.cod_cap)}</span>`}</td>
-        <td class="num">${k.unsettled_trips}</td><td><button class="btn btn-sm ${k.net !== 0 ? 'btn-primary' : 'btn-outline'}" data-act="settle" data-id="${k.user_id}">${can('finance.settle') && k.net !== 0 ? 'تسوية الرصيد' : 'التفاصيل'}</button></td></tr>`)
+        <td class="num">${k.unsettled_trips}</td><td><div class="row">${can('finance.settle') ? html`<button class="btn btn-sm btn-primary" data-act="cstmt" data-id="${k.user_id}" data-name="${k.name}">إصدار كشف أرباح</button>` : ''}${k.cashHeld > 0 ? html`<button class="btn btn-sm btn-outline" data-act="settle" data-id="${k.user_id}">النقد القديم</button>` : ''}</div></td></tr>`)
       : html`<tr><td colspan="8"><div class="empty">لا توجد نتائج</div></td></tr>`}</tbody></table></div>`);
   wireFilters(c, '#/finance', { filter: query.filter });
-  bind(c, { flt: (el) => { location.hash = `#/finance?${qs({ ...query, filter: el.dataset.v, settle: '' })}`; }, settle: (el) => settleModal(Number(el.dataset.id)) });
+  bind(c, {
+    flt: (el) => { location.hash = `#/finance?${qs({ ...query, filter: el.dataset.v, settle: '' })}`; },
+    settle: (el) => settleModal(Number(el.dataset.id)),
+    cstmt: (el) => busy(el, async () => { const r = await api.post(`/api/admin/statements/generate-courier/${el.dataset.id}`); toast(`تم إصدار كشف أرباح ${el.dataset.name}`, 'success'); statementDrawer(r.statement.id); }),
+  });
   if (query.settle) settleModal(Number(query.settle));
 }
 
@@ -381,48 +388,223 @@ async function pageSettlements({ query }) {
   });
 }
 
-async function pagePayables() {
-  const c = shell('payables', 'مستحقات التجار');
+const SEG_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت' };
+const ACC_AR = { STORE_RECEIVABLE: 'مستحقات على المتاجر', MERCHANT_PAYABLE: 'مستحقات للمتاجر (قديم)', COURIER_PAYABLE: 'أرباح مستحقة للمناديب', COURIER_CASH: 'نقد لدى المناديب (قديم)',
+  PLATFORM_DELIVERY_SHARE: 'حصة توصيلة من رسوم التوصيل', COMMISSION_REVENUE: 'إيراد العمولات', SERVICE_FEE_REVENUE: 'إيراد رسوم الخدمة', PROMO_EXPENSE: 'مصروف الخصومات والعروض',
+  ADJUSTMENTS: 'التعديلات', PLATFORM_BANK: 'حساب توصيلة البنكي', PLATFORM_CASH: 'صندوق توصيلة النقدي', PLATFORM_REVENUE: 'إيراد المنصة (قديم)' };
+const PMETHOD_AR = { cash_office: 'نقداً بالمكتب', bank_transfer: 'تحويل بنكي / بنكك' };
+const PSTATUS = { pending_verification: html`<span class="badge amber">بانتظار التحقق</span>`, verified: html`<span class="badge green">✓ تم التحقق</span>`, rejected: html`<span class="badge red">مرفوضة</span>` };
+const khDay = (iso) => new Date(iso).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Khartoum', day: 'numeric', month: 'long' });
+const periodText = (s) => `${khDay(s.period_start)} ← ${khDay(new Date(new Date(s.period_end).getTime() - 1000).toISOString())}`;
+
+async function pageFinanceSummary({ query }) {
+  const c = shell('finance-summary', 'لوحة المالية');
   if (!can('finance.view')) return denied(c);
-  const { merchants } = await api.get('/api/admin/finance/merchants');
-  const total = merchants.reduce((a, m) => a + Math.max(0, m.payable), 0);
-  mount(c, html`<div class="grid grid-2" style="margin-bottom:1rem"><div class="stat dark"><span class="k">إجمالي المستحق للتجار</span><span class="v">${money(total)}</span></div>
-      <div class="stat"><span class="k">عدد التجار المستحقين</span><span class="v num">${merchants.filter((m) => m.payable > 0).length}</span></div></div>
-    <p class="muted small" style="margin-bottom:1rem">المستحق = قيمة المنتجات في الطلبات المسلّمة − العمولة − دعم التوصيل المجاني − ما تم تحويله سابقاً.</p>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المدينة</th><th>المستحق</th><th></th></tr></thead><tbody>
-    ${merchants.length ? merchants.map((s) => html`<tr><td><b>${s.logo} ${s.name}</b></td><td>${VERTICAL_AR[s.vertical]}</td><td>${s.city_name}</td><td><b>${money(s.payable)}</b></td>
-      <td><button class="btn btn-sm ${can('finance.settle') && s.payable > 0 ? 'btn-primary' : 'btn-outline'}" data-act="open" data-id="${s.id}">${can('finance.settle') && s.payable > 0 ? 'تحويل المستحقات' : 'التفاصيل'}</button></td></tr>`) : html`<tr><td colspan="5"><div class="empty">لا توجد مستحقات</div></td></tr>`}</tbody></table></div>`);
-  bind(c, { open: (el) => merchantSettleModal(Number(el.dataset.id)) });
+  const d = await api.get(`/api/admin/finance/summary?${qs({ from: query.from, to: query.to })}`);
+  const S = Object.values(d.segments);
+  const sum = (k) => S.reduce((a, x) => a + x[k], 0);
+  const rows = [['orders', 'عدد الطلبات المسلّمة', true], ['sales', 'مبيعات المتاجر (يدفعها العميل للمتجر)'], ['delivery_fees', 'رسوم التوصيل'], ['courier_share', `نصيب المناديب (${d.sharePct}%)`],
+    ['platform_share', `حصة توصيلة من التوصيل (${100 - d.sharePct}%)`], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
+  mount(c, html`
+    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. توصيلة لا تستلم أموال العملاء؛ المتجر يحوّل لتوصيلة رسوم التوصيل والخدمة والعمولة عبر كشف التسوية الأسبوعي، وتوصيلة تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
+    <div class="filters"><label class="small">من</label><input class="input" type="date" name="from" value="${(d.from || '').slice(0, 10)}"><label class="small">إلى</label><input class="input" type="date" name="to" value="${(d.to || '').slice(0, 10)}"><button class="btn btn-dark btn-sm" data-go>عرض</button><span class="small muted">الافتراضي: الأسبوع الحالي (سبت ← جمعة)</span></div>
+    <div class="grid grid-4">
+      <a class="stat accent" href="#/statements"><span class="k">مستحق على المتاجر لتوصيلة</span><span class="v">${money(d.outstanding.storesOweTawseela)}</span></a>
+      <div class="stat"><span class="k">مستحق من توصيلة للمتاجر</span><span class="v">${money(d.outstanding.tawseelaOwesStores)}</span></div>
+      <a class="stat dark" href="#/finance"><span class="k">أرباح مستحقة للمناديب</span><span class="v">${money(d.outstanding.courierEarningsOwed)}</span></a>
+      <a class="stat" href="#/statements?status=awaiting_confirmation"><span class="k">دفعات بانتظار التحقق</span><span class="v"><span class="num">${d.pendingVerification.n}</span> · ${money(d.pendingVerification.s)}</span></a></div>
+    <div class="table-wrap" style="margin-top:1rem"><table class="table"><thead><tr><th>البند</th>${Object.keys(d.segments).map((k) => html`<th>${SEG_AR[k]}</th>`)}<th>الإجمالي</th></tr></thead><tbody>
+      ${rows.map(([k, t, n]) => html`<tr><td>${t}</td>${S.map((x) => html`<td>${n ? html`<span class="num">${x[k]}</span>` : money(x[k])}</td>`)}<td><b>${n ? html`<span class="num">${sum(k)}</span>` : money(sum(k))}</b></td></tr>`)}
+      <tr><td><b>صافي إيراد توصيلة</b><div class="tiny muted">حصة التوصيل + العمولات + رسوم الخدمة − الخصومات</div></td>${S.map((x) => html`<td><b>${money(x.platform_share + x.commissions + x.service_fees - x.discounts)}</b></td>`)}<td><b class="orange">${money(sum('platform_share') + sum('commissions') + sum('service_fees') - sum('discounts'))}</b></td></tr>
+    </tbody></table></div>
+    <div class="grid grid-3" style="margin-top:1rem">
+      <div class="stat"><span class="k">دفعات متحقق منها من المتاجر</span><span class="v">${money(d.payments.fromStores)}</span></div>
+      <div class="stat"><span class="k">دفعات متحقق منها للمتاجر</span><span class="v">${money(d.payments.toStores)}</span></div>
+      <div class="stat"><span class="k">دفعات متحقق منها للمناديب</span><span class="v">${money(d.payments.toCouriers)}</span></div></div>
+    ${d.needsReview ? html`<a class="alert warn" style="margin-top:1rem;display:block" href="#/review">⚠️ يوجد <b class="num">${d.needsReview}</b> طلب ملغي أو متعثّر بحاجة لمراجعة مالية ←</a>` : ''}`);
+  wireFilters(c, '#/finance-summary', {});
 }
 
-async function merchantSettleModal(storeId) {
-  const d = await api.get(`/api/admin/finance/merchants/${storeId}`);
-  const canSettle = can('finance.settle') && d.payable > 0;
-  const m = modal({
-    title: `مستحقات: ${d.store.name}`, wide: true,
-    body: html`<div class="stat dark"><span class="k">المستحق حالياً</span><span class="v">${money(d.payable)}</span></div>
-      ${canSettle ? html`<h4 style="margin:1rem 0 .5rem">تسجيل تحويل للتاجر</h4><form id="mf" class="grid grid-2">
-        <div class="field"><label>المبلغ (ج.س)</label><input class="input" type="number" min="1" max="${d.payable}" name="amount" data-type="number" value="${d.payable}" required></div>
-        <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
-        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60"></div>
-        <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div></form>` : ''}
-      <h4 style="margin:1rem 0 .5rem">التحويلات السابقة</h4>
-      ${d.settlements.length ? d.settlements.map((x) => html`<div class="sum-row small"><span>${fmtDateTime(x.created_at)} · ${x.method === 'cash_office' ? 'نقداً' : 'تحويل'} · ${x.reference || '—'} · ${x.settled_by_name}</span><b>${money(x.amount)}</b></div>`) : html`<p class="small muted">لا توجد تحويلات سابقة</p>`}
-      <h4 style="margin:1rem 0 .5rem">آخر الطلبات المسلّمة</h4>
-      <div class="table-wrap" style="max-height:220px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th><th>المنتجات</th><th>العمولة</th><th>دعم التوصيل</th><th>الصافي</th></tr></thead><tbody>
-        ${d.orders.map((o) => html`<tr><td class="num">${o.code}</td><td>${money(o.subtotal)}</td><td>${money(o.commission_amount)}</td><td>${money(o.subsidy)}</td><td><b>${money(o.net)}</b></td></tr>`)}</tbody></table></div>`,
-    foot: canSettle ? html`<button class="btn btn-primary" id="go">تسجيل التحويل</button><button class="btn btn-ghost" data-close>إغلاق</button>` : html`<button class="btn btn-ghost" data-close>إغلاق</button>`,
+async function pageStatements({ query }) {
+  const c = shell('statements', 'كشوف التسوية');
+  if (!can('finance.view')) return denied(c);
+  const party = query.party ?? 'store';
+  const d = await api.get(`/api/admin/statements?${qs({ party, status: query.status })}`);
+  const settle = can('finance.settle');
+  mount(c, html`
+    <div class="tabs">${[['store', '🏪 كشوف المتاجر (أسبوعية)'], ['courier', '🛵 كشوف أرباح المناديب']].map(([k, t]) => html`<a href="#/statements?${qs({ party: k })}" class="${party === k ? 'active' : ''}">${t}</a>`)}</div>
+    <div class="filters"><select class="input" name="status"><option value="">كل الحالات</option>${Object.entries(d.statusAr).map(([k, v]) => html`<option value="${k}" ${query.status === k ? 'selected' : ''}>${v} (${d.counts[k] || 0})</option>`)}</select><button class="btn btn-dark btn-sm" data-go>تصفية</button><span class="grow"></span>
+      ${settle && party === 'store' ? html`<button class="btn btn-primary btn-sm" data-act="gen" data-w="last">إصدار كشوف الأسبوع الماضي</button><button class="btn btn-outline btn-sm" data-act="gen" data-w="current">كشوف الأسبوع الحالي حتى الآن</button>` : ''}</div>
+    <p class="small muted" style="margin-bottom:.6rem">الأسبوع من السبت 00:00 إلى الجمعة 23:59 بتوقيت الخرطوم. تُصدر الكشوف تلقائياً كل سبت. الأسبوع الماضي بدأ ${khDay(d.lastWeek.start)}.</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>${party === 'store' ? 'المتجر' : 'المندوب'}</th><th>الفترة</th><th>الطلبات</th><th>${party === 'store' ? 'المستحق' : 'الأرباح'}</th><th>المتبقي</th><th>الحالة</th></tr></thead><tbody>
+      ${d.statements.length ? d.statements.map((s) => html`<tr class="click" data-act="open" data-id="${s.id}"><td class="num">${s.id}</td><td><b>${s.party_logo || ''} ${s.party_name}</b>${s.segment ? html`<div class="tiny muted">${SEG_AR[s.segment] || ''}</div>` : ''}</td>
+        <td class="small">${periodText(s)}</td><td class="num">${s.orders_count}</td>
+        <td>${party === 'store' ? (s.closing_balance >= 0 ? html`<span class="indicator owes">المتجر لتوصيلة ${money(s.closing_balance)}</span>` : html`<span class="indicator owed">توصيلة للمتجر ${money(-s.closing_balance)}</span>`) : money(s.closing_balance)}</td>
+        <td>${money(s.remaining)}${s.pending_payments ? html`<div class="tiny amber">بانتظار تحقق ${money(s.pending_payments)}</div>` : ''}</td><td>${statementBadge(s.status)}</td></tr>`)
+      : html`<tr><td colspan="7"><div class="empty">لا توجد كشوف${settle && party === 'store' ? ' — اضغط «إصدار كشوف الأسبوع الماضي»' : ''}</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/statements', { party });
+  bind(c, {
+    open: (el) => statementDrawer(Number(el.dataset.id)),
+    gen: (el) => busy(el, async () => { const r = await api.post('/api/admin/statements/generate-weekly', { week: el.dataset.w }); toast(r.count ? `تم إصدار ${r.count} كشف` : 'لا توجد طلبات جديدة تحتاج كشفاً', r.count ? 'success' : 'info'); router.run(); }),
   });
-  m.el.querySelector('#go')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
-    const f = m.el.querySelector('#mf'); if (!f.reportValidity()) return;
+  if (query.open) statementDrawer(Number(query.open));
+}
+
+async function statementDrawer(id) {
+  const { statement: s, orders, adjustments } = await api.get(`/api/admin/statements/${id}`);
+  const settle = can('finance.settle'), isStore = s.party_type === 'store';
+  const toPlat = s.direction === 'to_platform';
+  const canPay = settle && ['approved', 'partially_settled'].includes(s.status) && s.remaining > s.pending_payments;
+  const dr = drawer({
+    title: `كشف #${s.id} — ${s.party_name}`,
+    body: html`<div class="row" style="justify-content:space-between;margin-bottom:.6rem">${statementBadge(s.status)}<span class="small muted">${periodText(s)}</span></div>
+      ${s.status === 'disputed' ? html`<div class="alert danger" style="margin-bottom:.6rem">اعتراض المتجر: ${s.dispute_reason}</div>` : ''}
+      ${s.cancel_reason ? html`<div class="alert warn" style="margin-bottom:.6rem">سبب الإلغاء: ${s.cancel_reason}</div>` : ''}
+      <div class="card"><dl class="kv">
+        <dt>الطلبات المسلّمة</dt><dd class="num">${s.orders_count}</dd>
+        ${isStore ? html`<dt>قيمة الطلبات (استلمها المتجر)</dt><dd>${money(s.orders_value)}</dd>
+          <dt>ملغاة / متعثّرة</dt><dd class="num">${s.cancelled_count} / ${s.failed_count}</dd>
+          <dt>رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>رسوم الخدمة</dt><dd>${money(s.service_fees)}</dd><dt>العمولات</dt><dd>${money(s.commissions)}</dd>
+          <dt>الإكراميات</dt><dd>${money(s.tips)}</dd><dt>خصومات تتحملها توصيلة</dt><dd>− ${money(s.discounts)}</dd>` : html`<dt>نصيب رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>الإكراميات</dt><dd>${money(s.tips)}</dd>`}
+        <dt>التعديلات</dt><dd>${money(s.adjustments_total)}</dd>
+        ${s.previous_balance ? html`<dt>أرصدة سابقة (للعلم)</dt><dd class="muted">${money(s.previous_balance)}</dd>` : ''}
+        <dt>${isStore ? (toPlat ? 'المستحق على المتجر لتوصيلة' : 'المستحق من توصيلة للمتجر') : 'المستحق للمندوب'}</dt><dd><b style="font-size:1.15rem">${money(Math.abs(s.closing_balance))}</b></dd>
+        <dt>مدفوع ومتحقق منه</dt><dd class="green">${money(s.verified_paid)}</dd><dt>المتبقي</dt><dd><b class="orange">${money(s.remaining)}</b></dd>
+        ${s.party_confirmed_at ? html`<dt>أكّده المتجر</dt><dd>${fmtDateTime(s.party_confirmed_at)}</dd>` : ''}${s.approved_at ? html`<dt>اعتُمد</dt><dd>${fmtDateTime(s.approved_at)}</dd>` : ''}</dl></div>
+      <h4 style="margin:1rem 0 .4rem">الدفعات</h4>
+      ${s.payments.length ? s.payments.map((p) => html`<div class="card" style="padding:.6rem;margin-bottom:.4rem"><div class="row" style="justify-content:space-between"><b>${money(p.amount)}</b>${PSTATUS[p.status]}</div>
+        <div class="tiny muted">${PMETHOD_AR[p.method]} · مرجع <span class="num">${p.reference || '—'}</span> · سجّلها ${p.recorded_by_name} ${fmtDateTime(p.recorded_at)}${p.verified_by_name ? ` · ${p.status === 'verified' ? 'تحقق' : 'رفض'}: ${p.verified_by_name}` : ''}</div>
+        ${settle && p.status === 'pending_verification' ? html`<div class="row" style="margin-top:.4rem"><button class="btn btn-sm btn-primary" data-act="verify" data-id="${p.id}" data-ok="1">✓ تحققت من وصول المبلغ</button><button class="btn btn-sm btn-ghost" data-act="verify" data-id="${p.id}" data-ok="0">رفض</button></div>` : ''}</div>`) : html`<p class="small muted">لا توجد دفعات بعد</p>`}
+      ${canPay ? html`<h4 style="margin:1rem 0 .4rem">تسجيل دفعة ${toPlat ? 'من المتجر' : isStore ? 'للمتجر' : 'للمندوب'}</h4><form id="pf" class="grid grid-2">
+        <div class="field"><label>المبلغ</label><input class="input" type="number" min="1" max="${s.remaining - s.pending_payments}" name="amount" data-type="number" value="${s.remaining - s.pending_payments}" required></div>
+        <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
+        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60" placeholder="إلزامي للتحويل"></div>
+        <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div>
+        <p class="tiny muted" style="grid-column:1/-1">تُسجَّل الدفعة «بانتظار التحقق» ولا تُعتبر مكتملة ولا تدخل القيود إلا بعد التحقق من وصول المبلغ فعلياً.</p></form>` : ''}
+      <h4 style="margin:1rem 0 .4rem">الطلبات المشمولة (${orders.length})</h4>
+      <div class="table-wrap" style="max-height:260px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th>${isStore ? html`<th>المنتجات</th><th>التوصيل</th><th>العمولة</th><th>خدمة</th>` : html`<th>رسوم التوصيل</th><th>نصيبه</th><th>إكرامية</th>`}<th>التاريخ</th></tr></thead><tbody>
+        ${orders.map((o) => html`<tr><td class="num">${o.code}</td>${isStore ? html`<td>${money(o.subtotal)}</td><td>${money(o.courier_fee)}</td><td>${money(o.commission_amount)}</td><td>${money(o.service_fee)}</td>` : html`<td>${money(o.courier_fee)}</td><td class="green">${money(o.courier_share)}</td><td>${money(o.tip)}</td>`}<td class="tiny muted">${fmtDateTime(o.delivered_at)}</td></tr>`)}</tbody></table></div>
+      ${adjustments.length ? html`<h4 style="margin:1rem 0 .4rem">التعديلات</h4>${adjustments.map((a) => html`<div class="sum-row small"><span>${a.reason}</span><b>${money(a.amount)}</b></div>`)}` : ''}`,
+    foot: html`${settle && isStore && ['pending_review', 'disputed'].includes(s.status) ? html`<button class="btn btn-primary" data-act="send">📤 إرسال للمتجر للتأكيد</button>` : ''}
+      ${settle && (isStore ? ['awaiting_confirmation', 'pending_review', 'disputed'] : ['pending_review']).includes(s.status) ? html`<button class="btn ${!isStore || s.party_confirmed_at ? 'btn-primary' : 'btn-outline'}" data-act="approve">اعتماد الكشف</button>` : ''}
+      ${canPay ? html`<button class="btn btn-dark" data-act="pay">تسجيل الدفعة</button>` : ''}
+      ${settle && ['pending_review', 'awaiting_confirmation', 'disputed'].includes(s.status) ? html`<button class="btn btn-ghost red" data-act="cancel">إلغاء الكشف</button>` : ''}
+      <button class="btn btn-ghost" onclick="window.print()">🖨️</button>`,
+  });
+  const reopen = () => { dr.close?.(); refreshBadges(); router.run(); };
+  bindActions(dr.el, {
+    send: (el) => busy(el, async () => { await api.post(`/api/admin/statements/${id}/send`); toast('أُرسل الكشف للمتجر', 'success'); reopen(); }),
+    approve: async (el) => {
+      let overrideReason;
+      if (isStore && !s.party_confirmed_at) {
+        overrideReason = await promptText('اعتماد بدون تأكيد المتجر', 'المتجر لم يؤكد الكشف بعد. اكتب سبب الاعتماد الإداري (سيُسجَّل في سجل التدقيق):');
+        if (!overrideReason) return;
+      } else if (!(await confirmDialog({ title: 'اعتماد الكشف', message: 'بعد الاعتماد يُقفل الكشف ولا يمكن تعديله؛ أي تصحيح يتم عبر تعديل مالي في الكشف التالي.', confirmText: 'اعتماد' }))) return;
+      busy(el, async () => { await api.post(`/api/admin/statements/${id}/approve`, { overrideReason }); toast('تم اعتماد الكشف', 'success'); reopen(); });
+    },
+    cancel: async () => {
+      const reason = await promptText('إلغاء الكشف', 'سبب الإلغاء (تُعاد الطلبات لتدخل في كشف جديد):');
+      if (reason) { await api.post(`/api/admin/statements/${id}/cancel`, { reason }); toast('أُلغي الكشف', 'success'); reopen(); }
+    },
+    pay: (el) => busy(el, async () => {
+      const f = dr.el.querySelector('#pf'); if (!f.reportValidity()) return;
+      const b = formData(f);
+      if (b.method === 'bank_transfer' && !b.reference) { toast('رقم المرجع إلزامي للتحويل البنكي', 'error'); return; }
+      await api.post(`/api/admin/statements/${id}/payments`, b); toast('سُجّلت الدفعة — بانتظار التحقق', 'success'); dr.close?.(); statementDrawer(id);
+    }),
+    verify: async (el) => {
+      const ok = el.dataset.ok === '1';
+      if (!(await confirmDialog({ title: ok ? 'تأكيد التحقق' : 'رفض الدفعة', message: ok ? 'أؤكد أن المبلغ وصل فعلياً إلى الحساب/الصندوق. سيُسجَّل القيد ولا يمكن التراجع.' : 'سيتم رفض الدفعة ولن تُحتسب.', confirmText: ok ? 'تأكيد' : 'رفض' }))) return;
+      busy(el, async () => { await api.post(`/api/admin/payments/${el.dataset.id}/verify`, { approve: ok }); toast(ok ? 'تم التحقق وتسجيل القيد' : 'رُفضت الدفعة', 'success'); dr.close?.(); refreshBadges(); statementDrawer(id); });
+    },
+  });
+}
+
+function promptText(title, message) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal({ title, body: html`<p class="small" style="margin-bottom:.5rem">${message}</p><textarea class="input" id="pt" rows="3" maxlength="300"></textarea>`,
+      foot: html`<button class="btn btn-primary" id="pok">تأكيد</button><button class="btn btn-ghost" data-close>إلغاء</button>`, onClose: () => { if (!done) resolve(null); } });
+    m.el.querySelector('#pok').addEventListener('click', () => {
+      const v = m.el.querySelector('#pt').value.trim();
+      if (v.length < 3) { toast('اكتب سبباً واضحاً (3 أحرف على الأقل)', 'error'); return; }
+      done = true; resolve(v); m.close();
+    });
+  });
+}
+
+async function pageReview() {
+  const c = shell('review', 'مراجعة الإلغاءات والتعثّر');
+  if (!can('orders.view')) return denied(c);
+  const { orders } = await api.get('/api/admin/orders-review');
+  mount(c, html`<p class="small muted" style="margin-bottom:.8rem">طلبات أُلغيت بعد قبول المتجر أو تعثّر توصيلها. راجع كل حالة: إن احتاجت تصحيحاً مالياً (تعويض المتجر أو المندوب) أضف تعديلاً، وإلا علّمها «تمت المراجعة».</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الطلب</th><th>المتجر</th><th>الحالة</th><th>المرحلة</th><th>السبب</th><th>القيمة</th><th></th></tr></thead><tbody>
+    ${orders.length ? orders.map((o) => html`<tr><td class="num click" data-act="order" data-id="${o.id}"><b>${o.code}</b></td><td>${o.store_name}</td><td>${statusBadge(o.status)}</td><td class="small">${CANCEL_STAGE_AR[o.cancel_stage] || '—'}${o.cancelled_by ? html`<div class="tiny muted">بواسطة ${o.cancelled_by}</div>` : ''}</td>
+      <td class="small">${o.cancel_reason || o.failure_reason || '—'}</td><td>${money(o.total)}</td>
+      <td><div class="row">${can('orders.intervene') ? html`<button class="btn btn-sm btn-outline" data-act="ok" data-id="${o.id}">تمت المراجعة</button>` : ''}${can('finance.settle') ? html`<button class="btn btn-sm btn-primary" data-act="adj" data-code="${o.code}" data-store="${o.store_id}" data-courier="${o.courier_id || ''}">تعديل مالي</button>` : ''}</div></td></tr>`)
+      : html`<tr><td colspan="7"><div class="empty"><div class="big">✅</div>لا توجد طلبات بانتظار المراجعة</div></td></tr>`}</tbody></table></div>`);
+  bind(c, {
+    order: (el) => orderDrawer(Number(el.dataset.id)),
+    ok: async (el) => { const note = await promptText('تمت المراجعة', 'ملاحظة المراجعة (مثال: لا يلزم تعويض):'); if (note) { await api.post(`/api/admin/orders/${el.dataset.id}/reviewed`, { note }); toast('تم', 'success'); refreshBadges(); router.run(); } },
+    adj: (el) => adjustmentForm({ orderCode: el.dataset.code, storeId: el.dataset.store, courierId: el.dataset.courier }),
+  });
+}
+
+async function adjustmentForm(pre = {}) {
+  const [{ merchants }, { couriers }] = await Promise.all([api.get('/api/admin/merchants?status=approved'), api.get('/api/admin/couriers?status=approved')]);
+  const m = modal({
+    title: 'تعديل مالي جديد',
+    body: html`<form id="af" class="grid grid-2">
+      <div class="field"><label>الطرف</label><select class="input" name="partyType" id="apt"><option value="store">متجر</option><option value="courier" ${pre.courierId && !pre.storeId ? 'selected' : ''}>مندوب</option></select></div>
+      <div class="field" id="as"><label>المتجر</label><select class="input" name="storeId">${merchants.map((s) => html`<option value="${s.id}" ${String(pre.storeId) === String(s.id) ? 'selected' : ''}>${s.name}</option>`)}</select></div>
+      <div class="field" id="ac" style="display:none"><label>المندوب</label><select class="input" name="courierId">${couriers.map((k) => html`<option value="${k.user_id}" ${String(pre.courierId) === String(k.user_id) ? 'selected' : ''}>${k.name}</option>`)}</select></div>
+      <div class="field"><label>رقم الطلب (اختياري)</label><input class="input" name="orderCode" dir="ltr" value="${pre.orderCode || ''}" maxlength="20"></div>
+      <div class="field" style="grid-column:1/-1"><label>المبلغ (ج.س)</label><input class="input" type="number" name="amount" data-type="number" required>
+        <span class="hint" id="ahint"></span></div>
+      <div class="field" style="grid-column:1/-1"><label>السبب (إلزامي)</label><textarea class="input" name="reason" minlength="5" maxlength="300" required rows="2"></textarea></div></form>
+      <p class="tiny muted">التعديلات لا تغيّر السجلات الأصلية؛ تُسجَّل كقيد مستقل وتظهر في الكشف القادم للطرف.</p>`,
+    foot: html`<button class="btn btn-primary" id="ago">حفظ التعديل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const pt = m.el.querySelector('#apt');
+  const sync = () => {
+    const st = pt.value === 'store';
+    m.el.querySelector('#as').style.display = st ? '' : 'none'; m.el.querySelector('#ac').style.display = st ? 'none' : '';
+    m.el.querySelector('#ahint').textContent = st ? 'موجب = يزيد ما على المتجر لتوصيلة · سالب = تعويض للمتجر (يقلل ما عليه)' : 'موجب = يزيد أرباح المندوب المستحقة · سالب = خصم من أرباحه';
+  };
+  pt.addEventListener('change', sync); sync();
+  m.el.querySelector('#ago').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#af'); if (!f.reportValidity()) return;
     const b = formData(f);
-    if (!(await confirmDialog({ title: 'تأكيد التحويل', message: `تسجيل ${moneyText(b.amount)} للتاجر ${d.store.name}. القيد المحاسبي لا يمكن التراجع عنه.`, confirmText: 'تأكيد' }))) return;
-    await api.post(`/api/admin/finance/merchants/${storeId}/settle`, b);
-    m.close(); toast('تم تسجيل التحويل وإشعار التاجر', 'success'); router.run();
+    const body = { partyType: b.partyType, partyId: Number(b.partyType === 'store' ? b.storeId : b.courierId), amount: b.amount, reason: b.reason, ...(b.orderCode ? { orderCode: b.orderCode } : {}) };
+    if (!(await confirmDialog({ title: 'تأكيد التعديل', message: `${moneyText(body.amount)} — ${body.reason}`, confirmText: 'حفظ' }))) return;
+    await api.post('/api/admin/adjustments', body); m.close(); toast('سُجّل التعديل', 'success'); refreshBadges(); router.run();
   }));
 }
 
-// ---------------- Orders ----------------
+async function pageAdjustments() {
+  const c = shell('adjustments', 'التعديلات المالية', can('finance.settle') ? html`<button class="btn btn-primary btn-sm" data-act="new">+ تعديل جديد</button>` : '');
+  if (!can('finance.view')) return denied(c);
+  const { adjustments } = await api.get('/api/admin/adjustments');
+  mount(c, html`<div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>التاريخ</th><th>الطرف</th><th>الطلب</th><th>المبلغ</th><th>السبب</th><th>الكشف</th><th>بواسطة</th></tr></thead><tbody>
+    ${adjustments.length ? adjustments.map((a) => html`<tr><td class="num">${a.id}</td><td class="small">${fmtDateTime(a.created_at)}</td><td>${a.party_type === 'store' ? '🏪' : '🛵'} ${a.party_name}</td><td class="num small">${a.order_code || '—'}</td>
+      <td><b class="${a.amount < 0 ? 'red' : ''}">${money(a.amount)}</b></td><td class="small">${a.reason}</td><td>${a.statement_id ? html`<a class="orange" href="#/statements?open=${a.statement_id}">#${a.statement_id}</a>` : html`<span class="badge amber">الكشف القادم</span>`}</td><td class="small">${a.created_by_name}</td></tr>`)
+    : html`<tr><td colspan="8"><div class="empty">لا توجد تعديلات</div></td></tr>`}</tbody></table></div>`);
+  bindActions(c.parentElement, { new: () => adjustmentForm() }, { signal: routeCtl.signal });
+}
+
+async function pageLedger({ query }) {
+  const c = shell('ledger', 'دفتر الأستاذ');
+  if (!can('finance.view')) return denied(c);
+  const d = await api.get(`/api/admin/finance/ledger?${qs({ account: query.account, segment: query.segment })}`);
+  mount(c, html`<p class="small muted" style="margin-bottom:.6rem">قيود مزدوجة غير قابلة للتعديل. الرصيد الموجب = مدين.</p>
+    <div class="grid grid-4" style="margin-bottom:1rem">${d.accounts.map((a) => html`<a class="stat ${query.account === a.account ? 'accent' : ''}" href="#/ledger?${qs({ ...query, account: query.account === a.account ? '' : a.account })}"><span class="k">${ACC_AR[a.account] || a.account}</span><span class="v">${money(a.balance)}</span><span class="tiny muted num">${a.lines} قيد</span></a>`)}</div>
+    <div class="filters"><select class="input" name="segment"><option value="">كل الفئات</option>${Object.entries(SEG_AR).map(([k, v]) => html`<option value="${k}" ${query.segment === k ? 'selected' : ''}>${v}</option>`)}</select><button class="btn btn-dark btn-sm" data-go>تصفية</button></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>القيد</th><th>التاريخ</th><th>الحساب</th><th>الطرف</th><th>مدين</th><th>دائن</th><th>البيان</th></tr></thead><tbody>
+    ${d.lines.length ? d.lines.map((l) => html`<tr><td class="num">${l.journal_id}</td><td class="small">${fmtDateTime(l.created_at)}</td><td class="small">${ACC_AR[l.account] || l.account}</td><td class="small">${l.party_type ? `${l.party_type === 'store' ? 'متجر' : 'مندوب'} #${l.party_id}` : '—'}</td>
+      <td>${l.amount > 0 ? money(l.amount) : ''}</td><td>${l.amount < 0 ? money(-l.amount) : ''}</td><td class="tiny muted">${l.memo || l.type}${l.segment ? ` · ${SEG_AR[l.segment] || ''}` : ''}</td></tr>`) : html`<tr><td colspan="7"><div class="empty">لا توجد قيود</div></td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/ledger', { account: query.account });
+}
+
 async function pageOrders({ query }) {
   const c = shell('orders', 'الطلبات والعمليات المباشرة');
   if (!can('orders.view')) return denied(c);
@@ -449,11 +631,20 @@ async function orderDrawer(id) {
   const dr = drawer({ title: 'تفاصيل الطلب', body: html`<div class="center"><div class="spinner"></div></div>` });
   const render = async () => {
     const { order: o } = await api.get(`/api/admin/orders/${id}`);
-    const live = !['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status);
+    const live = !['DELIVERED', 'CANCELLED', 'REJECTED', 'DELIVERY_FAILED'].includes(o.status);
+    const disp = o.status === 'READY_FOR_PICKUP' || o.courier_id ? await api.get(`/api/admin/orders/${id}/eligible-couriers`).catch(() => null) : null;
     dr.setBody(html`<div class="card"><div class="row between"><h2 class="num">#${o.code}</h2>${statusBadge(o.status)}</div><p class="small muted">${fmtDateTime(o.created_at)} · ${PAYMENT_AR[o.payment_method]}${o.payment_ref ? ` (${o.payment_ref})` : ''}</p>
       <dl class="kv" style="margin-top:.8rem"><dt>المتجر</dt><dd>${o.store.name}</dd><dt>العميل</dt><dd>${o.customer.name} — <span class="num">${o.customer.phone}</span></dd><dt>العنوان</dt><dd>${o.address_label} — ${o.address_details}</dd>
         <dt>المندوب</dt><dd>${o.courier ? html`${o.courier.name} — <span class="num">${o.courier.phone}</span> ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">في المتجر</span>` : ''}` : '—'}</dd><dt>المسافة</dt><dd><span class="num">${o.distance_km}</span> كم</dd>
-        ${o.reject_reason || o.cancel_reason ? html`<dt>السبب</dt><dd class="red">${o.reject_reason || o.cancel_reason}</dd>` : ''}</dl></div>
+        <dt>المرحلة</dt><dd>${orderStageAr(o)}</dd>
+        ${o.payment_method === 'direct_store' ? html`<dt>الدفع للمتجر</dt><dd>${o.payment_status === 'confirmed' ? html`<span class="badge green">أكّده المتجر</span>` : html`<span class="badge amber">غير مؤكَّد</span>`}</dd>` : ''}
+        ${o.cancel_stage ? html`<dt>مرحلة الإلغاء</dt><dd>${CANCEL_STAGE_AR[o.cancel_stage]} · بواسطة ${o.cancelled_by}</dd>` : ''}
+        ${o.reject_reason || o.cancel_reason || o.failure_reason ? html`<dt>السبب</dt><dd class="red">${o.reject_reason || o.cancel_reason || o.failure_reason}</dd>` : ''}
+        ${o.needs_review ? html`<dt>مالياً</dt><dd><span class="badge amber">بحاجة لمراجعة</span></dd>` : ''}
+        ${o.statement_id ? html`<dt>كشف المتجر</dt><dd><a class="orange bold" href="#/statements?open=${o.statement_id}">#${o.statement_id}</a></dd>` : ''}</dl></div>
+      ${disp ? html`<div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.4rem">عروض التوصيل</h4>
+        ${disp.offers.length ? disp.offers.map((f) => html`<div class="sum-row small"><span>${f.name} · <span class="num">${f.distance_km ?? '—'}</span> كم</span><span>${{ offered: 'بانتظار الرد', accepted: '✓ قَبِل', rejected: 'اعتذر', expired: 'انتهت المهلة', withdrawn: 'سُحب' }[f.status]} · ${fmtTime(f.offered_at)}</span></div>`) : html`<p class="small muted">لم يُرسل أي عرض بعد</p>`}
+        ${!o.courier_id ? html`<p class="small" style="margin-top:.4rem">مناديب مؤهلون الآن: <b class="num">${disp.couriers.length}</b> ${disp.couriers.length ? `(${disp.couriers.slice(0, 3).map((c) => c.name).join('، ')})` : '— لا أحد في وردية بموقع حديث وغير مشغول'}</p>` : ''}</div>` : ''}
       <div class="card" style="margin-top:.8rem"><h4>الأصناف</h4>${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((x) => x.name).join('، ')})</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
         <hr><div class="sum-row small"><span>التوصيل (للعميل / للمندوب)</span><span>${money(o.delivery_fee)} / ${money(o.courier_fee)}</span></div><div class="sum-row small"><span>الخدمة</span><span>${money(o.service_fee)}</span></div>
         <div class="sum-row small"><span>الخصم ${o.promo_code ? `(${o.promo_code})` : ''}</span><span>−${money(o.discount)}</span></div><div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>
@@ -631,10 +822,14 @@ async function pageSettings() {
     <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
     <div class="field"><label>رقم الدعم الفني (يظهر في "نسيت كلمة المرور")</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
     <div class="field"><label>مهلة قبول الطلب من المتجر (دقيقة) — بعدها يُلغى تلقائياً</label><input class="input" type="number" min="0" max="120" name="merchant_accept_timeout_min" data-type="number" value="${s.merchant_accept_timeout_min}" ${dis}><span class="hint">0 = بدون إلغاء تلقائي</span></div>
+    <hr><h4 style="margin-bottom:.6rem">نظام المناديب</h4>
+    <div class="field"><label>مهلة رد المندوب على عرض التوصيل (ثانية)</label><input class="input" type="number" min="15" max="600" name="offer_timeout_sec" data-type="number" value="${s.offer_timeout_sec}" ${dis}></div>
+    <div class="field"><label>أقصى عمر مقبول لموقع GPS المندوب (ثانية)</label><input class="input" type="number" min="30" max="3600" name="gps_max_age_sec" data-type="number" value="${s.gps_max_age_sec}" ${dis}></div>
+    <div class="field"><label>نصيب المندوب من رسوم التوصيل % (المعتمد: 40% للمندوب / 60% لتوصيلة)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والعمولة والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
-  $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', formData($('#sf'))); toast('تم الحفظ', 'success'); }); });
+  $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
 
 // ---------------- Staff & RBAC ----------------
@@ -741,7 +936,8 @@ function pageLogin() {
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
-  ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(pagePayables)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
+  ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
+  ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/login', pageLogin],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 

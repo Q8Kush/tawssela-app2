@@ -5,6 +5,12 @@
 //   MERCHANT_PAYABLE  (party store)    amount the platform owes the merchant (liability)
 //   PLATFORM_REVENUE                   commission + service fee − platform-funded discounts
 //   PLATFORM_BANK / PLATFORM_CASH      platform money accounts
+// Direct-to-store payment model (current): the customer pays the store the full amount; nothing is collected by Tawseela.
+//   STORE_RECEIVABLE        (party store)    what the store owes Tawseela (debit +) or Tawseela owes the store (credit −)
+//   PLATFORM_DELIVERY_SHARE                  Tawseela's share of delivery charges (configurable, approved 60%)
+//   COURIER_PAYABLE         (party courier)  courier's share of delivery charges (approved 40%) + customer tip
+//   COMMISSION_REVENUE / SERVICE_FEE_REVENUE / PROMO_EXPENSE / ADJUSTMENTS
+// Every journal carries a segment (restaurant | pharmacy | supermarket) so each vertical's ledger can be inspected alone.
 import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
@@ -14,7 +20,7 @@ export function postJournal(j) {
   const sum = lines.reduce((s, l) => s + l.amount, 0);
   if (sum !== 0) throw new Error(`Unbalanced journal (${j.type}): ${sum}`);
   return tx(() => {
-    const r = q.run('INSERT INTO ledger_journals(type, ref_type, ref_id, memo, created_by) VALUES (?,?,?,?,?)', j.type, j.refType, j.refId, j.memo || '', j.by ?? null);
+    const r = q.run('INSERT INTO ledger_journals(type, ref_type, ref_id, memo, created_by, segment) VALUES (?,?,?,?,?,?)', j.type, j.refType, j.refId, j.memo || '', j.by ?? null, j.segment ?? null);
     const id = Number(r.lastInsertRowid);
     for (const l of lines) q.run('INSERT INTO ledger_lines(journal_id, account, party_type, party_id, amount) VALUES (?,?,?,?,?)', id, l.account, l.partyType ?? null, l.partyId ?? null, l.amount);
     return id;
@@ -120,5 +126,58 @@ export function settleMerchant({ storeId, amount, method, reference, note, by })
     const r = q.run(`INSERT INTO merchant_settlements(store_id, amount, method, reference, note, journal_id, balance_before, balance_after, settled_by)
       VALUES (?,?,?,?,?,?,?,?,?)`, storeId, amount, method, reference || '', note || '', journalId, before, merchantPayable(storeId), by);
     return { settlementId: Number(r.lastInsertRowid), before, after: merchantPayable(storeId) };
+  });
+}
+
+/** Store account balance across legacy (MERCHANT_PAYABLE) and current (STORE_RECEIVABLE) accounts. > 0: store owes Tawseela. */
+export const storeBalance = (storeId) =>
+  q.get("SELECT COALESCE(SUM(amount),0) AS b FROM ledger_lines WHERE account IN ('STORE_RECEIVABLE','MERCHANT_PAYABLE') AND party_type = 'store' AND party_id = ?", storeId).b;
+/** Earnings Tawseela owes the courier (> 0). */
+export const courierEarnings = (courierId) => -bal('COURIER_PAYABLE', 'courier', courierId);
+
+/** Split a delivery charge between courier and Tawseela using the configured courier share (approved: 40%). */
+export function splitDelivery(fee, courierPct) {
+  const courier = Math.round((fee * courierPct) / 100);
+  return { courier, platform: fee - courier };
+}
+
+/** Book a delivered order under the direct-to-store payment model. */
+export function postOrderDeliveredDirect(order) {
+  const subsidy = order.courier_fee - order.delivery_fee; // store-funded free delivery
+  const owed = order.courier_fee + order.service_fee + order.tip + order.commission_amount - order.discount;
+  return postJournal({
+    type: 'order_delivered_direct', refType: 'order', refId: order.id, memo: `طلب ${order.code}${subsidy ? ' (توصيل مجاني على حساب المتجر)' : ''}`, segment: order.vertical,
+    lines: [
+      { account: 'STORE_RECEIVABLE', partyType: 'store', partyId: order.store_id, amount: owed },
+      { account: 'PLATFORM_DELIVERY_SHARE', amount: -order.platform_delivery_share },
+      { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: order.courier_id, amount: -(order.courier_share + order.tip) },
+      { account: 'COMMISSION_REVENUE', amount: -order.commission_amount },
+      { account: 'SERVICE_FEE_REVENUE', amount: -order.service_fee },
+      { account: 'PROMO_EXPENSE', amount: order.discount },
+    ],
+  });
+}
+
+/** Post a traceable adjustment. amount > 0 increases what the party owes Tawseela (store) / reduces courier earnings. */
+export function postAdjustment({ partyType, partyId, orderId, amount, reason, by, segment }) {
+  const account = partyType === 'store' ? 'STORE_RECEIVABLE' : 'COURIER_PAYABLE';
+  return tx(() => {
+    const journalId = postJournal({
+      type: 'adjustment', refType: orderId ? 'order' : partyType, refId: orderId || partyId, memo: reason, by, segment,
+      lines: [{ account, partyType, partyId, amount }, { account: 'ADJUSTMENTS', amount: -amount }],
+    });
+    const r = q.run('INSERT INTO adjustments(party_type, party_id, order_id, amount, reason, journal_id, created_by) VALUES (?,?,?,?,?,?,?)', partyType, partyId, orderId || null, amount, reason, journalId, by);
+    return Number(r.lastInsertRowid);
+  });
+}
+
+/** Post a verified settlement payment. */
+export function postStatementPayment({ partyType, partyId, direction, amount, method, by, segment, memo }) {
+  const party = partyType === 'store' ? 'STORE_RECEIVABLE' : 'COURIER_PAYABLE';
+  const money = method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK';
+  const sign = direction === 'to_platform' ? 1 : -1; // to_platform: money in, party balance down
+  return postJournal({
+    type: 'statement_payment', refType: partyType, refId: partyId, memo, by, segment,
+    lines: [{ account: money, amount: sign * amount }, { account: party, partyType, partyId, amount: -sign * amount }],
   });
 }

@@ -16,7 +16,7 @@ function header(title, sub = '') {
   top.classList.remove('hidden');
   const p = st.me?.profile;
   mount(top, html`<div class="row between"><div><h2>${title}</h2>${sub ? html`<div class="tiny" style="opacity:.7">${sub}</div>` : ''}</div>
-    ${p?.approval_status === 'approved' ? html`<span class="badge ${p.online ? 'solid' : 'dark'}" style="${p.online ? '' : 'background:#24242A'}">${p.online ? '● متصل' : '○ غير متصل'}</span>` : ''}</div>`);
+    ${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}" style="${p.shift_id ? '' : 'background:#24242A'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}</div>`);
 }
 async function refreshMe() { st.me = await api.get('/api/courier/me'); return st.me; }
 
@@ -31,55 +31,81 @@ function startTracking() {
 }
 function stopTracking() { if (st.watchId !== null) navigator.geolocation.clearWatch(st.watchId); st.watchId = null; }
 
-// ---------------- Home: availability + requests ----------------
+// ---------------- Home: shift + offers ----------------
+const getGps = () => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) return reject(new Error('الجهاز لا يدعم تحديد الموقع'));
+  navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+    () => reject(new Error('يجب السماح بالوصول إلى الموقع (GPS) لبدء الوردية واستقبال الطلبات')), { enableHighAccuracy: true, timeout: 15000 });
+});
+const durationAr = (from) => { const m = Math.max(0, Math.round((Date.now() - new Date(String(from).replace(' ', 'T') + (String(from).includes('Z') ? '' : 'Z')).getTime()) / 60000)); return m < 60 ? `${m} دقيقة` : `${Math.floor(m / 60)} س ${m % 60} د`; };
+
 async function pageHome() {
   await refreshMe();
-  const { profile: p, position: pos, codLocked, codCap, today, city } = st.me;
+  const { profile: p, today, city, shift, eligibility, earnings, position } = st.me;
   if (p.approval_status !== 'approved') return pageStatus();
   header(`أهلاً ${api.user?.name?.split(' ')[0] || ''} 👋`, `${city.name_ar} · ${VEHICLE_AR[p.vehicle_type]}`);
   const active = (await api.get('/api/courier/active')).order;
+  const gpsOk = eligibility.gpsAgeSec !== null && eligibility.gpsAgeSec <= st.me.gpsMaxAgeSec;
   mount(view, html`
-    <div class="online-card ${p.online ? 'on' : ''}"><div class="grow"><h2>${p.online ? 'أنت متصل الآن' : 'أنت غير متصل'}</h2><p class="small" style="opacity:.85">${p.online ? 'ستصلك طلبات التوصيل القريبة منك' : 'فعّل الاتصال لاستقبال الطلبات'}</p></div>
-      <label class="switch big-switch"><input type="checkbox" id="online" ${p.online ? 'checked' : ''} aria-label="متصل"><span></span></label></div>
+    <div class="online-card ${shift ? 'on' : ''}"><div class="grow"><h2>${shift ? 'ورديتك مفتوحة' : 'لا توجد وردية مفتوحة'}</h2>
+      <p class="small" style="opacity:.85">${shift ? html`منذ ${durationAr(shift.started_at)} · <span class="num">${shift.deliveries}</span> توصيلة · ${money(shift.earnings)}` : 'افتح وردية لتصلك عروض التوصيل في مدينتك'}</p></div>
+      <button class="btn ${shift ? 'btn-dark' : 'btn-primary'}" style="${shift ? '' : 'background:#0F0F11'}" data-act="${shift ? 'close' : 'open'}">${shift ? 'إغلاق الوردية' : 'بدء الوردية'}</button></div>
+    ${shift ? html`<div class="alert ${gpsOk ? 'ok' : 'danger'}" style="margin-top:.8rem">${gpsOk ? html`📡 موقعك محدّث (قبل <span class="num">${eligibility.gpsAgeSec}</span> ث)` : '📡 موقعك غير محدّث — افتح التطبيق واسمح بالوصول للموقع، وإلا لن تصلك عروض'}</div>` : ''}
     <div id="push-nudge"></div>
-    ${codLocked ? html`<div class="alert danger" style="margin-top:.8rem">🔒 تجاوزت حد النقد المسموح (${moneyText(codCap)}). لن تستقبل طلبات الدفع عند الاستلام حتى تقوم بالتسوية مع الإدارة.</div>` : ''}
-    ${active ? html`<a class="alert dark" href="#/active" style="margin-top:.8rem;display:flex">🛵 لديك مهمة جارية: <b class="num">#${active.code}</b> — ${active.store.name}<span class="grow"></span>متابعة ←</a>` : ''}
+    ${position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 لديك نقد من طلبات قديمة: ${money(position.cashHeld)} — سلّمه للإدارة.</div>` : ''}
+    ${active ? html`<a class="alert dark" href="#/active" style="margin-top:.8rem;display:flex">🛵 مهمة جارية: <b class="num">#${active.code}</b> — ${active.store.name}<span class="grow"></span>متابعة ←</a>` : ''}
     <div class="grid grid-3" style="margin-top:.8rem;grid-template-columns:repeat(3,1fr)">
-      <div class="stat"><span class="k">رحلات اليوم</span><span class="v num">${today.trips}</span></div>
+      <div class="stat"><span class="k">توصيلات اليوم</span><span class="v num">${today.trips}</span></div>
       <div class="stat"><span class="k">أرباح اليوم</span><span class="v" style="font-size:1.05rem">${money(today.earned)}</span></div>
-      <div class="stat ${pos.net > 0 ? 'accent' : 'dark'}"><span class="k">${pos.net > 0 ? 'عليك للمنصة' : 'لك عند المنصة'}</span><span class="v" style="font-size:1.05rem">${money(Math.abs(pos.net))}</span></div>
+      <div class="stat dark"><span class="k">أرباح لم تُصرف</span><span class="v" style="font-size:1.05rem">${money(earnings)}</span></div>
     </div>
-    <div class="section"><div class="section-head"><h3>طلبات التوصيل المتاحة</h3><button class="btn btn-sm btn-ghost" data-act="reload">↻ تحديث</button></div><div id="reqs"></div></div>`);
-  $('#online').addEventListener('change', async (e) => {
-    try {
-      await api.post('/api/courier/online', { online: e.target.checked });
-      if (e.target.checked) { startTracking(); toast('أنت متصل الآن', 'success'); } else { stopTracking(); toast('تم إيقاف استقبال الطلبات'); }
-      pageHome();
-    } catch (err) { e.target.checked = !e.target.checked; errorToast(err); }
-  });
-  pushStatus('courier').then((ps) => { const n = $('#push-nudge'); if (n && ps !== 'on' && ps !== 'unsupported') n.innerHTML = '<a class="alert info" href="#/account" style="margin-top:.8rem">🔔 فعّل إشعارات الجوال لتصلك الطلبات والتطبيق مغلق ←</a>'; });
-  const loadReqs = async () => {
-    const box = $('#reqs');
+    <div class="section"><div class="section-head"><h3>عروض التوصيل</h3><button class="btn btn-sm btn-ghost" data-act="reload">↻ تحديث</button></div><div id="offers"></div></div>`);
+  pushStatus('courier').then((ps) => { const n = $('#push-nudge'); if (n && ps !== 'on' && ps !== 'unsupported') n.innerHTML = '<a class="alert info" href="#/account" style="margin-top:.8rem">🔔 فعّل إشعارات الجوال لتصلك العروض والتطبيق مغلق ←</a>'; });
+  let timer = null;
+  const loadOffers = async () => {
+    const box = $('#offers');
     if (!box) return;
-    if (!st.me.profile.online) { mount(box, html`<div class="empty"><div class="big">😴</div>فعّل الاتصال لرؤية الطلبات</div>`); return; }
-    const d = await api.get('/api/courier/requests');
-    mount(box, d.requests.length ? html`${d.requests.map((r) => html`<div class="req">
-      <div class="row between"><b class="num">#${r.code}</b>${statusBadge(r.status)}</div>
+    if (!st.me.shift) { mount(box, html`<div class="empty"><div class="big">😴</div>ابدأ ورديتك لتصلك العروض</div>`); return; }
+    const d = await api.get('/api/courier/offers');
+    if (!d.offers.length) {
+      mount(box, html`<div class="empty"><div class="big">📭</div>لا توجد عروض الآن${d.eligibility.ok ? html`<br><span class="small">ستصلك العروض تلقائياً عند جاهزية طلب قريب منك</span>` : html`<br><span class="small red">لن تصلك عروض: ${d.eligibility.reasons.join('، ')}</span>`}</div>`);
+      return;
+    }
+    mount(box, html`${d.offers.map((r) => html`<div class="req">
+      <div class="row between"><b class="num">#${r.code}</b><span class="badge solid">⏱️ <span class="num" data-cd="${r.secondsLeft}">${r.secondsLeft}</span> ث</span></div>
       <div class="route"><span>🏪</span><span><b>${r.store_name}</b><div class="tiny muted">${r.store_address}${r.toStoreKm !== null ? html` · يبعد <span class="num">${r.toStoreKm}</span> كم` : ''}</div></span>
         <span>🏠</span><span><b>${r.address_label}</b><div class="tiny muted">مسافة التوصيل <span class="num">${r.tripKm}</span> كم</div></span></div>
-      <div class="row between"><div><div class="tiny muted">أجرتك</div><b class="orange" style="font-size:1.15rem">${money(r.payout)}</b></div>
-        <div style="text-align:left"><div class="tiny muted">${PAYMENT_AR[r.payment_method]}</div>${r.cashToCollect ? html`<b>تحصيل ${money(r.cashToCollect)}</b>` : html`<b class="green">مدفوع مسبقاً</b>`}</div></div>
-      ${r.blocked ? html`<div class="alert danger small" style="margin-top:.6rem">🔒 طلب نقدي — يجب التسوية أولاً</div>` : html`<button class="btn btn-primary btn-block" style="margin-top:.7rem" data-act="accept" data-id="${r.id}" ${active ? 'disabled' : ''}>${active ? 'أكمل مهمتك الحالية أولاً' : 'قبول الطلب'}</button>`}
-    </div>`)}` : html`<div class="empty"><div class="big">📭</div>لا توجد طلبات متاحة حالياً<br><span class="small">سنعلمك فور وصول طلب جديد</span></div>`);
+      <div class="row between"><div><div class="tiny muted">أجرتك (${st.me.sharePct}% من رسوم التوصيل + الإكرامية)</div><b class="orange" style="font-size:1.15rem">${money(r.payout)}</b></div>
+        <div class="tiny muted" style="max-width:45%;text-align:left">${r.payment}</div></div>
+      <div class="row" style="margin-top:.7rem"><button class="btn btn-primary grow" data-act="accept" data-id="${r.id}">قبول</button><button class="btn btn-ghost" data-act="reject" data-id="${r.id}">اعتذار</button></div>
+    </div>`)}`);
+    clearInterval(timer);
+    timer = setInterval(() => {
+      let any = false;
+      $$('[data-cd]').forEach((el) => { const n = Math.max(0, Number(el.dataset.cd) - 1); el.dataset.cd = n; el.textContent = n; if (n > 0) any = true; });
+      if (!any) { clearInterval(timer); loadOffers(); }
+    }, 1000);
   };
-  await loadReqs();
-  if (st.me.profile.online) startTracking();
+  routeCtl.signal.addEventListener('abort', () => clearInterval(timer));
+  await loadOffers();
+  if (st.me.shift) startTracking();
   bind({
-    reload: () => loadReqs(),
-    accept: (el) => busy(el, async () => { await api.post(`/api/courier/requests/${el.dataset.id}/accept`); toast('تم قبول الطلب — توجه إلى المتجر', 'success'); location.hash = '#/active'; }),
+    reload: () => loadOffers(),
+    open: (el) => busy(el, async () => { const g = await getGps(); await api.post('/api/courier/shift/open', g); startTracking(); toast('بدأت ورديتك ✓', 'success'); pageHome(); }),
+    close: async (el) => {
+      if (!(await confirmDialog({ title: 'إغلاق الوردية', message: 'لن تصلك عروض بعد الإغلاق.', confirmText: 'إغلاق الوردية' }))) return;
+      busy(el, async () => {
+        const r = await api.post('/api/courier/shift/close');
+        stopTracking();
+        toast(`انتهت الوردية: ${r.shift.deliveries} توصيلة — ${moneyText(r.shift.earnings)}`, 'success');
+        pageHome();
+      });
+    },
+    accept: (el) => busy(el, async () => { await api.post(`/api/courier/offers/${el.dataset.id}/accept`); toast('تم قبول الطلب — توجّه إلى المتجر', 'success'); location.hash = '#/active'; }),
+    reject: (el) => busy(el, async () => { await api.post(`/api/courier/offers/${el.dataset.id}/reject`); toast('تم الاعتذار عن العرض'); loadOffers(); }),
   });
   const off = api.on((ev, d) => {
-    if (ev === 'dispatch') { if (['PREPARING', 'READY_FOR_PICKUP'].includes(d.status) && !d.courier_id && st.me.profile.online) beep(2); loadReqs(); }
+    if (ev === 'offer') { if (!d.withdrawn && !d.expired) { beep(3); toast('🛵 عرض توصيل جديد', 'orange'); } loadOffers(); }
   });
   routeCtl.signal.addEventListener('abort', off);
 }
@@ -88,9 +114,10 @@ async function pageHome() {
 async function pageActive() {
   header('المهمة الحالية');
   const { order: o } = await api.get('/api/courier/active');
-  if (!o) { mount(view, html`<div class="empty"><div class="big">🛵</div><h3>لا توجد مهمة جارية</h3><p class="small muted" style="margin:.4rem 0 1rem">اقبل طلباً من قائمة الطلبات المتاحة</p><a class="btn btn-primary" href="#/">عرض الطلبات</a></div>`); return; }
+  if (!o) { mount(view, html`<div class="empty"><div class="big">🛵</div><h3>لا توجد مهمة جارية</h3><p class="small muted" style="margin:.4rem 0 1rem">اقبل عرضاً من صفحة العروض</p><a class="btn btn-primary" href="#/">العروض</a></div>`); return; }
   const stage = ['PICKED_UP'].includes(o.status) ? 3 : o.status === 'ON_THE_WAY' ? 4 : o.courier_status === 'ARRIVED_AT_STORE' ? 2 : 1;
   const stepTitle = ['', 'توجّه إلى المتجر', 'استلم الطلب', 'توجّه إلى العميل', 'سلّم الطلب'][stage];
+  const legacyCod = o.payment_method === 'cod';
   mount(view, html`
     <div class="card" style="margin-top:1rem"><div class="row between"><b class="num">#${o.code}</b>${statusBadge(o.status)}</div>
       <div class="steps">${[1, 2, 3, 4].map((n) => html`<div class="${n <= stage ? 'on' : ''}"></div>`)}</div>
@@ -102,13 +129,15 @@ async function pageActive() {
       <div class="items" style="margin-top:.7rem;border-top:1px dashed var(--gray-200);padding-top:.6rem">${o.items.map((i) => html`<div class="small"><b class="num">${i.qty}×</b> ${i.name}</div>`)}</div></div>` : ''}
     ${stage >= 3 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏠</span><div class="grow"><b>${o.customer.name}</b><div class="small muted">${o.address_label} — ${o.address_details}</div>${o.notes ? html`<div class="small">💬 ${o.notes}</div>` : ''}</div></div>
       <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.lat, o.lng)}">🧭 الاتجاهات</a><a class="btn btn-outline grow" href="tel:${o.customer.phone}">📞 العميل</a></div></div>` : ''}
-    <div class="card ${o.payment_method === 'cod' ? 'card-dark' : ''}" style="margin-top:.8rem">${o.payment_method === 'cod' ? html`<div class="row between"><span>💵 حصّل من العميل نقداً</span><b style="font-size:1.3rem" class="orange">${money(o.cashToCollect)}</b></div>` : html`<div class="row between"><span>🏦 الطلب مدفوع مسبقاً (بنكك)</span><b class="green">لا تحصّل شيئاً</b></div>`}</div>
+    <div class="card ${legacyCod ? 'card-dark' : ''}" style="margin-top:.8rem">${legacyCod ? html`<div class="row between"><span>💵 حصّل من العميل نقداً (طلب بنظام قديم)</span><b style="font-size:1.3rem" class="orange">${money(o.cashToCollect)}</b></div>`
+      : html`<div class="row between"><span>💳 العميل يدفع للمتجر مباشرة</span><b class="green">لا تحصّل أي مبلغ</b></div>`}</div>
     <div style="margin:1rem 0">
       ${stage === 1 ? html`<button class="btn btn-primary btn-lg btn-block" data-act="arrived">📍 وصلت إلى المتجر</button>` : ''}
       ${stage === 2 ? (o.status === 'READY_FOR_PICKUP' ? html`<button class="btn btn-primary btn-lg btn-block" data-act="pickup">📦 تأكيد استلام الطلب</button>`
         : html`<div class="alert warn">⏳ المتجر يحضّر الطلب — سيتفعّل زر الاستلام عندما يصبح جاهزاً</div><button class="btn btn-lg btn-block" disabled style="margin-top:.6rem">📦 تأكيد استلام الطلب</button>`) : ''}
       ${stage === 3 ? html`<button class="btn btn-primary btn-lg btn-block" data-act="depart">🛵 بدء التوصيل للعميل</button>` : ''}
       ${stage === 4 ? html`<button class="btn btn-success btn-lg btn-block" data-act="deliver">✅ تأكيد التسليم</button>` : ''}
+      ${stage >= 3 ? html`<button class="btn btn-ghost btn-block" style="margin-top:.6rem" data-act="fail">⚠️ تعذّر التسليم</button>` : ''}
     </div>`);
   const me = st.me?.profile;
   showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean));
@@ -118,8 +147,13 @@ async function pageActive() {
     pickup: step('pickup', 'تم استلام الطلب'),
     depart: step('depart', 'تم إبلاغ العميل أنك في الطريق'),
     deliver: async (el) => {
-      const ok = await confirmDialog({ title: 'تأكيد التسليم', message: o.payment_method === 'cod' ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل.', confirmText: 'تم التسليم' });
+      const ok = await confirmDialog({ title: 'تأكيد التسليم', message: legacyCod ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل. لا تستلم أي مبلغ — العميل يدفع للمتجر.', confirmText: 'تم التسليم' });
       if (ok) busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/deliver`); toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/'; });
+    },
+    fail: async () => {
+      const reason = await confirmDialog({ title: 'تعذّر التسليم', message: 'سيتم إبلاغ العميل والمتجر والإدارة. أعد الطلب للمتجر حسب تعليمات الإدارة.', confirmText: 'تأكيد', danger: true,
+        choices: ['العميل لا يرد على الهاتف', 'العنوان غير صحيح', 'العميل رفض الاستلام', 'ظرف طارئ في الطريق'], input: { label: 'السبب', required: true, min: 3 } });
+      if (reason) { try { await api.post(`/api/courier/orders/${o.id}/fail`, { reason }); toast('تم تسجيل تعذّر التسليم'); location.hash = '#/'; } catch (e) { errorToast(e); } }
     },
   });
   const off = api.on((ev, d) => { if (ev === 'order' && d.id === o.id) { if (d.status === 'READY_FOR_PICKUP') { beep(2); toast('الطلب جاهز للاستلام', 'orange'); } if (d.status === 'CANCELLED') toast('تم إلغاء الطلب', 'error'); pageActive(); } });
@@ -127,40 +161,35 @@ async function pageActive() {
 }
 
 // ---------------- Wallet ----------------
+const STMT = { pending_review: ['قيد مراجعة الإدارة', 'amber'], approved: ['معتمد — بانتظار الصرف', 'orange'], partially_settled: ['صُرف جزئياً', 'amber'], settled: ['تم الصرف', 'green'], cancelled: ['ملغي', 'dark'] };
 async function pageWallet() {
-  header('المحفظة والتسويات');
+  header('أرباحي');
   const w = await api.get('/api/courier/wallet');
-  const { cashHeld, earningsOwed, net } = w.position;
-  const capPct = Math.min(100, Math.round((cashHeld / Math.max(1, w.codCap)) * 100));
   mount(view, html`
-    <div class="card ${net > 0 ? '' : 'card-dark'}" style="margin-top:1rem;${net > 0 ? 'background:var(--orange);color:#fff' : ''}">
-      <div class="small" style="opacity:.85">${net > 0 ? 'المبلغ المستحق عليك للمنصة' : net < 0 ? 'رصيدك المستحق من المنصة' : 'رصيدك متوازن'}</div>
-      <div style="font-size:2rem;font-weight:800">${money(Math.abs(net))}</div>
-      <div class="small" style="opacity:.85">${net > 0 ? 'سلّم النقد في المكتب أو حوّله عبر بنكك' : net < 0 ? 'ستُحوّل لك عند التسوية القادمة' : '—'}</div></div>
-    <div class="grid grid-2" style="margin-top:.8rem">
-      <div class="stat"><span class="k">💵 نقد محصّل بحوزتك</span><span class="v" style="font-size:1.1rem">${money(cashHeld)}</span></div>
-      <div class="stat"><span class="k">💰 أرباحك غير المصروفة</span><span class="v" style="font-size:1.1rem">${money(earningsOwed)}</span></div></div>
-    <div class="card" style="margin-top:.8rem"><div class="row between small"><span>حد النقد المسموح</span><span>${money(cashHeld)} / ${money(w.codCap)}</span></div>
-      <div class="progress" style="margin-top:.4rem"><i style="width:${capPct}%;${capPct >= 100 ? 'background:var(--red)' : ''}"></i></div>${w.codLocked ? html`<p class="small red bold" style="margin-top:.4rem">🔒 الطلبات النقدية موقوفة حتى التسوية</p>` : ''}</div>
-    <div class="section"><h3>الرحلات</h3>${w.trips.length ? w.trips.map((t) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="num">#${t.code}</b>${t.settlement_id ? html`<span class="badge green">تمت التسوية</span>` : html`<span class="badge amber">غير مسوّاة</span>`}</div>
-      <div class="row between small"><span>${t.store_name} · ${fmtDateTime(t.delivered_at)}</span></div>
-      <div class="row between small" style="margin-top:.2rem"><span>${t.payment_method === 'cod' ? html`حصّلت ${money(t.total)}` : 'مدفوع مسبقاً'}</span><b class="green">+${money(t.courier_fee + t.tip)}</b></div></div>`) : html`<p class="muted small">لا توجد رحلات بعد</p>`}</div>
-    <div class="section"><h3>سجل التسويات</h3>${w.settlements.length ? w.settlements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>${money(s.amount)}</b><span class="tiny muted">${fmtDateTime(s.created_at)}</span></div>
-      <div class="small muted">${{ cash_office: 'تسليم نقدي بالمكتب', bank_transfer: 'تحويل بنكي / بنكك', wallet_offset: 'مقاصة من المحفظة' }[s.method]} · ${s.reference || '—'} · بواسطة ${s.settled_by_name}</div></div>`) : html`<p class="muted small">لا توجد تسويات</p>`}</div>`);
+    <div class="card card-dark" style="margin-top:1rem"><div class="small" style="opacity:.85">أرباح مستحقة لك من توصيلة</div><div style="font-size:2rem;font-weight:800">${money(w.earnings)}</div>
+      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. تُصرف عبر كشوف تعتمدها الإدارة، وتظهر "تم الصرف" بعد التحقق من التحويل فعلياً.</div></div>
+    ${w.position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 نقد بحوزتك من طلبات بالنظام القديم: ${money(w.position.cashHeld)} — يُسلَّم للإدارة.</div>` : ''}
+    <div class="section"><h3>كشوف الأرباح</h3>${w.statements.length ? w.statements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>كشف #${s.id}</b><span class="badge ${(STMT[s.status] || ['', ''])[1]}">${(STMT[s.status] || [s.status])[0]}</span></div>
+      <div class="row between small" style="margin-top:.3rem"><span><span class="num">${s.orders_count}</span> توصيلة</span><b>${money(s.closing_balance)}</b></div>
+      ${s.payments.map((p) => html`<div class="tiny muted">${fmtDateTime(p.recorded_at)} · ${money(p.amount)} · ${p.status === 'verified' ? '✓ مؤكَّد' : p.status === 'rejected' ? 'مرفوض' : 'قيد التحقق'}</div>`)}</div>`) : html`<p class="muted small">لا توجد كشوف بعد${w.unstated ? ` — لديك ${w.unstated} توصيلة بانتظار الكشف القادم` : ''}</p>`}</div>
+    <div class="section"><h3>التوصيلات</h3>${w.trips.length ? w.trips.map((t) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="num">#${t.code}</b>${t.courier_statement_id ? html`<span class="badge">ضمن كشف #${t.courier_statement_id}</span>` : t.settlement_id ? html`<span class="badge green">مسوّاة (قديم)</span>` : html`<span class="badge amber">بانتظار الكشف</span>`}</div>
+      <div class="row between small"><span>${t.store_name} · ${fmtDateTime(t.delivered_at)}</span><b class="green">+${money(t.earning)}</b></div></div>`) : html`<p class="muted small">لا توجد توصيلات بعد</p>`}</div>`);
 }
 
 async function pageAccount() {
   await refreshMe();
   const p = st.me.profile;
   header('حسابي');
+  const { shifts } = await api.get('/api/courier/shifts');
   mount(view, html`<div class="card" style="margin-top:1rem"><div class="row"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
       <div class="grow"><h3>${api.user?.name}</h3><div class="small muted num">${api.user?.phone}</div>${p.rating ? html`<div>${stars(p.rating)} <span class="small num">${p.rating}</span></div>` : ''}</div></div>
     <hr><dl class="small" style="display:grid;grid-template-columns:120px 1fr;gap:.4rem;margin:0"><dt class="muted">المدينة</dt><dd style="margin:0">${st.me.city.name_ar}</dd><dt class="muted">المركبة</dt><dd style="margin:0">${VEHICLE_AR[p.vehicle_type]} ${p.plate}</dd><dt class="muted">الحالة</dt><dd style="margin:0">${approvalBadge(p.approval_status)}</dd></dl></div>
-    <div class="card" style="margin-top:1rem">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك طلبات التوصيل الجديدة كإشعار حتى لو كان التطبيق مغلقاً.</p></div>
+    <div class="card" style="margin-top:1rem">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك عروض التوصيل كإشعار حتى لو كان التطبيق مغلقاً.</p></div>
+    <div class="section"><h3>سجل الورديات</h3>${shifts.length ? shifts.slice(0, 15).map((x) => html`<div class="sum-row small"><span>${fmtDateTime(x.started_at)} ${x.ended_at ? html`← ${fmtDateTime(x.ended_at)}` : html`<span class="badge green">مفتوحة</span>`}</span><span><span class="num">${x.deliveries}</span> · ${money(x.earnings)}</span></div>`) : html`<p class="muted small">لا توجد ورديات</p>`}</div>
     <button class="btn btn-outline btn-block" style="margin-top:1rem" data-act="pw">🔑 تغيير كلمة المرور</button>
     <button class="btn btn-danger btn-block" style="margin-top:.6rem" data-act="logout">تسجيل الخروج</button>`);
   wirePushToggle(view, api, 'courier');
-  bind({ pw: () => changePasswordDialog(api), logout: async () => { try { if (p.online) await api.post('/api/courier/online', { online: false }); } catch { /* ignore */ } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
+  bind({ pw: () => changePasswordDialog(api), logout: async () => { try { if (st.me.shift) await api.post('/api/courier/shift/close'); } catch (e) { errorToast(e); return; } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
 }
 
 // ---------------- Onboarding status ----------------
