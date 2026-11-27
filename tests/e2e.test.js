@@ -10,6 +10,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+const H = await import('./_helpers.js');
 
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -37,7 +38,8 @@ before(async () => {
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  admin = await login('0900000000', 'admin', 'Admin@12345');
+  await H.installSinks();
+  admin = (await H.provisionOwner(api)).token;
   customer = await login('0912000001', 'customer');
   courier = await login('0933000001', 'courier');
   burger = q.get("SELECT * FROM stores WHERE name = 'برجر هاوس'");
@@ -128,7 +130,7 @@ test('closed city and closed store block ordering', async () => {
 test('merchant onboarding: approval requires verified documents', async () => {
   const doc = { type: 'commercial_registration', dataUrl: PNG, name: 'cr.png' };
   const reg = await ok(api('POST', '/api/auth/register-merchant', { body: {
-    name: 'تاجر تجريبي', phone: '0999111222', password: 'Merchant@123', acceptTerms: true,
+    name: 'تاجر تجريبي', phone: '0999111222', password: 'Merchant@123', acceptTerms: true, phoneVerification: await H.verifyPhone(api, '0999111222', 'merchant'),
     store: { name: 'مطعم تجريبي', vertical: 'restaurant', cityId: 1, address: 'الخرطوم شارع النيل', lat: 15.5, lng: 32.56 },
     documents: [doc, { ...doc, type: 'health_license' }],
   } }));
@@ -143,14 +145,14 @@ test('merchant onboarding: approval requires verified documents', async () => {
   assert.equal(me.store.approval_status, 'approved');
   // pharmacy without permit is rejected at registration
   const r = await api('POST', '/api/auth/register-merchant', { body: {
-    name: 'صيدلي', phone: '0999111333', password: 'Merchant@123', acceptTerms: true,
+    name: 'صيدلي', phone: '0999111333', password: 'Merchant@123', acceptTerms: true, phoneVerification: await H.verifyPhone(api, '0999111333', 'merchant'),
     store: { name: 'صيدلية ناقصة', vertical: 'pharmacy', cityId: 1, address: 'الخرطوم', lat: 15.5, lng: 32.56 }, documents: [doc, { ...doc, type: 'health_license' }],
   } });
   assert.equal(r.status, 400);
 });
 
 test('courier onboarding: pending courier cannot go online until approved', async () => {
-  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true } }));
+  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true, phoneVerification: await H.verifyPhone(api, '0999222333', 'courier') } }));
   assert.equal((await api('POST', '/api/courier/online', { token: reg.token, body: { online: true } })).status, 403);
   const uid = q.get("SELECT id FROM users WHERE phone = '0999222333'").id;
   assert.equal((await api('POST', `/api/admin/couriers/${uid}/reject`, { token: admin, body: {} })).status, 400, 'reason required');
@@ -190,7 +192,7 @@ test('admin content control: banners and promos CRUD reflect on the customer hom
 });
 
 test('registration requires accepting terms', async () => {
-  const body = { name: 'عميل', phone: '0999444555', password: 'Customer@1', cityId: 1 };
+  const body = { name: 'عميل', phone: '0999444555', password: 'Customer@1', cityId: 1, phoneVerification: await H.verifyPhone(api, '0999444555', 'customer') };
   assert.equal((await api('POST', '/api/auth/register', { body })).status, 400);
   await ok(api('POST', '/api/auth/register', { body: { ...body, acceptTerms: true } }));
 });
@@ -210,12 +212,13 @@ test('staff password reset forces a change on next login', async () => {
   const r = await ok(api('POST', `/api/admin/users/${uid}/reset-password`, { token: sup }));
   const fin = await login('0911000002', 'admin');
   assert.equal((await api('POST', `/api/admin/users/${uid}/reset-password`, { token: fin })).status, 403, 'finance staff lacks orders.intervene');
-  const gmId = q.get("SELECT id FROM users WHERE role = 'super_admin'").id;
+  const gmId = q.get('SELECT user_id FROM owner_auth').user_id;
   assert.equal((await api('POST', `/api/admin/users/${gmId}/reset-password`, { token: admin })).status, 403);
   const l = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: r.tempPassword, portal: 'customer' } }));
   assert.equal(l.user.mustChangePassword, true);
-  await ok(api('POST', '/api/me/password', { token: l.token, body: { current: r.tempPassword, next: 'NewPass@123' } }));
-  assert.equal((await ok(api('GET', '/api/me', { token: l.token }))).user.mustChangePassword, false);
+  const ch = await ok(api('POST', '/api/me/password', { token: l.token, body: { current: r.tempPassword, next: 'NewPass@123' } }));
+  assert.equal((await api('GET', '/api/me', { token: l.token })).status, 401, 'old token is revoked after a password change');
+  assert.equal((await ok(api('GET', '/api/me', { token: ch.token }))).user.mustChangePassword, false);
 });
 
 test('background jobs: unaccepted orders auto-cancel, unassigned orders alert staff once', async () => {
@@ -230,7 +233,7 @@ test('background jobs: unaccepted orders auto-cancel, unassigned orders alert st
   await ok(api('POST', `/api/merchant/orders/${p2.order.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
   await ok(api('POST', `/api/merchant/orders/${p2.order.id}/ready`, { token: merchant }));
   q.run("UPDATE orders SET ready_at = datetime('now', '-30 minutes') WHERE id = ?", p2.order.id);
-  const gm = q.get("SELECT id FROM users WHERE role='super_admin'").id;
+  const gm = q.get('SELECT user_id FROM owner_auth').user_id;
   const n0 = q.get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ?', gm).n;
   assert.ok(alertUnassignedOrders() >= 1);
   assert.equal(alertUnassignedOrders(), 0, 'alerts only once');

@@ -27,7 +27,7 @@ const NAV = [
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
     ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
-  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
+  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
 function shell(active, title, actions = '') {
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
@@ -43,8 +43,8 @@ function shell(active, title, actions = '') {
     <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
       <h1 class="grow">${title}</h1>${actions}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
   bindActions(root, {
-    logout: () => { api.setSession(null); st.me = null; location.hash = '#/login'; },
-    pw: () => changePasswordDialog(api),
+    logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; location.hash = '#/login'; },
+    pw: () => (st.me.role === 'super_admin' ? router.go('#/security') : changePasswordDialog(api)),
     menu: () => $('#shell').classList.toggle('open'),
     collapse: () => { st.collapsed = !st.collapsed; localStorage.setItem('tw_a_col', st.collapsed ? '1' : '0'); $('#shell').classList.toggle('collapsed', st.collapsed); },
   }, { signal: routeCtl.signal });
@@ -363,7 +363,7 @@ async function receiptModal(id) {
         <dt>الاتجاه</dt><dd>${{ courier_to_platform: 'من المندوب إلى المنصة', platform_to_courier: 'من المنصة إلى المندوب', offset: 'مقاصة' }[s.direction]}</dd><dt>الطريقة</dt><dd>${METHOD_AR[s.method]}</dd><dt>المرجع</dt><dd class="num">${s.reference || '—'}</dd>
         <dt>المبلغ</dt><dd><b style="font-size:1.2rem">${money(s.amount)}</b></dd><dt>الرصيد قبل / بعد</dt><dd>${money(s.balance_before)} ← ${money(s.balance_after)}</dd><dt>نفّذها</dt><dd>${s.settled_by_name}</dd>${s.note ? html`<dt>ملاحظة</dt><dd>${s.note}</dd>` : ''}</dl>
       <h4 style="margin:.8rem 0 .4rem">القيد المحاسبي</h4><table class="table"><thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead><tbody>${lines.map((l) => html`<tr><td>${ACC[l.account] || l.account}</td><td>${l.amount > 0 ? money(l.amount) : ''}</td><td>${l.amount < 0 ? money(-l.amount) : ''}</td></tr>`)}</tbody></table></div>`,
-    foot: html`<button class="btn btn-primary" onclick="window.print()">🖨️ طباعة / PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+    foot: html`<button class="btn btn-primary" data-print>🖨️ طباعة / PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }
 
@@ -489,7 +489,7 @@ async function statementDrawer(id) {
       ${settle && (isStore ? ['awaiting_confirmation', 'pending_review', 'disputed'] : ['pending_review']).includes(s.status) ? html`<button class="btn ${!isStore || s.party_confirmed_at ? 'btn-primary' : 'btn-outline'}" data-act="approve">اعتماد الكشف</button>` : ''}
       ${canPay ? html`<button class="btn btn-dark" data-act="pay">تسجيل الدفعة</button>` : ''}
       ${settle && ['pending_review', 'awaiting_confirmation', 'disputed'].includes(s.status) ? html`<button class="btn btn-ghost red" data-act="cancel">إلغاء الكشف</button>` : ''}
-      <button class="btn btn-ghost" onclick="window.print()">🖨️</button>`,
+      <button class="btn btn-ghost" data-print>🖨️</button>`,
   });
   const reopen = () => { dr.close?.(); refreshBadges(); router.run(); };
   bindActions(dr.el, {
@@ -916,29 +916,229 @@ async function pageBackups() {
 
 async function pageAccount() {
   const c = shell('account', 'حسابي والإشعارات');
-  mount(c, html`<div class="card" style="max-width:640px"><h3>${st.me.name}</h3><p class="small muted num">${st.me.phone}</p><hr>
+  mount(c, html`<div class="card" style="max-width:640px"><h3>${st.me.name}</h3><p class="small muted num" dir="ltr" style="text-align:right">${st.me.isOwner ? st.me.email : st.me.phone}</p><hr>
     ${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك تنبيهات الاعتمادات الجديدة والطلبات المتأخرة على الجوال حتى لو كانت اللوحة مغلقة.</p><hr>
-    <button class="btn btn-outline" data-act="pw2">🔑 تغيير كلمة المرور</button></div>`);
+    ${st.me.isOwner ? html`<a class="btn btn-outline" href="#/security">🔐 الأمان وكلمة المرور والجلسات</a>` : html`<button class="btn btn-outline" data-act="pw2">🔑 تغيير كلمة المرور</button>`}</div>`);
   wirePushToggle(c, api, 'admin');
   bind(c, { pw2: () => changePasswordDialog(api) });
 }
 
-// ---------------- Login & boot ----------------
-function pageLogin() {
-  mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">لوحة تحكم الإدارة</h2><p class="muted small" style="margin-bottom:1rem">للمدير العام والموظفين المصرح لهم فقط</p>
-    <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div><button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
-    <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
-    ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem;display:block">المدير العام: <span class="num">0900000000</span> / <span class="num">Admin@12345</span><br>مشرفة الخرطوم: <span class="num">0911000001</span> · المالية: <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div>` : ''}</div></div>`);
-  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); modal({ title: 'نسيت كلمة المرور؟', body: html`<p>تواصل مع المدير العام ليصدر لك كلمة مرور مؤقتة من صفحة "الموظفون والصلاحيات". إذا كنت المدير العام، تواصل مع الدعم الفني لتوصيلة.</p>` }); });
-  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
+// ---------------- Owner security: login (email + MFA), setup, recovery, re-auth, security centre ----------------
+const EVENT_AR = {
+  login_success: ['✅', 'دخول ناجح'], login_failed: ['❌', 'كلمة مرور خاطئة'], password_ok: ['🔑', 'كلمة مرور صحيحة (بانتظار التحقق الثنائي)'], mfa_failed: ['⚠️', 'رمز تحقق ثنائي خاطئ'],
+  lockout: ['🔒', 'قفل مؤقت بعد محاولات فاشلة'], logout: ['🚪', 'تسجيل خروج'], reauth: ['🛡️', 'تأكيد هوية لإجراء حساس'], reauth_failed: ['⚠️', 'فشل تأكيد الهوية'],
+  session_revoked: ['⛔', 'إنهاء جلسة'], sessions_revoked_all: ['⛔', 'إنهاء جميع الجلسات'], password_changed: ['🔑', 'تغيير كلمة المرور'], password_reset: ['📧', 'إعادة تعيين كلمة المرور عبر البريد'],
+  recovery_requested: ['📧', 'طلب استرداد كلمة المرور'], recovery_unavailable: ['📭', 'طلب استرداد (البريد غير مفعّل)'], reset_mfa_failed: ['⚠️', 'رمز خاطئ أثناء الاسترداد'],
+  setup_completed: ['🏁', 'إعداد حساب المالك'], setup_failed: ['❌', 'محاولة إعداد برمز خاطئ'], recovery_codes_regenerated: ['🔁', 'إنشاء رموز استرداد جديدة'],
+};
+const codeHint = 'أدخل الرمز من تطبيق المصادقة (Google Authenticator / Microsoft Authenticator)، أو أحد رموز الاسترداد';
+
+function reauthDialog() {
+  return new Promise((resolve) => {
+    let done = false;
+    const owner = st.me?.role === 'super_admin';
+    const m = modal({
+      title: '🛡️ تأكيد الهوية',
+      body: html`<p class="small muted" style="margin-bottom:.8rem">هذا إجراء حساس. أكّد هويتك للمتابعة — يبقى التأكيد صالحاً 10 دقائق.<br><span dir="ltr">Sensitive action — please confirm your identity.</span></p>
+        <form id="raf"><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required autocomplete="current-password"></div>
+        ${owner ? html`<div class="field"><label>رمز التحقق</label><input class="input num" name="code" required dir="ltr" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"><span class="hint">${codeHint}</span></div>` : ''}</form>`,
+      foot: html`<button class="btn btn-primary" id="ra-ok">تأكيد</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+      onClose: () => { if (!done) resolve(false); },
+    });
+    const f = m.el.querySelector('#raf');
+    const go = (e) => busy(m.el.querySelector('#ra-ok'), async () => {
+      e?.preventDefault();
+      if (!f.reportValidity()) return;
+      await api.post(owner ? '/api/owner/reauth' : '/api/auth/reauth', formData(f));
+      done = true; m.close(); resolve(true);
+    });
+    m.el.querySelector('#ra-ok').addEventListener('click', go);
+    f.addEventListener('submit', go);
+    setTimeout(() => f.querySelector('input')?.focus(), 50);
+  });
+}
+api.onReauth = reauthDialog;
+
+function pageLogin({ query } = {}) {
+  const tab = query?.tab === 'staff' ? 'staff' : 'owner';
+  mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">لوحة تحكم الإدارة</h2><p class="muted small" style="margin-bottom:1rem">دخول آمن — للمالك والموظفين المصرّح لهم فقط</p>
+    <div id="setup-banner"></div>
+    <div class="tabs" style="margin-bottom:1rem"><a href="#/login" class="${tab === 'owner' ? 'active' : ''}">👑 المالك</a><a href="#/login?tab=staff" class="${tab === 'staff' ? 'active' : ''}">🧑‍💼 الموظفون</a></div>
+    <div id="lbox"></div></div></div>`);
+  api.get('/api/owner/setup').then((s) => {
+    if (s.needed) mount($('#setup-banner'), html`<div class="alert warn small" style="margin-bottom:1rem;display:block">لم يتم إعداد حساب المالك بعد. ${s.enabled ? html`<a class="orange bold" href="#/setup">ابدأ الإعداد الآمن ←</a>` : 'يجب تفعيل رمز الإعداد على الخادم أولاً.'}</div>`);
+  }).catch(() => {});
+  const box = $('#lbox');
+  if (tab === 'staff') {
+    mount(box, html`<form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required autocomplete="username"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required autocomplete="current-password"></div><button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
+      <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
+      ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem;display:block">حسابات موظفين تجريبية: مشرفة الخرطوم <span class="num">0911000001</span> · المالية <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div>` : ''}`);
+    $('#forgot').addEventListener('click', (e) => { e.preventDefault(); modal({ title: 'نسيت كلمة المرور؟', body: html`<p>تواصل مع مالك المنصة ليصدر لك كلمة مرور مؤقتة من صفحة «الموظفون والصلاحيات».</p>` }); });
+    $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
+    return;
+  }
+  const passwordStep = () => {
+    mount(box, html`<form id="of"><div class="field"><label>البريد الإلكتروني</label><input class="input" type="email" name="email" dir="ltr" required autocomplete="username"></div>
+      <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required autocomplete="current-password"></div>
+      <button class="btn btn-primary btn-lg btn-block" id="go">متابعة</button></form>
+      <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>`);
+    $('#forgot').addEventListener('click', (e) => { e.preventDefault(); recoverStep(); });
+    $('#of').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { const r = await api.post('/api/owner/login', formData($('#of'))); mfaStep(r.mfaToken); }); });
+  };
+  const mfaStep = (mfaToken) => {
+    mount(box, html`<form id="mf"><div class="alert info small" style="margin-bottom:1rem;display:block">🔐 التحقق بخطوتين — Two-factor verification</div>
+      <div class="field"><label>رمز التحقق</label><input class="input num" name="code" required dir="ltr" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" style="letter-spacing:.3em;text-align:center;font-size:1.2rem"><span class="hint">${codeHint}</span></div>
+      <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form><p style="text-align:center;margin-top:.8rem"><a class="small muted" href="#" id="back">← رجوع</a></p>`);
+    $('[name=code]').focus();
+    $('#back').addEventListener('click', (e) => { e.preventDefault(); passwordStep(); });
+    $('#mf').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy($('#go'), async () => {
+        try {
+          const r = await api.post('/api/owner/login/mfa', { mfaToken, code: $('[name=code]').value.trim() });
+          api.setSession({ token: r.token, user: r.user });
+          if (r.usedRecovery) toast(`دخلت برمز استرداد — تبقّى ${r.recoveryCodesLeft}. أنشئ رموزاً جديدة من صفحة الأمان.`, 'orange');
+          await boot(true);
+        } catch (err) { if (err.details?.code === 'MFA_EXPIRED') passwordStep(); throw err; }
+      });
+    });
+  };
+  const recoverStep = () => {
+    mount(box, html`<form id="rf"><p class="small" style="margin-bottom:.8rem">أدخل بريد حساب المالك وسنرسل رابط إعادة تعيين صالحاً 30 دقيقة. ستحتاج أيضاً رمز تطبيق المصادقة أو رمز استرداد.</p>
+      <div class="field"><label>البريد الإلكتروني</label><input class="input" type="email" name="email" dir="ltr" required></div><button class="btn btn-primary btn-block" id="go">إرسال الرابط</button></form>
+      <p style="text-align:center;margin-top:.8rem"><a class="small muted" href="#" id="back">← رجوع</a></p>`);
+    $('#back').addEventListener('click', (e) => { e.preventDefault(); passwordStep(); });
+    $('#rf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { const r = await api.post('/api/owner/recover', formData($('#rf'))); mount(box, html`<div class="alert ok" style="display:block">${r.message}<br><span class="small" dir="ltr">${r.messageEn}</span></div><p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#/login">← العودة لتسجيل الدخول</a></p>`); }); });
+  };
+  passwordStep();
 }
 
+function pageSetup() {
+  mount(root, html`<div class="auth-wrap" style="align-items:start"><div class="auth-card" style="width:min(100%,560px)">${brand()}<h2 style="margin:1.2rem 0 .2rem">إعداد حساب المالك</h2>
+    <p class="muted small" style="margin-bottom:1rem">يتم مرة واحدة فقط. بعد الإعداد لا يمكن لأي شخص إنشاء حساب مالك أو مدير عام آخر.</p><div id="sbox"></div></div></div>`);
+  const box = $('#sbox');
+  api.get('/api/owner/setup').then((s) => {
+    if (!s.needed) { mount(box, html`<div class="alert ok" style="display:block">تم إعداد حساب المالك مسبقاً.</div><a class="btn btn-primary btn-block" style="margin-top:1rem" href="#/login">تسجيل الدخول</a>`); return; }
+    mount(box, html`<form id="s1">
+      <div class="field"><label>رمز الإعداد (من مزوّد الاستضافة)</label><input class="input" name="setupToken" dir="ltr" required autocomplete="off"><span class="hint">رمز سري لمرة واحدة محفوظ في إعدادات الخادم (OWNER_SETUP_TOKEN).</span></div>
+      <div class="field"><label>اسمك</label><input class="input" name="name" required minlength="2"></div>
+      <div class="field"><label>بريدك الإلكتروني الرسمي</label><input class="input" type="email" name="email" dir="ltr" required autocomplete="username"></div>
+      <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required minlength="12" autocomplete="new-password"><span class="hint">12 حرفاً على الأقل، وتحتوي 3 من: حرف صغير، حرف كبير، رقم، رمز. لا تستخدمها في أي موقع آخر.</span></div>
+      <div class="field"><label>تأكيد كلمة المرور</label><input class="input" type="password" name="confirm" required minlength="12" autocomplete="new-password"></div>
+      <button class="btn btn-primary btn-lg btn-block" id="go">متابعة: ربط تطبيق المصادقة</button></form>`);
+    $('#s1').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy($('#go'), async () => {
+        const b = formData($('#s1'));
+        if (b.password !== b.confirm) throw new Error('كلمتا المرور غير متطابقتين');
+        const r = await api.post('/api/owner/setup/start', { setupToken: b.setupToken, name: b.name, email: b.email, password: b.password });
+        mfaSetup(r);
+      });
+    });
+  }).catch(errorToast);
+  const mfaSetup = (r) => {
+    mount(box, html`<h4 style="margin-bottom:.5rem">التحقق بخطوتين (إلزامي)</h4>
+      <ol class="small" style="padding-inline-start:1.2rem;line-height:1.9"><li>ثبّت تطبيق <b>Google Authenticator</b> أو <b>Microsoft Authenticator</b> على جوالك.</li><li>امسح الرمز التالي من داخل التطبيق، أو اضغط «فتح في التطبيق» إذا كنت على الجوال.</li><li>أدخل الرمز المكوّن من 6 أرقام الذي يظهر في التطبيق.</li></ol>
+      <div style="text-align:center;margin:.8rem 0"><img src="${r.qr}" alt="QR" style="width:220px;height:220px;border-radius:12px;border:1px solid var(--gray-100)"></div>
+      <p class="small" style="text-align:center">أو أدخل المفتاح يدوياً:<br><b class="num" dir="ltr" style="letter-spacing:.12em;word-break:break-all">${r.secret.replace(/(.{4})/g, '$1 ').trim()}</b></p>
+      <p style="text-align:center;margin:.6rem 0"><a class="btn btn-outline btn-sm" href="${r.otpauthUri}">📱 فتح في تطبيق المصادقة</a></p>
+      <form id="s2"><div class="field"><label>الرمز من التطبيق</label><input class="input num" name="code" required dir="ltr" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="letter-spacing:.3em;text-align:center;font-size:1.2rem"></div>
+      <button class="btn btn-primary btn-lg btn-block" id="go2">تأكيد وإنشاء الحساب</button></form>`);
+    $('#s2').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy($('#go2'), async () => {
+        const f = await api.post('/api/owner/setup/finish', { setupId: r.setupId, code: $('[name=code]').value.trim() });
+        recoveryCodesView(box, f.recoveryCodes, async () => { api.setSession({ token: f.token, user: f.user }); await boot(true); });
+      });
+    });
+  };
+}
+
+function recoveryCodesView(box, codes, onDone) {
+  mount(box, html`<div class="alert warn" style="display:block;margin-bottom:.8rem"><b>احفظ رموز الاسترداد الآن.</b> تُعرض مرة واحدة فقط. استخدم أي رمز منها (مرة واحدة) إذا فقدت جوالك أو تطبيق المصادقة.</div>
+    <div class="card flat" style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem;font-size:1.05rem;text-align:center" dir="ltr">${codes.map((c) => html`<b class="num">${c}</b>`)}</div>
+    <div class="row" style="margin:.8rem 0;gap:.5rem"><button class="btn btn-outline btn-sm" id="cp">📋 نسخ</button><button class="btn btn-outline btn-sm" id="dl">⬇️ تنزيل ملف</button></div>
+    <label class="check"><input type="checkbox" id="saved"> <span class="small">حفظت الرموز في مكان آمن (خارج هذا الجهاز)</span></label>
+    <button class="btn btn-primary btn-lg btn-block" id="cont" disabled style="margin-top:.8rem">متابعة</button>`);
+  const text = `Tawseela owner recovery codes (${new Date().toISOString().slice(0, 10)})\n${codes.join('\n')}\n`;
+  $('#cp', box).addEventListener('click', () => navigator.clipboard?.writeText(text).then(() => toast('تم النسخ', 'success')).catch(() => toast('انسخ الرموز يدوياً', 'error')));
+  $('#dl', box).addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'tawseela-recovery-codes.txt'; a.click(); });
+  $('#saved', box).addEventListener('change', (e) => { $('#cont', box).disabled = !e.target.checked; });
+  $('#cont', box).addEventListener('click', (e) => busy(e.currentTarget, onDone));
+}
+
+function pageReset({ params }) {
+  mount(root, html`<div class="auth-wrap"><div class="auth-card">${brand()}<h2 style="margin:1.2rem 0 .2rem">تعيين كلمة مرور جديدة</h2><p class="muted small" style="margin-bottom:1rem">حساب المالك</p>
+    <form id="rf"><div class="field"><label>كلمة المرور الجديدة</label><input class="input" type="password" name="password" required minlength="12" autocomplete="new-password"><span class="hint">12 حرفاً على الأقل و3 أنواع أحرف</span></div>
+    <div class="field"><label>تأكيد كلمة المرور</label><input class="input" type="password" name="confirm" required minlength="12" autocomplete="new-password"></div>
+    <div class="field"><label>رمز التحقق</label><input class="input num" name="code" required dir="ltr" autocomplete="one-time-code"><span class="hint">${codeHint}</span></div>
+    <button class="btn btn-primary btn-lg btn-block" id="go">حفظ</button></form></div></div>`);
+  $('#rf').addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#go'), async () => {
+      const b = formData($('#rf'));
+      if (b.password !== b.confirm) throw new Error('كلمتا المرور غير متطابقتين');
+      await api.post('/api/owner/reset', { token: params.token, password: b.password, code: b.code });
+      toast('تم تغيير كلمة المرور وإنهاء جميع الجلسات. سجّل الدخول الآن', 'success');
+      location.hash = '#/login';
+    });
+  });
+}
+
+async function pageSecurity() {
+  const c = shell('security', 'الأمان والجلسات');
+  if (st.me.role !== 'super_admin') return denied(c);
+  const d = await api.get('/api/owner/security');
+  const cfg = d.config;
+  const flag = (on, yes, no) => (on ? html`<span class="badge green">✓ ${yes}</span>` : html`<span class="badge amber">${no}</span>`);
+  mount(c, html`<div class="grid grid-4">
+      <div class="stat"><span class="k">التحقق عبر واتساب للتسجيل</span><span class="v" style="font-size:1rem">${flag(cfg.whatsapp, 'مفعّل', 'بانتظار بيانات واتساب')}</span></div>
+      <div class="stat"><span class="k">بريد الاسترداد والتنبيهات</span><span class="v" style="font-size:1rem">${flag(cfg.email, 'مفعّل', 'بانتظار مفتاح البريد')}</span></div>
+      <div class="stat"><span class="k">تشفير كلمات المرور</span><span class="v" style="font-size:1rem">${cfg.passwordAlgorithm === 'argon2id' ? html`<span class="badge green">Argon2id</span>` : html`<span class="badge">scrypt</span>`}</span></div>
+      <div class="stat"><span class="k">انتهاء الجلسة</span><span class="v" style="font-size:.95rem">${cfg.idleMin} د خمول · ${cfg.absoluteHours} س حد أقصى</span></div></div>
+    <div class="grid grid-2" style="margin-top:1rem">
+      <div class="card"><h4>حساب المالك</h4><p class="small muted" dir="ltr" style="text-align:right">${d.email}</p><hr>
+        <p class="small">التحقق بخطوتين: <span class="badge green">مفعّل دائماً</span></p>
+        <p class="small" style="margin:.4rem 0">رموز الاسترداد المتبقية: <b class="num ${d.recoveryCodesLeft <= 3 ? 'red' : ''}">${d.recoveryCodesLeft}</b> من 10</p>
+        <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="pw">🔑 تغيير كلمة المرور</button><button class="btn btn-outline btn-sm" data-act="codes">🔁 رموز استرداد جديدة</button></div></div>
+      <div class="card"><h4>حماية فورية</h4><p class="small muted" style="margin-bottom:.6rem">إذا شككت في أي دخول، أنهِ الجلسات ثم غيّر كلمة المرور.</p>
+        <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-dark btn-sm" data-act="revall">⛔ إنهاء جلساتي الأخرى</button><button class="btn btn-danger btn-sm" data-act="revstaff">⛔ إنهاء كل الجلسات (مع الموظفين)</button></div></div></div>
+    <h3 style="margin:1.2rem 0 .6rem">الجلسات النشطة (${d.sessions.length})</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المستخدم</th><th>الجهاز</th><th>IP</th><th>بدأت</th><th>آخر نشاط</th><th></th></tr></thead><tbody>
+      ${d.sessions.map((s) => html`<tr><td><b>${s.name}</b> ${s.role === 'super_admin' ? html`<span class="badge orange">المالك</span>` : html`<span class="badge">موظف</span>`}</td><td class="small">${s.device}</td><td class="num small" dir="ltr">${s.ip || '—'}</td>
+        <td class="small">${fmtDateTime(s.created_at)}</td><td class="small">${timeAgo(s.last_seen_at)}</td><td>${s.current ? html`<span class="badge green">هذا الجهاز</span>` : html`<button class="btn btn-sm btn-ghost red" data-act="rev" data-id="${s.id}">إنهاء</button>`}</td></tr>`)}</tbody></table></div>
+    <h3 style="margin:1.2rem 0 .6rem">سجل الدخول والأمان</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الوقت</th><th>الحدث</th><th>المستخدم</th><th>الجهاز</th><th>IP</th></tr></thead><tbody>
+      ${d.events.map((e) => { const [i, t] = EVENT_AR[e.kind] || ['•', e.kind]; return html`<tr class="${['login_failed', 'mfa_failed', 'lockout', 'reauth_failed', 'setup_failed', 'reset_mfa_failed'].includes(e.kind) ? 'warn-row' : ''}"><td class="small">${fmtDateTime(e.created_at)}</td><td>${i} ${t}</td><td class="small">${e.name || '—'}</td><td class="small">${e.device || '—'}</td><td class="num small" dir="ltr">${e.ip || '—'}</td></tr>`; })}</tbody></table></div>`);
+  bind(c, {
+    rev: async (el) => { if (await confirmDialog({ title: 'إنهاء الجلسة', message: 'سيتم تسجيل خروج هذا الجهاز فوراً.', confirmText: 'إنهاء', danger: true })) { await api.post(`/api/owner/sessions/${el.dataset.id}/revoke`); toast('تم إنهاء الجلسة', 'success'); router.run(); } },
+    revall: async () => { const r = await api.post('/api/owner/sessions/revoke-all', {}); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); },
+    revstaff: async () => { if (await confirmDialog({ title: 'إنهاء كل الجلسات', message: 'سيتم تسجيل خروج جميع الموظفين وأجهزتك الأخرى فوراً.', confirmText: 'إنهاء الكل', danger: true })) { const r = await api.post('/api/owner/sessions/revoke-all', { includeStaff: true }); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); } },
+    codes: async () => {
+      if (!(await confirmDialog({ title: 'رموز استرداد جديدة', message: 'ستتوقف الرموز القديمة عن العمل فوراً.', confirmText: 'إنشاء' }))) return;
+      const r = await api.post('/api/owner/recovery-codes', {});
+      const m = modal({ title: 'رموز الاسترداد الجديدة', body: html`<div id="rcb"></div>` });
+      recoveryCodesView(m.el.querySelector('#rcb'), r.recoveryCodes, async () => { m.close(); router.run(); });
+    },
+    pw: () => {
+      const m = modal({ title: 'تغيير كلمة مرور المالك', body: html`<form id="opf"><div class="field"><label>كلمة المرور الجديدة</label><input class="input" type="password" name="next" required minlength="12" autocomplete="new-password"><span class="hint">12 حرفاً على الأقل و3 أنواع أحرف. ستنتهي جلساتك الأخرى.</span></div>
+        <div class="field"><label>تأكيد</label><input class="input" type="password" name="confirm" required minlength="12" autocomplete="new-password"></div></form>`, foot: html`<button class="btn btn-primary" id="opok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#opok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+        const f = m.el.querySelector('#opf'); if (!f.reportValidity()) return;
+        const b = formData(f); if (b.next !== b.confirm) throw new Error('كلمتا المرور غير متطابقتين');
+        await api.post('/api/owner/password', { next: b.next }); m.close(); toast('تم تغيير كلمة المرور', 'success'); router.run();
+      }));
+    },
+  });
+}
+
+// ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
-  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/login', pageLogin],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
 let booted = false;
@@ -948,7 +1148,11 @@ async function boot(fromAuth = false) {
     try { st.me = (await api.get('/api/me')).user; } catch { st.me = null; }
     if (st.me && !['staff', 'super_admin'].includes(st.me.role)) { api.setSession(null); st.me = null; }
   }
-  if (!st.me) { if (location.hash !== '#/login') location.hash = '#/login'; else router.run(); return; }
+  if (!st.me) {
+    const open = ['#/login', '#/setup'].some((h) => location.hash.startsWith(h)) || location.hash.startsWith('#/reset/');
+    if (!open) location.hash = '#/login'; else router.run();
+    return;
+  }
   if (st.me.mustChangePassword) { await changePasswordDialog(api, { force: true }); st.me.mustChangePassword = false; }
   syncPush(api, 'admin');
   await refreshBadges();

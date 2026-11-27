@@ -1,3 +1,4 @@
+import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
 // Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
@@ -127,7 +128,7 @@ function printTicket(o) {
   modal({
     title: `تذكرة المطبخ #${o.code}`,
     body: html`<div class="print-area" style="font-size:1rem"><h2 class="num">#${o.code}</h2><p class="small">${fmtDateTime(o.created_at)} · ${o.customer_name}</p>${itemsHtml(o)}${o.notes ? html`<p>💬 ${o.notes}</p>` : ''}<p class="bold">${PAYMENT_AR[o.payment_method]} — ${money(o.subtotal)}</p></div>`,
-    foot: html`<button class="btn btn-primary" onclick="window.print()">🖨️ طباعة</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+    foot: html`<button class="btn btn-primary" data-print>🖨️ طباعة</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }
 
@@ -431,7 +432,7 @@ function pageRegister() {
   mount(root, html`<div class="auth-wrap" style="align-items:start"><div class="auth-card" style="width:min(100%,720px)">${brand()}<h2 style="margin:1.2rem 0 .2rem">انضم كشريك في توصيلة</h2><p class="muted small" style="margin-bottom:1rem">سجّل متجرك وارفع المستندات الرسمية، وسيقوم فريقنا بمراجعتها خلال 24 ساعة.</p>
     <form id="rf">
       <h4 style="margin-bottom:.5rem">1. بيانات المالك</h4>
-      <div class="grid grid-2 stack-sm"><div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}"></div></div>
+      <div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div>${phoneOtpField()}
       <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
       <h4 style="margin:.6rem 0 .5rem">2. بيانات المتجر</h4>
       <div class="grid grid-2 stack-sm"><div class="field"><label>اسم المتجر</label><input class="input" name="sname" required minlength="2"></div>
@@ -454,6 +455,7 @@ function pageRegister() {
     }));
   };
   renderDocs();
+  const otp = wirePhoneOtp($('#rf'), api, 'merchant');
   $('#vert').addEventListener('change', renderDocs);
   $('#pick').addEventListener('click', async () => {
     const c = st.meta.cities.find((x) => x.id === Number($('#city').value));
@@ -464,11 +466,12 @@ function pageRegister() {
     e.preventDefault();
     busy($('#go'), async () => {
       const b = formData($('#rf'));
+      const phoneVerification = otp.require();
       if (!coords) throw new Error('يرجى تحديد موقع المتجر على الخريطة');
       const missing = REQUIRED[b.vertical].filter((t) => !docs[t]);
       if (missing.length) throw new Error(`يرجى رفع: ${missing.map((t) => DOC_AR[t]).join('، ')}`);
       const r = await api.post('/api/auth/register-merchant', {
-        name: b.name, phone: b.phone, password: b.password, acceptTerms: !!b.acceptTerms,
+        name: b.name, phone: b.phone, password: b.password, acceptTerms: !!b.acceptTerms, phoneVerification,
         store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
         documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
       });

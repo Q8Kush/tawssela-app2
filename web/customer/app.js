@@ -3,6 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation, showMap } from '/shared/map.js';
+import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('customer');
@@ -52,7 +53,7 @@ function renderCartBar() {
   const el = $('#cartbar');
   const hide = ['/cart', '/checkout', '/login', '/register'].some((p) => location.hash.startsWith('#' + p)) || location.hash.startsWith('#/order/');
   if (!cart.count() || hide) { el.innerHTML = ''; return; }
-  mount(el, html`<button class="cart-bar" onclick="location.hash='#/cart'"><span class="count num">${cart.count()}</span><span class="grow" style="text-align:right">عرض السلة<br><span class="tiny" style="opacity:.85;font-weight:600">${cart.data.storeName}</span></span><span>${money(cart.total())}</span></button>`);
+  mount(el, html`<button class="cart-bar" data-href="#/cart"><span class="count num">${cart.count()}</span><span class="grow" style="text-align:right">عرض السلة<br><span class="tiny" style="opacity:.85;font-weight:600">${cart.data.storeName}</span></span><span>${money(cart.total())}</span></button>`);
 }
 
 // ---------------- Helpers ----------------
@@ -65,7 +66,7 @@ function renderTop({ search = true, title = null, back = null } = {}) {
   top.classList.remove('hidden');
   const a = currentAddress();
   mount(top, html`
-    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" onclick="${raw(back === true ? 'history.back()' : `location.hash='${back}'`)}" aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div><span></span></div>` : html`
+    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div><span></span></div>` : html`
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">
@@ -218,7 +219,7 @@ async function pageStore({ params, query }) {
   };
 
   mount(view, html`
-    <div class="st-cover">${media(s.cover, { emoji: s.logo })}<button class="icon-btn st-back" onclick="history.length > 1 ? history.back() : location.hash='#/'" aria-label="رجوع">→</button></div>
+    <div class="st-cover">${media(s.cover, { emoji: s.logo })}<button class="icon-btn st-back" data-back="#/" aria-label="رجوع">→</button></div>
     <div class="st-head">
       ${logo(s.logo)}
       <div class="row between" style="margin-top:.5rem"><h1 style="font-size:1.35rem">${s.name}</h1>${s.open ? (s.busy ? html`<span class="badge amber">مزدحم — قد يتأخر الطلب</span>` : html`<span class="badge green">مفتوح</span>`) : html`<span class="badge red">مغلق</span>`}</div>
@@ -602,7 +603,7 @@ function receipt(o) {
       <div class="line"><span>رسوم الخدمة</span><span>${money(o.service_fee)}</span></div>${o.tip ? html`<div class="line"><span>الإكرامية</span><span>${money(o.tip)}</span></div>` : ''}
       ${o.discount ? html`<div class="line"><span>الخصم</span><span>−${money(o.discount)}</span></div>` : ''}<hr><div class="line bold" style="font-size:1.1rem"><span>الإجمالي</span><span>${money(o.total)}</span></div>
       <p class="tiny muted" style="margin-top:.8rem;text-align:center">شكراً لاختيارك توصيلة 🧡</p></div>`,
-    foot: html`<button class="btn btn-primary" onclick="window.print()">🖨️ طباعة / حفظ PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+    foot: html`<button class="btn btn-primary" data-print>🖨️ طباعة / حفظ PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }
 
@@ -702,7 +703,7 @@ function authPage(mode) {
       <h2 style="margin:1.5rem 0 .3rem">${isReg ? 'إنشاء حساب جديد' : 'أهلاً بعودتك 👋'}</h2><p class="muted small" style="margin-bottom:1.2rem">${isReg ? 'سجّل لتطلب من أفضل المطاعم والصيدليات والسوبر ماركت' : 'سجّل الدخول برقم هاتفك'}</p>
       <form id="af">
         ${isReg ? html`<div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2" autocomplete="name"></div>` : ''}
-        <div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="\\+?[0-9]{9,14}" autocomplete="tel"></div>
+        ${isReg ? phoneOtpField() : html`<div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="\\+?[0-9]{9,14}" autocomplete="tel"></div>`}
         <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required minlength="${isReg ? 8 : 1}" autocomplete="${isReg ? 'new-password' : 'current-password'}">${isReg ? html`<span class="hint">8 أحرف على الأقل</span>` : ''}</div>
         ${isReg ? html`<div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${state.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}" ${c.id === state.cityId ? 'selected' : ''}>${c.name_ar}</option>`)}</select></div>` : ''}
         ${isReg ? termsField() : html`<p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>`}
@@ -712,12 +713,13 @@ function authPage(mode) {
       ${!isReg && state.meta.demo ? html`<div class="alert info small" style="margin-top:1rem">حساب تجريبي: <span class="num">0912000001</span> / <span class="num">Demo@1234</span></div>` : ''}
       <p style="text-align:center;margin-top:.8rem"><a class="small muted" href="#/">← متابعة التصفح كزائر</a></p></div>`);
     const f = $('#af');
+    const otp = isReg ? wirePhoneOtp(f, api, 'customer') : null;
     $('#forgot')?.addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(state.meta.support); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       busy($('#go'), async () => {
         const b = formData(f);
-        const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms }) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
+        const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms, phoneVerification: otp.require() }) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
         api.setSession(r);
         await enforcePasswordChange(api);
         syncPush(api, 'customer');
@@ -749,7 +751,7 @@ const router = createRouter([
 async function boot() {
   try {
     state.meta = await api.get('/api/meta');
-  } catch (e) { mount(view, html`<div class="empty"><div class="big">📡</div>${e.message}<br><button class="btn btn-primary" style="margin-top:1rem" onclick="location.reload()">إعادة المحاولة</button></div>`); return; }
+  } catch (e) { mount(view, html`<div class="empty"><div class="big">📡</div>${e.message}<br><button class="btn btn-primary" style="margin-top:1rem" data-reload>إعادة المحاولة</button></div>`); return; }
   if (!state.cityId && api.user?.cityId) state.cityId = api.user.cityId;
   if (state.cityId && !state.meta.cities.find((c) => c.id === state.cityId)) state.cityId = null;
   await loadAddresses().catch(() => {});

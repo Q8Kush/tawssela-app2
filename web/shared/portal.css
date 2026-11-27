@@ -58,3 +58,4 @@
   .content { padding: 1rem; }
   .kv { grid-template-columns: 110px 1fr; }
 }
+.warn-row td { background: #FFF4EE; }

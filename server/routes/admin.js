@@ -2,7 +2,7 @@
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
-import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity } from '../lib/auth.js';
+import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions } from '../lib/auth.js';
 const canAccessCityFor = (user, cityId) => !cityId || canAccessCity(user, cityId);
 import { notify, publish } from '../lib/events.js';
 import fs from 'node:fs';
@@ -500,7 +500,7 @@ export function registerAdmin(r) {
       offer_timeout_sec: getSetting('offer_timeout_sec', 60), gps_max_age_sec: getSetting('gps_max_age_sec', 180), courier_delivery_share_pct: getSetting('courier_delivery_share_pct', 40),
     },
   }));
-  r.put('/api/admin/settings', P('content.manage'), ({ user, body }) => {
+  r.put('/api/admin/settings', P('content.manage'), requireFreshAuth, ({ user, body }) => {
     if (user.role !== 'super_admin' && Number(body?.courier_delivery_share_pct) !== Number(getSetting('courier_delivery_share_pct', 40))) throw forbidden('تعديل نسبة المندوب من رسوم التوصيل للمدير العام فقط');
     const b = parse({
       service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }),
@@ -514,8 +514,8 @@ export function registerAdmin(r) {
 
   // ---------- Staff & RBAC (General Manager only) ----------
   r.get('/api/admin/staff', superOnly, () => ({
-    staff: q.all("SELECT id, name, phone, email, status, role, created_at FROM users WHERE role IN ('staff','super_admin') ORDER BY role DESC, id").map((u) => ({
-      ...u,
+    staff: q.all("SELECT id, name, phone, email, status, role, created_at FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
+      ...u, phone: u.role === 'super_admin' ? '' : u.phone,
       permissions: u.role === 'super_admin' ? ['*'] : q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((x) => x.permission),
       cityIds: q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((x) => x.city_id),
     })),
@@ -542,7 +542,7 @@ export function registerAdmin(r) {
       q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?,?)', id, c);
     }
   };
-  r.post('/api/admin/staff', superOnly, ({ user, body }) => {
+  r.post('/api/admin/staff', superOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse(staffShape(true), body);
     if (q.get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('رقم الهاتف مسجل مسبقاً');
     if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw conflict('البريد الإلكتروني مسجل مسبقاً');
@@ -554,7 +554,7 @@ export function registerAdmin(r) {
     audit(user, 'staff.created', 'user', id, { name: b.name, permissions: b.permissions, cityIds: b.cityIds });
     return { id };
   });
-  r.put('/api/admin/staff/:id', superOnly, ({ user, params, body }) => {
+  r.put('/api/admin/staff/:id', superOnly, requireFreshAuth, ({ user, params, body }) => {
     const id = Number(params.id);
     const target = q.get('SELECT * FROM users WHERE id = ?', id);
     if (!target || target.role !== 'staff') throw notFound('الموظف غير موجود');
@@ -565,10 +565,12 @@ export function registerAdmin(r) {
       if (b.password) q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), id);
       writeStaffAccess(id, b);
     });
+    // Suspension or a new password ends every active session of that staff member immediately.
+    if (b.password || b.status === 'suspended') revokeSessions(id, b.password ? 'password_reset_by_owner' : 'suspended');
     audit(user, 'staff.updated', 'user', id, { permissions: b.permissions, cityIds: b.cityIds, status: b.status, passwordReset: !!b.password });
     return { ok: true };
   });
-  r.delete('/api/admin/staff/:id', superOnly, ({ user, params }) => {
+  r.delete('/api/admin/staff/:id', superOnly, requireFreshAuth, ({ user, params }) => {
     const id = Number(params.id);
     const target = q.get('SELECT * FROM users WHERE id = ?', id);
     if (!target || target.role !== 'staff') throw notFound('الموظف غير موجود');
@@ -580,6 +582,7 @@ export function registerAdmin(r) {
     } else {
       q.run('DELETE FROM users WHERE id = ?', id);
     }
+    revokeSessions(id, 'staff_removed');
     audit(user, hasHistory ? 'staff.revoked' : 'staff.deleted', 'user', id, { name: target.name });
     return { ok: true, archived: !!hasHistory };
   });
@@ -740,7 +743,7 @@ export function registerAdmin(r) {
   });
 
   // ---------- Password reset by staff (no SMS yet) ----------
-  r.post('/api/admin/users/:id/reset-password', staff, ({ user, params }) => {
+  r.post('/api/admin/users/:id/reset-password', staff, requireFreshAuth, ({ user, params }) => {
     const target = q.get('SELECT id, role, name, city_id FROM users WHERE id = ?', Number(params.id));
     if (!target) throw notFound('المستخدم غير موجود');
     const need = { customer: 'orders.intervene', merchant: 'merchants.approve', courier: 'couriers.approve' }[target.role];
@@ -751,19 +754,20 @@ export function registerAdmin(r) {
     if (target.role === 'courier') { const c = q.get('SELECT city_id FROM courier_profiles WHERE user_id = ?', target.id); if (c) assertCity(user, c.city_id); }
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
     const temp = Array.from(crypto.randomBytes(10), (x) => alphabet[x % alphabet.length]).join('');
-    q.run('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', hashPassword(temp), target.id);
+    q.run('UPDATE users SET password_hash = ?, must_change_password = 1, token_version = token_version + 1 WHERE id = ?', hashPassword(temp), target.id);
+    if (target.role === 'staff') revokeSessions(target.id, 'password_reset');
     audit(user, 'user.password_reset', 'user', target.id, { role: target.role, name: target.name });
     return { tempPassword: temp, name: target.name };
   });
 
   // ---------- Backups (General Manager only) ----------
   r.get('/api/admin/backups', superOnly, () => ({ backups: listBackups() }));
-  r.post('/api/admin/backups', superOnly, ({ user }) => {
+  r.post('/api/admin/backups', superOnly, requireFreshAuth, ({ user }) => {
     const b = createBackup();
     audit(user, 'backup.created', 'backup', null, b);
     return { backup: b, backups: listBackups() };
   });
-  r.get('/api/admin/backups/:name', superOnly, ({ user, params, res }) => {
+  r.get('/api/admin/backups/:name', superOnly, requireFreshAuth, ({ user, params, res }) => {
     const f = backupPath(params.name);
     if (!f) throw notFound('النسخة غير موجودة');
     audit(user, 'backup.downloaded', 'backup', null, { name: params.name });

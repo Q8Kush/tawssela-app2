@@ -440,6 +440,82 @@ CREATE TABLE IF NOT EXISTS adjustments (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Server-side sessions for the administration portal (owner + staff): expiry, revocation, device list.
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY,
+  token_hash TEXT UNIQUE NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'admin',
+  ip TEXT, user_agent TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  reauth_at TEXT,
+  revoked_at TEXT,
+  revoke_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, revoked_at);
+
+-- Authentication activity log (logins, failures, lockouts, MFA, recovery, sessions).
+CREATE TABLE IF NOT EXISTS auth_events (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER,
+  kind TEXT NOT NULL,
+  ip TEXT, user_agent TEXT,
+  details TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_auth_events_user ON auth_events(user_id, id);
+
+-- The single platform owner: email login, TOTP MFA, recovery codes, lockout state. Provisioned only via secure setup.
+CREATE TABLE IF NOT EXISTS owner_auth (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  email TEXT UNIQUE NOT NULL,
+  totp_secret_enc TEXT NOT NULL,
+  totp_last_counter INTEGER NOT NULL DEFAULT -1,
+  recovery_hashes TEXT NOT NULL DEFAULT '[]',
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  known_devices TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Single-use, short-lived owner tokens (MFA step, password reset, setup). Stored hashed.
+CREATE TABLE IF NOT EXISTS owner_tokens (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('mfa','reset','setup')),
+  token_hash TEXT UNIQUE NOT NULL,
+  user_id INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}',
+  ip TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- WhatsApp one-time codes for phone verification at registration. Codes are stored as keyed hashes only.
+CREATE TABLE IF NOT EXISTS phone_otps (
+  id INTEGER PRIMARY KEY,
+  phone TEXT NOT NULL,
+  wa_phone TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('customer','merchant','courier')),
+  code_hash TEXT NOT NULL,
+  ip TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  verified_at TEXT,
+  invalidated_at TEXT,
+  ticket_hash TEXT UNIQUE,
+  ticket_expires_at TEXT,
+  ticket_used_at TEXT,
+  wa_message_id TEXT,
+  delivery_status TEXT NOT NULL DEFAULT 'pending',
+  delivery_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_phone_otps_phone ON phone_otps(phone, id);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -469,6 +545,8 @@ const MIGRATIONS = [
   ['courier_profiles', 'shift_id', 'INTEGER'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'terms_accepted_at', 'TEXT'],
+  ['users', 'phone_verified_at', 'TEXT'],
+  ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

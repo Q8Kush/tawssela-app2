@@ -26,8 +26,9 @@ export function changePasswordDialog(api, { force = false } = {}) {
       if (!f.reportValidity()) return;
       const b = formData(f);
       if (b.next !== b.confirm) throw new Error('كلمتا المرور غير متطابقتين');
-      await api.post('/api/me/password', { current: b.current, next: b.next });
-      if (api.user) api.setSession({ token: api.token, user: { ...api.user, mustChangePassword: false } });
+      const r = await api.post('/api/me/password', { current: b.current, next: b.next });
+      // Other devices are signed out; this device continues with the fresh token.
+      if (api.user) api.setSession({ token: r.token || api.token, user: { ...api.user, mustChangePassword: false } });
       done = true;
       m.el.remove(); document.body.style.overflow = '';
       toast('تم تغيير كلمة المرور', 'success');
@@ -46,7 +47,7 @@ export function forgotPasswordDialog(supportPhone, who = 'الدعم الفني'
     title: 'نسيت كلمة المرور؟',
     body: html`<p style="margin-bottom:.8rem">تواصل مع ${who} وسيتم تعيين كلمة مرور مؤقتة لحسابك بعد التحقق من هويتك. عند الدخول بها سيُطلب منك اختيار كلمة مرور جديدة.</p>
       <div class="card flat row between"><span>☎️ رقم الدعم</span><b class="num" style="font-size:1.1rem">${supportPhone}</b></div>
-      <p class="hint" style="margin-top:.6rem">قريباً: استعادة كلمة المرور تلقائياً عبر رسالة SMS.</p>`,
+`,
     foot: html`<a class="btn btn-primary" href="tel:${supportPhone}">اتصال</a><a class="btn btn-outline" href="https://wa.me/249${String(supportPhone).replace(/^0/, '')}" target="_blank" rel="noopener">واتساب</a><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }

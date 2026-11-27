@@ -16,7 +16,8 @@ export function createApi(portal) {
       api.reconnect();
     },
     logout() { api.setSession(null); location.hash = '#/login'; },
-    async request(method, path, body) {
+    onReauth: null,
+    async request(method, path, body, retried = false) {
       let res;
       try {
         res = await fetch(path, {
@@ -30,7 +31,11 @@ export function createApi(portal) {
       let data = {};
       try { data = await res.json(); } catch { /* non-JSON */ }
       if (res.status === 401 && session) { api.setSession(null); location.hash = '#/login'; }
-      if (!res.ok) { const e = new Error(data.error || `خطأ ${res.status}`); e.status = res.status; e.details = data.details; throw e; }
+      // Sensitive admin actions: ask the user to confirm identity, then retry once.
+      if (res.status === 403 && data.details?.code === 'REAUTH_REQUIRED' && api.onReauth && !retried) {
+        if (await api.onReauth()) return api.request(method, path, body, true);
+      }
+      if (!res.ok) { const e = new Error(data.error || `خطأ ${res.status}`); e.status = res.status; e.details = data.details; e.en = data.errorEn; throw e; }
       return data;
     },
     get: (p) => api.request('GET', p),

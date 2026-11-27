@@ -4,6 +4,9 @@ import path from 'node:path';
 import { ROOT, config } from './config.js';
 import { Router, HttpError, readJson, sendJson, serveStatic } from './lib/http.js';
 import { loadUser } from './lib/auth.js';
+import { clientIp, userAgent, hit } from './lib/security.js';
+import { registerOwner } from './routes/owner.js';
+import { registerOtp } from './routes/otp.js';
 import { registerPublic } from './routes/public.js';
 import { registerAuth } from './routes/auth.js';
 import { registerCustomer } from './routes/customer.js';
@@ -17,6 +20,8 @@ export function buildRouter() {
   const r = new Router();
   registerPublic(r);
   registerAuth(r);
+  registerOtp(r);
+  registerOwner(r);
   registerCustomer(r);
   registerMerchant(r);
   registerCourier(r);
@@ -24,15 +29,6 @@ export function buildRouter() {
   return r;
 }
 
-// Sliding-window limiter for auth endpoints (per IP).
-const hits = new Map();
-function rateLimited(ip, limit = 30, windowMs = 60_000) {
-  const now = Date.now();
-  const arr = (hits.get(ip) || []).filter((t) => now - t < windowMs);
-  arr.push(now);
-  hits.set(ip, arr);
-  return arr.length > limit;
-}
 
 export function createServer({ quiet = false } = {}) {
   const router = buildRouter();
@@ -41,18 +37,30 @@ export function createServer({ quiet = false } = {}) {
     const url = new URL(req.url, 'http://localhost');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    const ip = clientIp(req);
     try {
       if (url.pathname.startsWith('/api/')) {
-        if (url.pathname.startsWith('/api/auth/') && rateLimited(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'x').split(',')[0].trim(), Number(process.env.AUTH_RATE_LIMIT || 30))) {
-          throw new HttpError(429, 'محاولات كثيرة، حاول مرة أخرى بعد دقيقة');
+        // Global per-IP API budget (abuse / scraping), plus a tighter budget for authentication endpoints.
+        if (hit(`api:${ip}`, Number(process.env.API_RATE_LIMIT || 600), 60_000)) throw new HttpError(429, 'طلبات كثيرة جداً، حاول بعد قليل');
+        if (/^\/api\/(auth|owner)\//.test(url.pathname) && hit(`auth:${ip}`, Number(process.env.AUTH_RATE_LIMIT || 30), 60_000)) {
+          throw Object.assign(new HttpError(429, 'محاولات كثيرة، حاول مرة أخرى بعد دقيقة'), { en: 'Too many attempts, try again in a minute.' });
+        }
+        // Same-origin enforcement for state-changing requests sent by browsers (defence in depth; tokens are not cookies).
+        const origin = req.headers.origin;
+        if (origin && !['GET', 'HEAD'].includes(req.method) && !url.pathname.startsWith('/api/webhooks/')) {
+          const host = req.headers['x-forwarded-host'] || req.headers.host;
+          try { if (new URL(origin).host !== host) throw new HttpError(403, 'طلب من مصدر غير مسموح'); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(403, 'طلب من مصدر غير مسموح'); }
         }
         const m = router.match(req.method, url.pathname);
         if (!m) throw new HttpError(404, 'المسار غير موجود');
         const auth = req.headers.authorization || '';
         const ctx = {
           req, res, params: m.params,
-          query: Object.fromEntries(url.searchParams),
+          query: Object.fromEntries(url.searchParams), ip, ua: userAgent(req),
           body: ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readJson(req, 12 * 1024 * 1024) : {},
           user: auth.startsWith('Bearer ') ? loadUser(auth.slice(7)) : null,
         };
@@ -71,7 +79,7 @@ export function createServer({ quiet = false } = {}) {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
-      if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'حدث خطأ غير متوقع في الخادم' : e.message, details: e.details });
+      if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'حدث خطأ غير متوقع في الخادم' : e.message, errorEn: status === 500 ? 'Unexpected server error' : (e.en ?? (status === 400 ? 'Please check the entered data.' : status === 403 ? 'You do not have permission for this action.' : status === 401 ? 'Please sign in.' : undefined)), details: e.details });
     } finally {
       if (!quiet && url.pathname.startsWith('/api/') && url.pathname !== '/api/events') {
         res.on('finish', () => console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`));

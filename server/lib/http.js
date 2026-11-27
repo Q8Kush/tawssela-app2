@@ -52,7 +52,8 @@ export function readJson(req, limit) {
     });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      const raw = Buffer.concat(chunks);
+      try { const v = JSON.parse(raw.toString('utf8')); if (v && typeof v === 'object') Object.defineProperty(v, '__raw', { value: raw, enumerable: false }); resolve(v); }
       catch { reject(bad('صيغة JSON غير صالحة')); }
     });
     req.on('error', reject);
@@ -76,6 +77,23 @@ const MIME = {
 };
 export const mimeFor = (p) => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
 
+// Content Security Policy for the web apps: no inline scripts, no framing, only our origin + the map/font CDNs.
+export const CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://unpkg.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 /** Serve a file from root; returns false if not found. Prevents path traversal. */
 export function serveStatic(res, root, rel, { spaFallback } = {}) {
   const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
@@ -84,7 +102,9 @@ export function serveStatic(res, root, rel, { spaFallback } = {}) {
   try {
     let st = fs.statSync(file);
     if (st.isDirectory()) { file = path.join(file, 'index.html'); st = fs.statSync(file); }
-    res.writeHead(200, { 'Content-Type': mimeFor(file), 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+    const headers = { 'Content-Type': mimeFor(file), 'Content-Length': st.size, 'Cache-Control': 'no-cache' };
+    if (file.endsWith('.html')) headers['Content-Security-Policy'] = CSP;
+    res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
     return true;
   } catch {

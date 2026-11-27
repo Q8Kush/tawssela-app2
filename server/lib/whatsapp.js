@@ -1,0 +1,78 @@
+// WhatsApp Business Cloud API (Meta, official): sends authentication-template OTP messages and verifies webhooks.
+// Credentials stay on the server (environment variables) and are never sent to browsers.
+import crypto from 'node:crypto';
+
+export const waConfig = () => ({
+  token: process.env.WHATSAPP_ACCESS_TOKEN || '',
+  phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',
+  template: process.env.WHATSAPP_TEMPLATE_NAME || '',
+  lang: process.env.WHATSAPP_TEMPLATE_LANG || 'ar',
+  apiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0',
+  appSecret: process.env.WHATSAPP_APP_SECRET || '',
+  verifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '',
+  // Authentication templates have a "copy code" button that also takes the code (Meta requirement). Set to 0 if your template has no button.
+  button: process.env.WHATSAPP_TEMPLATE_HAS_BUTTON !== '0',
+});
+export const waConfigured = () => { const c = waConfig(); return !!(c.token && c.phoneNumberId && c.template); };
+
+/** Convert a local Sudanese number (09xxxxxxxx / 01xxxxxxxx) or an international one to WhatsApp format (digits, country code, no +). */
+export function toWhatsAppNumber(phone) {
+  let p = String(phone).replace(/[\s-]/g, '');
+  if (p.startsWith('+')) p = p.slice(1);
+  else if (p.startsWith('00')) p = p.slice(2);
+  else if (/^0[19]\d{8}$/.test(p)) p = `249${p.slice(1)}`;
+  if (!/^\d{10,15}$/.test(p)) return null;
+  return p;
+}
+
+// Test transport hook — only honoured when NODE_ENV=test (automated tests). Production always calls Meta.
+let testTransport = null;
+export function setTestTransport(fn) {
+  if (process.env.NODE_ENV !== 'test') throw new Error('test transport is only available in tests');
+  testTransport = fn;
+}
+
+/** Map Meta error codes to clear user messages. */
+function describeError(e) {
+  const code = e?.code;
+  if (code === 131026) return { ar: 'هذا الرقم غير مسجل في واتساب أو لا يمكنه استلام الرسائل', en: 'This number is not on WhatsApp or cannot receive messages.' };
+  if (code === 131047 || code === 131051) return { ar: 'تعذّر تسليم الرسالة لهذا الرقم', en: 'The message could not be delivered to this number.' };
+  if (code === 130429 || code === 131056 || code === 4 || code === 80007) return { ar: 'خدمة واتساب مشغولة حالياً، حاول بعد دقيقة', en: 'WhatsApp is rate-limiting right now, try again in a minute.' };
+  if (code === 190 || code === 10 || code === 200) return { ar: 'خدمة التحقق عبر واتساب غير متاحة مؤقتاً', en: 'WhatsApp verification is temporarily unavailable.', config: true };
+  if (code === 132001 || code === 132000) return { ar: 'خدمة التحقق عبر واتساب غير متاحة مؤقتاً', en: 'WhatsApp verification is temporarily unavailable.', config: true };
+  return { ar: 'تعذّر إرسال رمز التحقق عبر واتساب، حاول مرة أخرى', en: 'Could not send the WhatsApp verification code, please try again.' };
+}
+
+/** Send a 6-digit code using the approved authentication template. Returns { ok, messageId } or { ok:false, ar, en, raw }. */
+export async function sendOtpMessage(waNumber, code) {
+  const c = waConfig();
+  const components = [{ type: 'body', parameters: [{ type: 'text', text: code }] }];
+  if (c.button) components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] });
+  const payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: waNumber, type: 'template', template: { name: c.template, language: { code: c.lang }, components } };
+  if (testTransport) return testTransport(payload);
+  try {
+    const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.messages?.[0]?.id) return { ok: true, messageId: data.messages[0].id };
+    const d = describeError(data.error);
+    console.error('[whatsapp] send failed', res.status, data.error?.code, data.error?.message);
+    return { ok: false, ...d, raw: `${data.error?.code || res.status}: ${data.error?.message || 'unknown'}`.slice(0, 300) };
+  } catch (e) {
+    console.error('[whatsapp] network error', e.message);
+    return { ok: false, ar: 'تعذّر الاتصال بخدمة واتساب، حاول مرة أخرى', en: 'Could not reach WhatsApp, please try again.', raw: e.message };
+  }
+}
+
+/** Verify Meta's X-Hub-Signature-256 header over the raw request body. */
+export function verifyWebhookSignature(raw, header) {
+  const secret = waConfig().appSecret;
+  if (!secret || !raw || !header?.startsWith('sha256=')) return false;
+  const expected = `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}`;
+  const a = Buffer.from(header), b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}

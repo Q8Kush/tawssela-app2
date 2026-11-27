@@ -273,7 +273,8 @@ export function seed({ demo = true } = {}) {
     const user = (role, name, phone, pw, cid = null, email = null) =>
       Number(q.run('INSERT INTO users(role, name, phone, email, password_hash, city_id) VALUES (?,?,?,?,?,?)', role, name, phone, email, hashPassword(pw), cid).lastInsertRowid);
 
-    user('super_admin', 'المدير العام', config.adminPhone, config.adminPassword, null, 'gm@tawseela.sd');
+    // Inert placeholder record (random unknown password, cannot sign in): the real owner is provisioned via the secure setup flow.
+    user('super_admin', 'حساب النظام', config.adminPhone, crypto.randomBytes(24).toString('hex'), null, null);
     setSetting('demo_mode', !!demo);
     if (!demo) return;
 

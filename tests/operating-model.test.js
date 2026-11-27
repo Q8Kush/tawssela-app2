@@ -11,6 +11,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+const H = await import('./_helpers.js');
 
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -36,7 +37,8 @@ before(async () => {
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  admin = await login('0900000000', 'admin', 'Admin@12345');
+  await H.installSinks();
+  admin = (await H.provisionOwner(api)).token;
   customer = await login('0912000001', 'customer');
   burger = q.get("SELECT * FROM stores WHERE name = 'برجر هاوس'");
   pharmacy = q.get("SELECT * FROM stores WHERE name = 'صيدلية النيل الأزرق'");

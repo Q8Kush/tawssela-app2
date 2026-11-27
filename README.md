@@ -8,7 +8,7 @@
 | تطبيق العميل (PWA) | `/customer/` | `0912000001` / `Demo@1234` |
 | بوابة التجار | `/merchant/` | `0922000004` (برجر هاوس) / `Demo@1234` |
 | تطبيق المندوب | `/courier/` | `0933000001` / `Demo@1234` |
-| لوحة تحكم الإدارة | `/admin/` | المدير العام `0900000000` / `Admin@12345` |
+| لوحة تحكم الإدارة | `/admin/` | المالك: بريد + كلمة مرور + تحقق ثنائي (يُنشأ عبر الإعداد الآمن `/admin/#/setup`) |
 
 موظفون تجريبيون للصلاحيات: مشرفة الخرطوم `0911000001`، المالية `0911000002` (كلمة المرور `Demo@1234`).
 
@@ -16,21 +16,21 @@
 
 ## التشغيل
 
-المتطلبات: **Node.js 22.5 أو أحدث** فقط. لا توجد أي حزم خارجية (لا `npm install`).
+المتطلبات: **Node.js 22.5 أو أحدث** (يُفضَّل 24.7+ لتفعيل Argon2id؛ وإلا يُستخدم scrypt) فقط. لا توجد أي حزم خارجية (لا `npm install`).
 
 ```bash
-cp .env.example .env      # اختياري — غيّر ADMIN_PASSWORD و JWT_SECRET للإنتاج
+cp .env.example .env      # اختياري — اضبط JWT_SECRET و OWNER_SETUP_TOKEN وبيانات واتساب والبريد
 npm start                 # http://localhost:8080
-npm test                  # 14 اختبار تكامل لدورة الطلب الكاملة والصلاحيات والمالية
+npm test                  # 43 اختبار تكامل: دورة الطلب، المالية، التحقق عبر واتساب، أمان حساب المالك
 npm run seed              # إعادة إنشاء قاعدة البيانات بالبيانات التجريبية
 npm run check             # فحص صياغة جميع ملفات JavaScript
 ```
 
-عند أول تشغيل تُنشأ قاعدة البيانات في `data/` وتُعبأ تلقائياً. لتشغيل إنتاجي بدون بيانات تجريبية: `SEED_DEMO=false npm run seed` (يُنشأ المدير العام والمدن الـ 29 فقط).
+عند أول تشغيل تُنشأ قاعدة البيانات في `data/` وتُعبأ تلقائياً. لتشغيل إنتاجي بدون بيانات تجريبية: `SEED_DEMO=false npm run seed` (تُنشأ المدن الـ 29 فقط؛ حساب المالك يُنشأ عبر الإعداد الآمن).
 
 Docker:
 ```bash
-docker build -t tawseela . && docker run -p 8080:8080 -v tawseela-data:/app/data -e ADMIN_PASSWORD='...' -e JWT_SECRET='...' tawseela
+docker build -t tawseela . && docker run -p 8080:8080 -v tawseela-data:/app/data -e OWNER_SETUP_TOKEN='...' -e JWT_SECRET='...' tawseela
 ```
 
 ---
@@ -102,3 +102,20 @@ SSE على `/api/events` بقنوات: المستخدم، المتجر، منا�
 ## English summary
 
 Zero-dependency Node 22 + SQLite delivery marketplace with four Arabic RTL web apps (customer PWA, merchant portal, courier app, super-admin), atomic order state machine, double-entry courier ledger with COD caps and settlements, granular staff RBAC with city scoping and audit log, SSE real-time updates, and 29 seeded Sudanese cities. Run `npm start`; run `npm test` for the end-to-end suite.
+
+
+---
+
+## الأمان والمصادقة
+
+- **التحقق عبر واتساب (WhatsApp Business Cloud API الرسمي من Meta):** كل تسجيل جديد (عميل، مندوب، صاحب متجر) يتطلب رمزاً من 6 أرقام يُرسل عبر قالب مصادقة معتمد. صلاحية الرمز 5 دقائق، و5 محاولات خاطئة كحد أقصى، ومهلة 60 ثانية قبل إعادة الإرسال. حدود لكل رقم ولكل شبكة وحد عام بالساعة، مع حقل خفي لصد الروبوتات. الرمز يُستخدم مرة واحدة ويُخزَّن مشفّراً، ولا يُعلَّم أي رقم كمؤكَّد بدون تحقق ناجح. فشل التسليم يصل عبر Webhook موقَّع.
+- **حساب المالك:** يُنشأ مرة واحدة عبر `/admin/#/setup` برمز `OWNER_SETUP_TOKEN`، ويستخدم البريد وكلمة المرور (Argon2id) مع تحقق ثنائي إلزامي (TOTP) و10 رموز استرداد. يُقفل مؤقتاً بعد 5 محاولات فاشلة. الاسترداد بالبريد يتطلب أيضاً العامل الثاني.
+- **الجلسات:** جلسات خادم قابلة للإلغاء تنتهي بعد 30 دقيقة خمول أو 12 ساعة كحد أقصى. صفحة «الأمان والجلسات» تعرض الأجهزة وسجل الدخول، وتصل تنبيهات (داخل التطبيق وبالبريد) عند الدخول من جهاز جديد أو القفل أو فشل التحقق الثنائي. الإجراءات الحساسة تتطلب إعادة تأكيد الهوية.
+- **الحماية العامة:**
+  - سياسة أمان محتوى (CSP) صارمة بدون سكربتات مضمّنة، مع HSTS ومنع التأطير.
+  - رفض الطلبات من مصادر أخرى، وحدود معدل للطلبات.
+  - استعلامات SQL مُعاملة، وفحص الملكية في كل مسار.
+  - إبطال الرموز عند تغيير كلمة المرور.
+  - الأدوار والصلاحيات تُفرض في الخادم فقط، ولا يمكن لأي مستخدم إنشاء حساب مدير أو ترقية نفسه.
+
+متغيرات البيئة: `OWNER_SETUP_TOKEN`, `PUBLIC_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANG`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `RESEND_API_KEY`, `EMAIL_FROM` (انظر `.env.example`).

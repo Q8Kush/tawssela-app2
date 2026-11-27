@@ -1,8 +1,9 @@
-// Password hashing (scrypt), signed tokens (HMAC-SHA256), RBAC guards.
+// Signed tokens (HMAC-SHA256) for app users, server-side sessions for admins, RBAC guards. Hashing lives in security.js.
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { q } from '../db.js';
 import { HttpError, forbidden } from './http.js';
+import { randomToken, sha256, err } from './security.js';
 
 export const PERMISSIONS = [
   'cities.view', 'cities.manage',
@@ -15,21 +16,15 @@ export const PERMISSIONS = [
 ];
 export const ASSIGNABLE_PERMISSIONS = PERMISSIONS.filter((p) => p !== 'staff.manage');
 
-export function hashPassword(pw) {
-  const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(pw, salt, 64);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-}
-export function verifyPassword(pw, stored) {
-  const [, saltHex, hashHex] = String(stored).split('$');
-  if (!saltHex || !hashHex) return false;
-  const hash = crypto.scryptSync(pw, Buffer.from(saltHex, 'hex'), 64);
-  return crypto.timingSafeEqual(hash, Buffer.from(hashHex, 'hex'));
-}
+export { hashPassword, verifyPassword } from './security.js';
 
 const b64 = (s) => Buffer.from(s).toString('base64url');
+const ADMIN_ROLES = ['staff', 'super_admin'];
+
+/** Stateless signed token for customers, merchants and couriers (invalidated by bumping users.token_version). */
 export function signToken(user) {
-  const payload = b64(JSON.stringify({ uid: user.id, role: user.role, exp: Date.now() + config.tokenTtlHours * 3600e3 }));
+  if (ADMIN_ROLES.includes(user.role)) throw new Error('admin accounts use server-side sessions');
+  const payload = b64(JSON.stringify({ uid: user.id, role: user.role, tv: user.token_version || 0, exp: Date.now() + config.tokenTtlHours * 3600e3 }));
   const sig = crypto.createHmac('sha256', config.secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -47,12 +42,71 @@ export function verifyToken(token) {
   } catch { return null; }
 }
 
+// ---------------- Admin sessions (server-side, revocable, idle + absolute expiry) ----------------
+export const sessionPolicy = () => ({
+  idleMin: Number(process.env.ADMIN_IDLE_MIN || 30),
+  absoluteHours: Number(process.env.ADMIN_SESSION_HOURS || 12),
+  reauthMin: Number(process.env.REAUTH_WINDOW_MIN || 10),
+});
+const sqlTime = (d) => d.toISOString().replace('T', ' ').slice(0, 19);
+export function createSession(user, { ip = null, ua = null, kind = 'admin' } = {}) {
+  const token = `sess_${randomToken(32)}`;
+  const now = new Date();
+  q.run('INSERT INTO sessions(token_hash, user_id, kind, ip, user_agent, expires_at, reauth_at, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    sha256(token), user.id, kind, ip, ua, sqlTime(new Date(now.getTime() + sessionPolicy().absoluteHours * 3600e3)), sqlTime(now), sqlTime(now), sqlTime(now));
+  return token;
+}
+export function revokeSessions(userId, reason, { exceptId = null } = {}) {
+  const r = q.run("UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = ? WHERE user_id = ? AND revoked_at IS NULL AND id IS NOT ?", reason, userId, exceptId);
+  closeUserStreams(userId, exceptId);
+  return r.changes;
+}
+function loadSession(token) {
+  const s = q.get('SELECT * FROM sessions WHERE token_hash = ?', sha256(token));
+  if (!s || s.revoked_at) return null;
+  const now = Date.now();
+  const t = (x) => Date.parse(`${x.replace(' ', 'T')}Z`);
+  if (t(s.expires_at) <= now) return null;
+  if (now - t(s.last_seen_at) > sessionPolicy().idleMin * 60e3) {
+    q.run("UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = 'idle_timeout' WHERE id = ?", s.id);
+    return null;
+  }
+  if (now - t(s.last_seen_at) > 30e3) q.run("UPDATE sessions SET last_seen_at = datetime('now') WHERE id = ?", s.id);
+  return s;
+}
+/** Close live SSE streams that belong to a user's (other) sessions. */
+const streamRegistry = new Map(); // userId -> Set<{sessionId, res}>
+export function trackStream(userId, sessionId, res) {
+  if (!streamRegistry.has(userId)) streamRegistry.set(userId, new Set());
+  const e = { sessionId, res };
+  streamRegistry.get(userId).add(e);
+  res.on('close', () => streamRegistry.get(userId)?.delete(e));
+}
+function closeUserStreams(userId, exceptSessionId = null) {
+  for (const e of streamRegistry.get(userId) || []) if (e.sessionId !== exceptSessionId) e.res.end();
+}
+
 /** Load the authenticated user (with permissions/cities for staff). */
 export function loadUser(token) {
-  const t = verifyToken(token);
-  if (!t) return null;
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password FROM users WHERE id = ?', t.uid);
+  if (!token || typeof token !== 'string') return null;
+  let uid, session = null, tv = 0;
+  if (token.startsWith('sess_')) {
+    session = loadSession(token);
+    if (!session) return null;
+    uid = session.user_id;
+  } else {
+    const t = verifyToken(token);
+    if (!t) return null;
+    uid = t.uid;
+    tv = t.tv || 0;
+  }
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
+  // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
+  if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
+  if (!session && (u.token_version || 0) !== tv) return null;
+  if (u.role === 'super_admin' && !q.get('SELECT 1 FROM owner_auth WHERE user_id = ?', u.id)) return null;
+  u.session = session ? { id: session.id, reauthAt: session.reauth_at } : null;
   u.permissions = u.role === 'super_admin' ? [...PERMISSIONS]
     : u.role === 'staff' ? q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((r) => r.permission) : [];
   u.cityIds = u.role === 'staff' ? q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((r) => r.city_id) : [];
@@ -70,6 +124,16 @@ export const requirePerm = (perm) => (ctx) => {
   requireAuth(ctx);
   if (!['staff', 'super_admin'].includes(ctx.user.role)) throw forbidden();
   if (!ctx.user.permissions.includes(perm)) throw forbidden(`هذا الإجراء يتطلب الصلاحية: ${perm}`);
+};
+/** Require that an admin re-entered their credentials recently before a sensitive operation. */
+export const requireFreshAuth = (ctx) => {
+  requireAuth(ctx);
+  const s = ctx.user.session;
+  if (!s) throw forbidden();
+  const at = s.reauthAt ? Date.parse(`${s.reauthAt.replace(' ', 'T')}Z`) : 0;
+  if (Date.now() - at > sessionPolicy().reauthMin * 60e3) {
+    throw err(403, 'هذا إجراء حساس: يرجى تأكيد هويتك مجدداً', 'Sensitive action: please confirm your identity again.', { code: 'REAUTH_REQUIRED' });
+  }
 };
 export const hasPerm = (user, perm) => !!user && user.permissions?.includes(perm);
 

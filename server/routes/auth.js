@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import { q, tx } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
 import { v, parse, phone, password } from '../lib/validate.js';
-import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, audit } from '../lib/auth.js';
+import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, audit, createSession, revokeSessions, trackStream, sessionPolicy } from '../lib/auth.js';
+import { err, needsRehash, burnPasswordCheck, limit } from '../lib/security.js';
+import { consumePhoneTicket } from './otp.js';
+import { logAuth } from '../lib/authlog.js';
 import { saveDataUrl, privatePath } from '../lib/files.js';
 import { subscribe, publish, notify } from '../lib/events.js';
 import { vapidKeys } from '../lib/push.js';
 
-const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff', 'super_admin'] };
+// The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
+const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff'] };
 export const REQUIRED_DOCS = {
   restaurant: ['commercial_registration', 'health_license'],
   supermarket: ['commercial_registration', 'health_license'],
@@ -16,7 +20,7 @@ export const REQUIRED_DOCS = {
 };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
-const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password });
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password });
 function requireTerms(body) {
   if (body?.acceptTerms !== true) throw bad('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
 }
@@ -50,25 +54,57 @@ export function notifyAdmins(title, body, link) {
 }
 
 export function registerAuth(r) {
-  r.post('/api/auth/login', ({ body }) => {
+  r.post('/api/auth/login', ({ body, ip, ua }) => {
     const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)) }, body);
+    limit(`login-phone:${b.phone}`, 10, 15 * 60e3, 'محاولات دخول كثيرة لهذا الرقم، حاول بعد 15 دقيقة', 'Too many sign-in attempts for this number. Try again in 15 minutes.');
     const u = q.get('SELECT * FROM users WHERE phone = ?', b.phone);
-    if (!u || !verifyPassword(b.password, u.password_hash)) throw new HttpError(401, 'رقم الهاتف أو كلمة المرور غير صحيحة');
-    if (!PORTAL_ROLES[b.portal].includes(u.role)) throw forbidden('هذا الحساب غير مخصص لهذه البوابة');
-    if (u.status !== 'active') throw forbidden('تم إيقاف هذا الحساب، تواصل مع الإدارة');
-    const full = loadUser(signToken(u));
-    return { token: signToken(u), user: publicUser(full) };
+    if (!u) burnPasswordCheck(b.password);
+    if (!u || !verifyPassword(b.password, u.password_hash)) {
+      if (u && ['staff', 'super_admin'].includes(u.role)) logAuth(u.id, 'login_failed', { ip, ua });
+      throw err(401, 'رقم الهاتف أو كلمة المرور غير صحيحة', 'Incorrect phone number or password.');
+    }
+    if (!PORTAL_ROLES[b.portal].includes(u.role)) throw err(403, 'هذا الحساب غير مخصص لهذه البوابة', 'This account cannot sign in to this portal.');
+    if (u.status !== 'active') throw err(403, 'تم إيقاف هذا الحساب، تواصل مع الإدارة', 'This account is suspended. Please contact support.');
+    if (needsRehash(u.password_hash)) q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), u.id);
+    if (u.role === 'staff') {
+      const token = createSession(u, { ip, ua });
+      logAuth(u.id, 'login_success', { ip, ua });
+      return { token, user: publicUser(loadUser(token)), session: { idleMin: sessionPolicy().idleMin } };
+    }
+    const token = signToken(u);
+    return { token, user: publicUser(loadUser(token)) };
+  });
+
+  // Re-authentication for sensitive staff operations (password only; the owner uses /api/owner/reauth with MFA).
+  r.post('/api/auth/reauth', requireAuth, ({ user, body, ip, ua }) => {
+    if (user.role !== 'staff' || !user.session) throw forbidden();
+    limit(`reauth:${user.id}`, 5, 15 * 60e3);
+    const b = parse({ password: v.str({ min: 1, max: 72, trim: false }) }, body);
+    const row = q.get('SELECT password_hash FROM users WHERE id = ?', user.id);
+    if (!verifyPassword(b.password, row.password_hash)) { logAuth(user.id, 'reauth_failed', { ip, ua }); throw err(401, 'كلمة المرور غير صحيحة', 'Incorrect password.'); }
+    q.run("UPDATE sessions SET reauth_at = datetime('now') WHERE id = ?", user.session.id);
+    logAuth(user.id, 'reauth', { ip, ua });
+    return { ok: true };
+  });
+
+  r.post('/api/auth/logout', requireAuth, ({ user, ip, ua }) => {
+    if (user.session) { q.run("UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = 'logout' WHERE id = ?", user.session.id); logAuth(user.id, 'logout', { ip, ua }); }
+    return { ok: true };
   });
 
   r.post('/api/auth/register', ({ body }) => {
-    const b = parse({ name: v.str({ min: 2, max: 80 }), phone, password, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }), cityId: v.int({ min: 1 }) }, body);
+    const b = parse({ name: v.str({ min: 2, max: 80 }), phone, password, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }), cityId: v.int({ min: 1 }), phoneVerification: v.str({ max: 100, optional: true }) }, body);
     requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.cityId);
-    const res = q.run("INSERT INTO users(role, name, phone, email, password_hash, city_id) VALUES ('customer',?,?,?,?,?)", b.name, b.phone, b.email || null, hashPassword(b.password), b.cityId);
-    markTerms(Number(res.lastInsertRowid));
-    const u = q.get('SELECT * FROM users WHERE id = ?', Number(res.lastInsertRowid));
-    return { token: signToken(u), user: publicUser(u) };
+    if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw err(409, 'البريد الإلكتروني مستخدم مسبقاً', 'This email is already in use.');
+    return tx(() => {
+      consumePhoneTicket(b.phone, 'customer', b.phoneVerification);
+      const res = q.run("INSERT INTO users(role, name, phone, email, password_hash, city_id, phone_verified_at) VALUES ('customer',?,?,?,?,?, datetime('now'))", b.name, b.phone, b.email || null, hashPassword(b.password), b.cityId);
+      markTerms(Number(res.lastInsertRowid));
+      const u = q.get('SELECT * FROM users WHERE id = ?', Number(res.lastInsertRowid));
+      return { token: signToken(u), user: publicUser(u) };
+    });
   });
 
   r.post('/api/auth/register-merchant', ({ body }) => {
@@ -80,12 +116,14 @@ export function registerAuth(r) {
         description: v.str({ max: 300, optional: true }), contact: v.str({ max: 60, optional: true }),
       }),
       documents: v.arr(docShape, { min: 1, max: 6 }),
+      phoneVerification: v.str({ max: 100, optional: true }),
     }, body);
     requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.store.cityId);
     return tx(() => {
-      const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id) VALUES ('merchant',?,?,?,?)", b.name, b.phone, hashPassword(b.password), b.store.cityId);
+      consumePhoneTicket(b.phone, 'merchant', b.phoneVerification);
+      const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id, phone_verified_at) VALUES ('merchant',?,?,?,?, datetime('now'))", b.name, b.phone, hashPassword(b.password), b.store.cityId);
       const uid = Number(u.lastInsertRowid);
       markTerms(uid);
       const logo = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' }[b.store.vertical];
@@ -105,13 +143,15 @@ export function registerAuth(r) {
       name: v.str({ min: 2, max: 80 }), phone, password, cityId: v.int({ min: 1 }),
       vehicleType: v.oneOf(['motorcycle', 'car', 'bicycle']), plate: v.str({ max: 20, optional: true }),
       idDoc: v.str({ max: 8_000_000 }), licenseDoc: v.str({ max: 8_000_000, optional: true }), photo: v.str({ max: 8_000_000 }),
+      phoneVerification: v.str({ max: 100, optional: true }),
     }, body);
     if (b.vehicleType !== 'bicycle' && (!b.plate || !b.licenseDoc)) throw bad('رقم اللوحة ورخصة القيادة مطلوبان للدراجة النارية والسيارة');
     requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.cityId);
     return tx(() => {
-      const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id) VALUES ('courier',?,?,?,?)", b.name, b.phone, hashPassword(b.password), b.cityId);
+      consumePhoneTicket(b.phone, 'courier', b.phoneVerification);
+      const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id, phone_verified_at) VALUES ('courier',?,?,?,?, datetime('now'))", b.name, b.phone, hashPassword(b.password), b.cityId);
       const uid = Number(u.lastInsertRowid);
       markTerms(uid);
       const idDoc = saveDataUrl(b.idDoc, { visibility: 'private', field: 'idDoc' }).fileName;
@@ -131,17 +171,22 @@ export function registerAuth(r) {
     const b = parse({ name: v.str({ min: 2, max: 80 }), cityId: v.int({ min: 1, optional: true }) }, body);
     if (b.cityId) activeCity(b.cityId);
     q.run('UPDATE users SET name = ?, city_id = COALESCE(?, city_id) WHERE id = ?', b.name, b.cityId, user.id);
-    return { user: publicUser(loadUser(signToken(user))) };
+    return { user: publicUser({ ...user, name: b.name, city_id: b.cityId || user.city_id }) };
   });
 
   r.post('/api/me/password', requireAuth, ({ user, body }) => {
+    if (user.role === 'super_admin') throw forbidden('غيّر كلمة مرور المالك من صفحة الأمان');
     const b = parse({ current: v.str({ min: 1, max: 72, trim: false }), next: password }, body);
+    limit(`pwchange:${user.id}`, 5, 15 * 60e3);
     const row = q.get('SELECT password_hash FROM users WHERE id = ?', user.id);
     if (!verifyPassword(b.current, row.password_hash)) throw bad('كلمة المرور الحالية غير صحيحة');
     if (b.current === b.next) throw bad('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
-    q.run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hashPassword(b.next), user.id);
+    // Bump token_version so every other device is signed out; return a fresh token for this one.
+    q.run('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?', hashPassword(b.next), user.id);
+    if (user.session) revokeSessions(user.id, 'password_changed', { exceptId: user.session.id });
     audit(user, 'user.password_changed', 'user', user.id, {});
-    return { ok: true };
+    const fresh = q.get('SELECT * FROM users WHERE id = ?', user.id);
+    return { ok: true, ...(user.session ? {} : { token: signToken(fresh) }) };
   });
 
   r.get('/api/notifications', requireAuth, ({ user }) => ({
@@ -205,7 +250,7 @@ export function registerAuth(r) {
       const c = q.get("SELECT city_id FROM courier_profiles WHERE user_id = ? AND approval_status = 'approved'", user.id);
       if (c) chans.push(`couriers:${c.city_id}`);
     }
-    if (user.role === 'staff' || user.role === 'super_admin') chans.push('admin');
+    if (user.role === 'staff' || user.role === 'super_admin') { chans.push('admin'); trackStream(user.id, user.session?.id, res); }
     if (user.role === 'customer' && query.orderId) {
       const o = q.get('SELECT id FROM orders WHERE id = ? AND customer_id = ?', Number(query.orderId), user.id);
       if (o) chans.push(`order:${o.id}`);

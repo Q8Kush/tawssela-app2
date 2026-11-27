@@ -35,6 +35,5 @@ export const config = {
   tokenTtlHours: Number(process.env.TOKEN_TTL_HOURS || 24 * 14),
   maxUploadBytes: Number(process.env.MAX_UPLOAD_MB || 5) * 1024 * 1024,
   adminPhone: process.env.ADMIN_PHONE || '0900000000',
-  adminPassword: process.env.ADMIN_PASSWORD || 'Admin@12345',
   timezoneOffsetHours: Number(process.env.TZ_OFFSET_HOURS || 2), // Africa/Khartoum = UTC+2
 };

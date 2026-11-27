@@ -62,7 +62,7 @@ export function media(src, { cls = '', emoji = '🍽️', alt = '' } = {}) {
   const s = String(src || '');
   if (s.startsWith('emoji:')) return html`<div class="media ${cls}"><span class="emoji">${s.slice(6)}</span></div>`;
   if (s.startsWith('grad:')) return html`<div class="media ${cls} grad-${s.slice(5)}"><span class="emoji">${emoji}</span></div>`;
-  if (s) return html`<div class="media ${cls}"><img src="${s}" alt="${alt}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'emoji',textContent:'${esc(emoji)}'}))"></div>`;
+  if (s) return html`<div class="media ${cls}"><img src="${s}" alt="${alt}" loading="lazy" data-fallback="${emoji}"></div>`;
   return html`<div class="media ${cls}"><span class="emoji">${emoji}</span></div>`;
 }
 export const isEmoji = (s) => s && !/^(https?:|\/|data:|emoji:|grad:)/.test(s);
@@ -78,7 +78,21 @@ export function toast(msg, type = '') {
   box.appendChild(t);
   setTimeout(() => t.remove(), type === 'error' ? 5000 : 3200);
 }
-export const errorToast = (e) => toast(e?.message || 'حدث خطأ', 'error');
+export const errorToast = (e) => toast(e?.en ? `${e.message}\n${e.en}` : (e?.message || 'حدث خطأ'), 'error');
+
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img?.tagName === 'IMG' && img.dataset.fallback !== undefined) img.replaceWith(Object.assign(document.createElement('span'), { className: 'emoji', textContent: img.dataset.fallback }));
+}, true);
+// Global delegated handlers instead of inline event attributes (blocked by the Content Security Policy).
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('[data-print],[data-href],[data-back],[data-reload]');
+  if (!el) return;
+  if (el.hasAttribute('data-print')) window.print();
+  else if (el.hasAttribute('data-reload')) location.reload();
+  else if (el.hasAttribute('data-back')) { if (history.length > 1) history.back(); else location.hash = el.dataset.back || '#/'; }
+  else if (el.dataset.href) location.hash = el.dataset.href;
+});
 
 // ---------- Overlays ----------
 const stack = [];

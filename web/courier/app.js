@@ -1,3 +1,4 @@
+import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
 // Courier / Rider app — availability, dispatch requests, step-by-step delivery, wallet & COD settlement view.
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
@@ -251,13 +252,15 @@ function pageRegister() {
   top.classList.add('hidden'); $('#nav').classList.add('hidden');
   mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">انضم كمندوب توصيل</h2><p class="muted small" style="margin-bottom:1rem">املأ بياناتك وارفع المستندات المطلوبة</p>
     <form id="rf"><div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div>
-      <div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}"></div>
+      ${phoneOtpField()}
       <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
       <div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${st.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div>
       ${termsField()}</form>
     ${docsForm()}<p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div>`);
+  const otp = wirePhoneOtp($('#rf'), api, 'courier');
   wireDocs(async (b) => {
     const rf = $('#rf'); if (!rf.reportValidity()) throw new Error('يرجى تعبئة البيانات الأساسية');
+    b.phoneVerification = otp.require();
     if (!b.idDoc || !b.photo) throw new Error('صورة الهوية والصورة الشخصية مطلوبتان');
     b.acceptTerms = !!b.acceptTerms;
     api.setSession(await api.post('/api/auth/register-courier', b));
