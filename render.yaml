@@ -17,7 +17,8 @@ services:
         value: "false"
       - key: ADMIN_PHONE
         value: "0900000000"
-      - key: ADMIN_PASSWORD
+      # One-time secret for the owner setup page (/admin/#/setup). Read it from the Render dashboard, then remove it.
+      - key: OWNER_SETUP_TOKEN
         generateValue: true
       - key: JWT_SECRET
         generateValue: true
