@@ -2,7 +2,7 @@
 import { html, mount, $, fmtDateTime, timeAgo, toast, errorToast, modal, drawer, confirmDialog } from '/shared/ui.js';
 
 const TABS = [
-  ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['employees', '👥', 'الموظفون'], ['tasks', '🗂️', 'المهام'],
+  ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '👥', 'الموظفون'], ['tasks', '🗂️', 'المهام'],
   ['approvals', '✅', 'الموافقات'], ['reports', '📋', 'التقارير'], ['performance', '📈', 'الأداء'], ['comms', '🔁', 'التواصل الداخلي'],
   ['audit', '📜', 'سجل التدقيق'], ['automation', '⚙️', 'قواعد الأتمتة'], ['knowledge', '📚', 'قاعدة المعرفة'], ['system', '🛡️', 'صحة النظام والطوارئ'],
 ];
@@ -14,7 +14,14 @@ const APPR_AR = { pending: 'بانتظار قرارك', executed: 'نُفّذ', 
 const SENDER = (s, emps) => (s === 'owner' ? { name: 'المدير العام', avatar: '👑' } : s === 'system' ? { name: 'النظام', avatar: '⚙️' } : emps[s] || { name: s, avatar: '🤖' });
 const LEVEL_AR = { 1: 'تلقائي', 2: 'يحتاج تحقق', 3: 'موافقة المدير' };
 const pre = 'white-space:pre-line;overflow-wrap:anywhere';
-const RULES_NOTE = html`<div class="alert info small" style="margin-bottom:1rem">⚙️ الموظفون حالياً <b>تنفيذ آلي بقواعد محددة</b> وليس ذكاءً اصطناعياً توليدياً: ينفّذون إجراءات معرّفة مسبقاً على بيانات توصيلة الحقيقية، ولا يدّعون التفكير أو التحقيق المستقل. الذكاء الاصطناعي التوليدي والصوت معطّلان (صفر تكلفة إضافية).</div>`;
+const modeBadge = (m) => { let meta = {}; try { meta = JSON.parse(m.meta || '{}'); } catch { /* ignore */ } if (m.sender === 'owner' || m.sender === 'system') return ''; return meta.mode === 'ai' ? html`<span class="badge blue">🧠 ذكاء اصطناعي${meta.provider ? ` · ${meta.provider}` : ''}</span>` : html`<span class="badge">⚙️ تنفيذ آلي بقواعد</span>`; };
+const bubble = (m, emps) => { const s = SENDER(m.sender, emps); const mine = m.sender === 'owner'; if (m.sender === 'system') return html`<div class="tiny muted" style="text-align:center">— ${m.body} —</div>`;
+  return html`<div style="align-self:${mine ? 'flex-start' : 'flex-end'};max-width:85%;background:${mine ? 'var(--gray-50)' : 'var(--orange-50)'};border-radius:14px;padding:.6rem .8rem">
+  <div class="tiny muted">${s.avatar} ${s.name} · ${fmtDateTime(m.created_at)} ${m.kind === 'plan' ? html`<span class="badge blue">خطة</span>` : ''} ${modeBadge(m)}</div><div class="small" style="${pre};margin-top:.2rem">${m.body}</div></div>`; };
+const noteFor = (llm) => (llm?.enabled
+  ? html`<div class="alert info small" style="margin-bottom:1rem">🧠 الموظفون يعملون بالذكاء الاصطناعي (${(llm.providers || []).map((p) => p.name).join(' ← ')} — باقات مجانية) ويرجعون تلقائياً للتنفيذ بالقواعد لو تعطّل المزوّد. كل إجراء يمر عبر محرك العمليات بصلاحيات كل موظف، والقرارات الحساسة تحتاج موافقتك.</div>`
+  : html`<div class="alert warn small" style="margin-bottom:1rem">⚙️ الذكاء الاصطناعي غير مفعّل الآن، فالموظفون يعملون <b>بالتنفيذ الآلي بالقواعد</b>: ينفّذون الأوامر المعروفة والاجتماعات، ويسجّلون أي طلب حر كمهمة متابعة بدل تجاهله. أضف مفتاح Gemini أو Groq لتفعيل الفهم الكامل.</div>`);
+let RULES_NOTE = '';
 
 export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
   let emps = {};
@@ -29,11 +36,12 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     if (!isGM()) return denied(c);
     try {
       const o = await loadEmps();
+      RULES_NOTE = noteFor(o.llm);
       const body = document.createElement('div');
       mount(c, html`${tabsBar(tab)}${o.controls.readOnly ? html`<div class="alert warn small" style="margin:.8rem 0">👁️ وضع المراقبة فقط مفعّل: الموظفون يقرؤون ويرفعون تقارير، ولا ينفّذون أي إجراء أو اقتراح. غيّره من «صحة النظام والطوارئ».</div>` : ''}<div id="aibody" style="margin-top:1rem"></div>`);
       void body;
       const el = $('#aibody');
-      const pages = { overview, chat, employees, tasks, approvals, reports, performance, comms, audit, automation, knowledge, system };
+      const pages = { overview, chat, meetings, employees, tasks, approvals, reports, performance, comms, audit, automation, knowledge, system };
       await (pages[tab] || overview)(el, o, params);
     } catch (e) { errorToast(e); }
   }
@@ -59,7 +67,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
           <button class="btn btn-dark btn-sm" data-act="daily" style="margin-top:.5rem">📋 اطلب من أحمد تقرير اليوم الآن</button></div>
         <div class="card"><h3>حالة الأتمتة</h3>
           <p class="small">الوضع: ${o.controls.readOnly ? badge('amber', 'مراقبة فقط') : badge('green', 'تنفيذ مسموح ضمن الصلاحيات')} · المحفّزات الآلية: ${o.controls.automation ? badge('green', 'مفعّلة') : badge('', 'متوقفة')} · المالية: ${o.controls.financeSuspended ? badge('red', 'موقوفة') : badge('green', 'تعمل')}</p>
-          <p class="small muted">الذكاء الاصطناعي التوليدي: ${o.llm.enabled ? 'مفعّل' : 'معطّل'} · الصوت: معطّل (مؤجل)</p></div>
+          <p class="small muted">الذكاء الاصطناعي: ${o.llm.enabled ? `مفعّل (${(o.llm.providers || []).map((p) => p.name).join(' ← ')} ← القواعد)` : 'غير مفعّل — القواعد تعمل'} · الصوت: مؤجل</p></div>
       </div>`);
     bind(el, { daily: async () => { try { await api.post('/api/ai/reports/daily'); toast('أحمد بدأ يجهّز التقرير — سيظهر في المحادثة والتقارير', 'success'); router.go('#/ai/chat'); } catch (e) { errorToast(e); } } });
   }
@@ -72,22 +80,69 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       mount(el, html`${RULES_NOTE}
         <div class="chips" style="margin-bottom:.8rem">${o.employees.map((e) => html`<a class="chip ${to === e.key ? 'active' : ''}" href="#/ai/chat?to=${e.key}">${e.avatar} ${e.name}</a>`)}</div>
         <div class="card" style="display:flex;flex-direction:column;gap:.6rem;max-height:60vh;overflow:auto" id="chatlog">
-          ${d.messages.length ? d.messages.map((m) => { const s = SENDER(m.sender, emps); const mine = m.sender === 'owner'; return html`<div style="align-self:${mine ? 'flex-start' : 'flex-end'};max-width:85%;background:${mine ? 'var(--gray-50)' : 'var(--orange-50)'};border-radius:14px;padding:.6rem .8rem">
-            <div class="tiny muted">${s.avatar} ${s.name} · ${fmtDateTime(m.created_at)} ${m.kind === 'plan' ? badge('blue', 'خطة') : m.kind === 'result' ? badge('green', 'نتيجة') : ''} ${m.sender !== 'owner' ? badge('', 'تنفيذ آلي بقواعد') : ''}</div>
-            <div class="small" style="${pre};margin-top:.2rem">${m.body}</div></div>`; }) : html`<p class="muted small" style="${pre}">${d.help}</p>`}
+          ${d.messages.length ? d.messages.map((m) => bubble(m, emps)) : html`<p class="muted small" style="${pre}">${d.help}</p>`}
         </div>
-        <form id="chatf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="1000" placeholder="اكتب أمرك لـ ${emps[to]?.name || 'أحمد'}… مثال: راجع أداء المناديب الأسبوع دا" required><button class="btn btn-primary">إرسال</button></form>
-        <details style="margin-top:.6rem"><summary class="small muted">الأوامر المتاحة</summary><p class="small muted" style="${pre}">${d.help}</p></details>
+        <form id="chatf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="اكتب لـ ${emps[to]?.name || 'أحمد'} أي طلب… مثال: اعمل اجتماع بيني وبينك وخالد" required><button class="btn btn-primary">إرسال</button></form>
+        <details style="margin-top:.6rem"><summary class="small muted">${o.llm.enabled ? 'أوامر القواعد (تُستخدم عند تعطّل الذكاء الاصطناعي)' : 'الأوامر المتاحة'}</summary><p class="small muted" style="${pre}">${d.help}</p></details>
         <p class="tiny muted" style="margin-top:.4rem">المحادثة لا يمكنها الموافقة على أي إجراء حساس — الموافقات من تبويب «الموافقات» فقط.</p>`);
       const log = $('#chatlog'); log.scrollTop = log.scrollHeight;
       $('#chatf').addEventListener('submit', async (e) => {
         e.preventDefault();
         const text = e.target.text.value.trim(); if (!text) return;
         e.target.querySelector('button').disabled = true;
-        try { await api.post('/api/ai/chat', { to, text }); await render(); setTimeout(render, 2500); setTimeout(render, 7000); } catch (er) { errorToast(er); e.target.querySelector('button').disabled = false; }
+        try {
+          await api.post('/api/ai/chat', { to, text });
+          const before = d.messages.length + 1;
+          await render();
+          $('#chatlog')?.insertAdjacentHTML('beforeend', String(html`<div class="tiny muted" id="typing" style="align-self:flex-end">${emps[to]?.avatar} ${emps[to]?.name} بيكتب…</div>`));
+          let n = 0;
+          const poll = setInterval(async () => {
+            if (!location.hash.startsWith('#/ai/chat') || ++n > 45) { clearInterval(poll); return; }
+            const x = await api.get(`/api/ai/chat?to=${to}`).catch(() => null);
+            if (x && x.messages.length > before && x.messages.at(-1).sender !== 'owner' && x.messages.at(-1).kind !== 'plan') { clearInterval(poll); render(); } else if (x && x.messages.length > before) render();
+          }, 2000);
+        } catch (er) { errorToast(er); e.target.querySelector('button').disabled = false; }
       });
     };
     await render();
+  }
+
+  // ---------------- Meetings ----------------
+  async function meetings(el, o) {
+    const id = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('id'));
+    if (id) return meetingRoom(el, id);
+    const d = await api.get('/api/ai/meetings');
+    mount(el, html`${RULES_NOTE}<div class="card" style="margin-bottom:1rem"><h3>اجتماع جديد</h3><form id="mf"><div class="field"><label>الموضوع</label><input class="input" name="topic" required maxlength="160" placeholder="مثال: مراجعة أداء الأسبوع"></div>
+      <div class="field"><label>الحضور (أحمد يدير الاجتماع دائماً)</label><div class="chips" style="flex-wrap:wrap">${o.employees.filter((e) => e.key !== 'ahmed').map((e) => html`<label class="chip"><input type="checkbox" name="p" value="${e.key}" style="margin-inline-end:.3rem">${e.avatar} ${e.name}</label>`)}</div></div>
+      <button class="btn btn-primary">🤝 ابدأ الاجتماع</button></form></div>
+      <h3>الاجتماعات</h3>${d.meetings.length ? d.meetings.map((m) => html`<a class="card flat row between" href="#/ai/meetings?id=${m.id}" style="margin-bottom:.5rem"><span><b>#${m.id} ${m.topic}</b><div class="tiny muted">${m.participants.map((k) => emps[k]?.name).join('، ')} · ${fmtDateTime(m.created_at)}</div></span>${badge(m.status === 'open' ? 'green' : '', m.status === 'open' ? 'جارٍ' : 'مقفول')}</a>`) : html`<p class="muted small">لا توجد اجتماعات بعد. تقدر كمان تطلب من أحمد في المحادثة: «اعمل اجتماع بيني وبينك وخالد».</p>`}`);
+    $('#mf').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const participants = [...e.target.querySelectorAll('input[name=p]:checked')].map((i) => i.value);
+      if (!participants.length) return toast('اختر مشاركاً واحداً على الأقل');
+      try { const r = await api.post('/api/ai/meetings', { topic: e.target.topic.value, participants }); router.go(`#/ai/meetings?id=${r.meeting.id}`); } catch (er) { errorToast(er); }
+    });
+  }
+  async function meetingRoom(el, id) {
+    let count = -1;
+    const render = async () => {
+      if (!location.hash.startsWith('#/ai/meetings')) return false;
+      const d = await api.get(`/api/ai/meetings/${id}`);
+      if (d.messages.length === count) return true;
+      count = d.messages.length;
+      const m = d.meeting;
+      mount(el, html`<a href="#/ai/meetings" class="small">→ كل الاجتماعات</a>
+        <div class="card" style="margin-top:.6rem"><div class="row between" style="flex-wrap:wrap;gap:.5rem"><div><h3 style="margin:0">🤝 ${m.topic}</h3><div class="tiny muted">المدير العام · أحمد · ${m.participants.map((k) => emps[k]?.name).join(' · ')}</div></div>
+          ${m.status === 'open' ? html`<button class="btn btn-sm btn-dark" data-act="close">📝 إنهاء الاجتماع وكتابة المحضر</button>` : badge('', 'مقفول')}</div></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:.6rem;max-height:60vh;overflow:auto;margin-top:.6rem" id="mlog">${d.messages.map((x) => bubble(x, emps))}</div>
+        ${m.status === 'open' ? html`<form id="mmf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="تكلم في الاجتماع… اذكر اسم الزميل لو عاوزه يرد" required><button class="btn btn-primary">إرسال</button></form>` : ''}`);
+      const log = $('#mlog'); log.scrollTop = log.scrollHeight;
+      $('#mmf')?.addEventListener('submit', async (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (!text) return; e.target.querySelector('button').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text }); count = -1; await render(); } catch (er) { errorToast(er); } });
+      bind(el, { close: async () => { if (await confirmDialog({ title: 'إنهاء الاجتماع', message: 'أحمد حيكتب المحضر ويقفل الاجتماع.' })) { await api.post(`/api/ai/meetings/${id}/close`); count = -1; render(); } } });
+      return true;
+    };
+    await render();
+    const poll = setInterval(async () => { if (!(await render().catch(() => true))) clearInterval(poll); }, 2500);
   }
 
   // ---------------- Employees ----------------
@@ -301,13 +356,16 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       <div class="grid grid-2 stack-sm" style="margin-top:1rem">
         <div class="card"><h3>صحة النظام</h3><div class="sum-row"><span>آخر عملية مسجلة</span><span>${o.health.lastActivityAt ? timeAgo(o.health.lastActivityAt) : '—'}</span></div><div class="sum-row"><span>مهام فاشلة (بحاجة مراجعة)</span><a href="#/ai/tasks?status=failed" class="num">${o.health.deadLetters}</a></div>
           <div class="sum-row"><span>حجم قاعدة البيانات</span><span class="num">${mb} MB / 500 MB</span></div><div class="sum-row"><span>حذف سجلات المكتب الأقدم من</span><span>90 يوماً</span></div></div>
-        <div class="card"><h3>التكامل والتكلفة</h3><div class="sum-row"><span>الذكاء الاصطناعي التوليدي</span><span>${o.llm.enabled ? badge('green', 'مفعّل') : badge('', 'معطّل')}</span></div>
-          <div class="sum-row"><span>المزوّد</span><span>${o.llm.provider || 'لا يوجد'}</span></div><div class="sum-row"><span>استهلاك اليوم</span><span class="num">${o.llm.today.tokens} / ${o.llm.today.cap || 0}</span></div>
-          <div class="sum-row"><span>الصوت</span><span>${badge('', 'مؤجل — معطّل')}</span></div><p class="tiny muted" style="margin-top:.4rem">لا يُفعَّل أي مزوّد مدفوع أو تجربة مجانية بدون موافقتك. الربط مستقبلاً يدعم أي واجهة متوافقة مع OpenAI (ومنها Ollama على خادم يعمل دائماً) مع حدود استخدام يومية وشهرية إلزامية.</p></div></div>`);
+        <div class="card"><h3>التكامل والتكلفة</h3><div class="sum-row"><span>الذكاء الاصطناعي</span><span>${o.llm.enabled ? badge('green', 'مفعّل') : badge('', o.llm.configured ? 'موقوف من المدير' : 'لا يوجد مفتاح')}</span></div>
+          ${(o.llm.providers || []).map((p, i) => html`<div class="sum-row"><span>${i + 1}. ${p.name} <span class="tiny muted">${p.model || 'يُختار تلقائياً'}</span></span><span>${p.cooling ? badge('amber', 'متوقف مؤقتاً — يُستخدم التالي') : p.lastOkAt ? badge('green', 'يعمل') : badge('', 'لم يُستخدم بعد')}</span></div>`)}
+          <div class="sum-row"><span>${(o.llm.providers || []).length + 1}. التنفيذ بالقواعد</span><span>${badge('green', 'احتياطي دائم')}</span></div>
+          ${o.llm.configured ? html`<button class="btn btn-sm ${o.llm.enabled ? 'btn-outline' : 'btn-primary'}" data-llm="${o.llm.enabled ? '0' : '1'}" style="margin:.4rem 0">${o.llm.enabled ? 'إيقاف الذكاء الاصطناعي' : 'تشغيل الذكاء الاصطناعي'}</button>` : ''}<div class="sum-row"><span>استهلاك اليوم</span><span class="num">${o.llm.today.tokens} / ${o.llm.today.cap || 0}</span></div>
+          <div class="sum-row"><span>الصوت</span><span>${badge('', 'مؤجل — معطّل')}</span></div><p class="tiny muted" style="margin-top:.4rem">باقات مجانية فقط (بدون بطاقة)، ولا يُفعَّل أي مزوّد مدفوع بدون موافقتك. حدود الاستخدام اليومية والشهرية مفروضة، ولا تُرسل أرقام هواتف كاملة أو مستندات للنموذج.</p></div></div>`);
     el.querySelectorAll('[data-em]').forEach((b) => b.addEventListener('click', async () => {
       if (b.dataset.em === 'cancel_pending' && !(await confirmDialog({ title: 'إلغاء المهام', message: 'سيتم إلغاء كل المهام التي لم تُنفّذ بعد.', danger: true }))) return;
       try { const r = await api.post('/api/ai/emergency', { action: b.dataset.em }); toast(r.cancelled !== undefined ? `أُلغيت ${r.cancelled} مهمة` : 'تم التفعيل', 'success'); router.run(); } catch (e) { errorToast(e); }
     }));
+    el.querySelector('[data-llm]')?.addEventListener('click', async (e) => { try { await api.post('/api/ai/llm', { enabled: e.target.dataset.llm === '1' }); router.run(); } catch (er) { errorToast(er); } });
     el.querySelectorAll('[data-c]').forEach((i) => i.addEventListener('change', async () => {
       try { await api.put('/api/ai/controls', { [i.dataset.c]: i.checked }); toast('تم الحفظ', 'success'); router.run(); } catch (e) { errorToast(e); i.checked = !i.checked; }
     }));

@@ -20,7 +20,33 @@ export const INTENTS = [
   { key: 'marketing', who: 'lian', ar: 'التسويق والنمو', re: /(تسويق|التسويق|حمله|حملات|نمو|العروض|اكواد الخصم|عملاء جدد)/, kind: 'lian.growth_report', refs: (t) => ({ days: periodDays(t, 30) }) },
   { key: 'audit', who: 'youssef', ar: 'تدقيق عمليات الموظفين', re: /((تدقيق|سجل|مراجعه).{0,15}(الموظفين|العمليات|التنفيذ))/, kind: 'youssef.audit_period', refs: (t) => ({ hours: periodDays(t, 1) * 24 }) },
 ];
+export const OVERVIEW_KIND = { khalid: 'khalid.performance', noura: 'noura.pending_overview', omar: 'omar.open_disputes', maryam: 'maryam.finance_report', sarah: 'sarah.complaints_summary', youssef: 'youssef.audit_period', lian: 'lian.growth_report' };
 const REVIEW_RE = /(يوسف.{0,25}(يراجع|راجع|يدقق|تدقيق))|((راجع|يراجع|دقق).{0,10}(النتائج|النتايج|الشغل))/;
+
+const GREET_RE = /^(\s*(السلام عليكم|سلام|مرحبا|اهلا|اهلين|صباح الخير|مساء الخير|صباحك|مساك|كيفك|كيف الحال|كيف حالك|ازيك|ازيكم|عامل شنو|يا هلا)[\s،,!.]*)+$/;
+const THANKS_RE = /(شكرا|مشكور|تسلم|يعطيك العافيه|جزاك الله)/;
+const WHO_RE = /(منو انت|من انت|انت منو|شنو شغلك|بتعمل شنو|تقدر تعمل شنو|شنو بتقدر|مهامك|عرفني بنفسك|الفريق منو|منو الفريق)/;
+const MEETING_RE = /(اجتماع|اجتمع|نجتمع|ميتنق|ميتنج|meeting|جلسه نقاش|نقعد مع)/;
+const ALL_RE = /(الكل|كل الفريق|كل الموظفين|جميع|الجميع|كلكم|كل الناس)/;
+export function namedEmployees(text) {
+  const t = arNorm(text);
+  return Object.keys(EMPLOYEES).filter((k) => k !== 'ahmed' && new RegExp(`(^|[^\\p{L}])(و|ل|ب)?${arNorm(EMPLOYEES[k].name)}([^\\p{L}]|$)`, 'u').test(t));
+}
+export function smallTalk(text) {
+  const t = arNorm(text).trim();
+  if (GREET_RE.test(t)) return 'greet';
+  if (WHO_RE.test(t)) return 'who';
+  if (THANKS_RE.test(t) && t.length < 40) return 'thanks';
+  return null;
+}
+export function meetingRequest(text) {
+  const t = arNorm(text);
+  if (!MEETING_RE.test(t)) return null;
+  const named = namedEmployees(text);
+  const participants = named.length && !ALL_RE.test(t) ? named : Object.keys(EMPLOYEES).filter((k) => k !== 'ahmed');
+  const about = /(?:عن|حول|بخصوص|بشان|بشأن|لمناقشه|لمناقشة)\s+(.{3,140})$/.exec(String(text).replace(/\s+/g, ' '));
+  return { participants, topic: about ? about[1].replace(/[.؟?!]+$/, '') : `اجتماع عام مع ${participants.map((k) => EMPLOYEES[k].name).join(' و')}` };
+}
 
 export function parseCommand(text, onlyEmployee = null) {
   const t = arNorm(text).replace(/[،,.!؟?]/g, ' ');
@@ -36,13 +62,34 @@ export function parseCommand(text, onlyEmployee = null) {
 export function helpText(onlyEmployee = null) {
   const items = INTENTS.filter((i) => !onlyEmployee || i.who === onlyEmployee);
   if (!items.length) return 'المهام المتاحة لهذا الموظف تُسند من شاشة «إسناد مهمة».';
-  return `أقدر أنفّذ الأوامر دي (بأي صياغة قريبة):\n${items.map((i) => `• ${i.ar} — ${EMPLOYEES[i.who].name}`).join('\n')}\nمثال: «أحمد، راجع أداء المناديب الأسبوع دا» أو «خلي عمر يراجع النزاعات المفتوحة، واطلب من يوسف يراجع النتائج».`;
+  return `بدون الذكاء الاصطناعي أقدر أنفّذ الأوامر دي (بأي صياغة قريبة)، زائد الاجتماعات والسؤال عن أي زميل بالاسم:\n${items.map((i) => `• ${i.ar} — ${EMPLOYEES[i.who].name}`).join('\n')}\nمثال: «أحمد، راجع أداء المناديب الأسبوع دا» أو «خلي عمر يراجع النزاعات المفتوحة، واطلب من يوسف يراجع النتائج».`;
 }
 
 const finished = (c) => ['completed', 'failed', 'escalated', 'cancelled', 'waiting_approval'].includes(c.status);
 const STATUS_WORD = { completed: '✅', escalated: '⚠️ مُصعّد', failed: '❌ فشل', cancelled: 'ملغاة', waiting_approval: '⏳ بانتظار موافقتك' };
 
 export const AHMED_PLAYBOOKS = {
+  // Rules fallback for a chat turn (used when no AI provider answered, or to recover an interrupted AI turn).
+  'agent.chat': {
+    title: (r) => `محادثة: ${String(r.text || '').slice(0, 60)}`,
+    run(task, ctx) {
+      if (task.assignee === 'ahmed') return AHMED_PLAYBOOKS['ahmed.command'].run(task, ctx);
+      const who = task.assignee;
+      const { text, thread } = task.refs;
+      const talk = smallTalk(text || '');
+      if (talk) {
+        const reply = talk === 'thanks' ? 'العفو يا مدير.' : `مرحب يا مدير، أنا ${EMPLOYEES[who].name} — ${EMPLOYEES[who].title}. ${EMPLOYEES[who].scope}`;
+        ctx.say(reply, 'text', 'owner', thread);
+        return { done: { summary: reply, posted: true } };
+      }
+      const { intents } = parseCommand(text || '', who);
+      const list = intents.length ? intents : [{ who, ar: `ملخص ${EMPLOYEES[who].name}`, kind: OVERVIEW_KIND[who], args: {} }];
+      const ids = list.filter((i) => i.kind).map((i) => ctx.spawnRoot(who, i.kind, { ...i.args, thread }, i.ar));
+      const reply = intents.length ? `حاضر يا مدير، بديت في: ${list.map((i) => i.ar).join('، ')}.` : `يا مدير، الطلب دا محتاج الذكاء الاصطناعي وهو غير متاح الآن، فسجلته وبرسل ليك ملخص قسمي الحالي من البيانات.`;
+      ctx.say(`${reply} (مهمة ${ids.map((i) => `#${i}`).join('، ')})`, 'plan', 'owner', thread);
+      return { done: { summary: reply, posted: true } };
+    },
+  },
   // A command from the owner, either to Ahmed (orchestrated) or directly to one employee.
   'ahmed.command': {
     title: (r) => `أمر المدير: ${String(r.text || '').slice(0, 60)}`,
@@ -51,11 +98,33 @@ export const AHMED_PLAYBOOKS = {
       const kids = ctx.children();
       const stage = task.refs.stage || 'plan';
       if (stage === 'plan') {
-        const { intents, review } = parseCommand(text);
-        if (!intents.length) {
-          const reply = `ما فهمت المطلوب بالضبط، فما نفّذت أي حاجة.\n${helpText()}`;
+        const talk = smallTalk(text);
+        if (talk) {
+          const brief = ctx.briefing();
+          const reply = talk === 'who'
+            ? `أنا أحمد، المدير التنفيذي للمكتب الإلكتروني. بستلم أوامرك، بوزّعها على الفريق، بتابع التنفيذ وبراجع النتائج قبل ما أرفعها ليك. الفريق:\n${Object.entries(EMPLOYEES).filter(([k]) => k !== 'ahmed').map(([, e]) => `• ${e.name} — ${e.title}`).join('\n')}\n\n${helpText()}`
+            : talk === 'thanks' ? 'العفو يا مدير، تحت أمرك في أي وقت.' : `وعليكم السلام ومرحب يا مدير 🌷 دا الوضع الآن:\n${brief}`;
           ctx.say(reply, 'text', 'owner', thread);
-          return { done: { summary: reply, understood: false, posted: true } };
+          return { done: { summary: reply, posted: true } };
+        }
+        const meet = meetingRequest(text);
+        if (meet) {
+          const m = ctx.startMeeting(meet.topic, meet.participants);
+          const reply = `تمام يا مدير، بديت الاجتماع رقم ${m.id} مع ${meet.participants.map((k) => EMPLOYEES[k].name).join('، ')}. ادخل تبويب «الاجتماعات» عشان تتابع وتشارك — كل زميل حيعرض ملخص قسمه.`;
+          ctx.say(reply, 'plan', 'owner', thread);
+          return { done: { summary: reply, posted: true, meetingId: m.id } };
+        }
+        let { intents, review } = parseCommand(text);
+        if (!intents.length) {
+          const named = namedEmployees(text);
+          intents = named.map((k) => ({ who: k, ar: `ملخص ${EMPLOYEES[k].name}`, kind: OVERVIEW_KIND[k], args: {} })).filter((i) => i.kind);
+        }
+        if (!intents.length) {
+          // Not matched by any rule: never drop the request — record it for follow-up and give the current picture.
+          const followId = ctx.followUp(text);
+          const reply = `يا مدير، سجلت طلبك «${String(text).slice(0, 120)}» كمهمة متابعة رقم #${followId} عشان ما يضيع، وحتشوفه في «المهام المُصعّدة». الطلبات الحرة دي محتاجة الذكاء الاصطناعي، وهو غير متاح في اللحظة دي (بيرجع تلقائياً أول ما يتوفر مزوّد).\nفي الأثناء، دا آخر وضع:\n${ctx.briefing()}\n\n${helpText()}`;
+          ctx.say(reply, 'text', 'owner', thread);
+          return { done: { summary: reply, posted: true, followUp: followId } };
         }
         const plan = [];
         for (const it of intents) {

@@ -138,8 +138,13 @@ Tawseela with **zero additional cost**:
   A fresh install starts in monitoring mode with automatic triggers off (staged rollout).
 - **Triggers** (idempotent): new courier / store application, new complaint, finance scan every 6 h, daily report 23:30
   Khartoum. Retries with backoff, dead-letter to the owner, lease recovery, 90-day log retention (fits the 500 MB volume).
-- **Generative AI: disabled.** `server/ai/llm.js` accepts any OpenAI-compatible endpoint (paid or self-hosted, e.g. Ollama
-  on an always-on server) only when `AI_BASE_URL`, `AI_MODEL`, `AI_DAILY_TOKEN_CAP`, `AI_MONTHLY_TOKEN_CAP` are set **and**
-  the owner switches it on; usage is metered and capped. Voice is deferred and disabled.
+- **Generative AI (free tiers, with failover):** `server/ai/llm.js` chains `GEMINI_API_KEY` → `GROQ_API_KEY` → optional
+  `AI_BASE_URL`/`AI_MODEL` (e.g. self-hosted Ollama) → rules engine. Models are auto-selected from each provider's live list
+  (override with `GEMINI_MODEL` / `GROQ_MODEL`); rate-limited providers cool down and the next takes over; usage is metered
+  and capped (`AI_DAILY_TOKEN_CAP`, `AI_MONTHLY_TOKEN_CAP`). `server/ai/agent.js` runs real conversations where the model can
+  only call the employee's allowlisted engine tools plus delegate / consult a colleague / start a meeting. A provider
+  self-test is logged at startup. Voice is deferred and disabled.
+- **Meetings** (`server/ai/meetings.js`): owner + Ahmed + chosen employees in one room; each speaks from their own data,
+  named participants answer, Ahmed writes the minutes on close.
 - Also added: customer complaints (`/customer/#/complaints`), payment-receipt upload on orders (store still confirms),
   admin complaints page (`/admin/#/complaints`).

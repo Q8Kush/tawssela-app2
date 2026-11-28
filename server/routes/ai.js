@@ -10,16 +10,36 @@ import { ALL_PLAYBOOKS, tick } from '../ai/worker.js';
 import { parseCommand, helpText } from '../ai/ahmed.js';
 import { employee, setEmployeeTools, controls, setControls, createTask, getTask, setTaskStatus, postMessage, decideApproval, cancelOpenTasks,
   performance, liveState, STATE_AR, TASK_STATUS_AR, APPROVAL_ACTION_AR, ensureEmployees } from '../ai/engine.js';
-import { usage as llmUsage, setLlmEnabled } from '../ai/llm.js';
+import { usage as llmUsage, setLlmEnabled, llmEnabled } from '../ai/llm.js';
+import { runAgent } from '../ai/agent.js';
+import { startMeeting, meetingMessage, closeMeeting, getMeeting, settle as settleMeeting } from '../ai/meetings.js';
+
+// One conversational turn: AI first (provider chain), rules engine if no provider answers. Turns of one thread run in order.
+const turnQueues = new Map();
+export function chatTurn(to, text, thread) {
+  const run = async () => {
+    if (llmEnabled()) {
+      try { const r = await runAgent({ employeeKey: to, thread, prompt: text }); return { mode: 'ai', provider: r.provider, taskId: r.taskId }; } catch (e) {
+        postMessage({ thread, sender: 'system', kind: 'system', body: `تعذّر الوصول لمزوّدي الذكاء الاصطناعي (${String(e.message).slice(0, 120)}) — تم التحويل للتنفيذ بالقواعد.` });
+      }
+    }
+    const id = createTask({ title: ALL_PLAYBOOKS['agent.chat'].title({ text }), assignee: to, requestedBy: 'owner', kind: 'agent.chat', refs: { text, thread }, priority: 'high', source: 'chat' });
+    for (let i = 0; i < 10; i++) if (!tick(10)) break;
+    return { mode: 'rules', taskId: id };
+  };
+  const p = (turnQueues.get(thread) || Promise.resolve()).then(run, run);
+  turnQueues.set(thread, p.catch(() => {}));
+  return p;
+}
 
 const owner = requireRole('super_admin');
 const J = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const toHttp = (e) => { if (e instanceof HttpError) return e; if (e.status) return new HttpError(e.status, e.ar || e.message); return e; };
 const asHttp = (fn) => (ctx) => {
-  try { return fn(ctx); } catch (e) {
-    if (e instanceof HttpError) throw e;
-    if (e.status) throw new HttpError(e.status, e.ar || e.message);
-    throw e;
-  }
+  try {
+    const r = fn(ctx);
+    return r && typeof r.then === 'function' ? r.catch((e) => { throw toHttp(e); }) : r;
+  } catch (e) { throw toHttp(e); }
 };
 const toolInfo = (t) => ({ name: t, ar: TOOLS[t].ar, level: TOOLS[t].level, write: !!TOOLS[t].write, finance: !!TOOLS[t].finance });
 const kindsFor = (key) => Object.entries(ALL_PLAYBOOKS).filter(([k]) => k.startsWith(`${key}.`) && k !== 'ahmed.command').map(([k, pb]) => ({ kind: k, title: pb.title({}) }));
@@ -164,32 +184,48 @@ export function registerAi(r) {
     const to = EMPLOYEES[query.to] ? query.to : 'ahmed';
     return { to, mode: 'rules', help: helpText(to === 'ahmed' ? null : to), messages: q.all('SELECT * FROM ai_messages WHERE thread = ? ORDER BY id DESC LIMIT 100', `chat:${to}`).reverse() };
   });
-  r.post('/api/ai/chat', owner, asHttp(({ user, body }) => {
-    const b = parse({ to: v.oneOf(EMPLOYEE_KEYS), text: v.str({ min: 2, max: 1000 }) }, body);
+  r.post('/api/ai/chat', owner, asHttp(async ({ user, body, query }) => {
+    const b = parse({ to: v.oneOf(EMPLOYEE_KEYS), text: v.str({ min: 1, max: 2000 }) }, body);
     const thread = `chat:${b.to}`;
+    if (employee(b.to).status !== 'active') throw bad(`${EMPLOYEES[b.to].name} موقوف حالياً — فعّله من صفحة الموظف`);
     postMessage({ thread, sender: 'owner', recipient: b.to, kind: 'text', body: b.text });
     audit(user, 'ai.chat', 'ai', null, { to: b.to, text: b.text.slice(0, 200) });
-    if (b.to === 'ahmed') {
-      const id = createTask({ title: ALL_PLAYBOOKS['ahmed.command'].title({ text: b.text }), assignee: 'ahmed', requestedBy: 'owner', kind: 'ahmed.command', refs: { text: b.text, thread }, priority: 'high', source: 'chat' });
-      tick(3);
-      return { thread, taskId: id };
-    }
-    // Direct to one employee: run the matching duties of that employee only.
-    const { intents } = parseCommand(b.text, b.to);
-    if (!intents.length) {
-      postMessage({ thread, sender: b.to, recipient: 'owner', kind: 'text', body: `ما فهمت المطلوب، فما نفّذت أي حاجة.\n${helpText(b.to)}` });
-      return { thread, taskIds: [] };
-    }
-    const ids = intents.map((it) => createTask({ title: it.ar, assignee: b.to, requestedBy: 'owner', kind: it.kind, refs: { ...it.args, thread }, priority: 'high', source: 'chat' }));
-    postMessage({ thread, sender: b.to, recipient: 'owner', kind: 'plan', body: `حاضر يا مدير، بديت في: ${intents.map((i) => i.ar).join('، ')} (مهمة ${ids.map((i) => `#${i}`).join('، ')}).` });
-    tick(3);
-    return { thread, taskIds: ids };
+    const p = chatTurn(b.to, b.text, thread);
+    if (query.wait === '1') { const r = await p; return { thread, ...r }; }
+    return { thread, mode: llmEnabled() ? 'ai' : 'rules', pending: true };
   }));
   r.get('/api/ai/messages', owner, ({ query }) => {
     const where = ["thread LIKE 'task:%'"], p = [];
     if (query.employee) { where.push('(sender = ? OR recipient = ?)'); p.push(query.employee, query.employee); }
     return { messages: q.all(`SELECT * FROM ai_messages WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 150`, ...p) };
   });
+
+  // ---------- Meetings ----------
+  r.get('/api/ai/meetings', owner, () => ({ meetings: q.all('SELECT * FROM ai_meetings ORDER BY id DESC LIMIT 50').map((m) => ({ ...m, participants: J(m.participants, []) })) }));
+  r.post('/api/ai/meetings', owner, asHttp(async ({ user, body, query }) => {
+    const b = parse({ topic: v.str({ min: 2, max: 160 }), participants: v.arr(v.oneOf(EMPLOYEE_KEYS.filter((k) => k !== 'ahmed')), { min: 1, max: 7 }) }, body);
+    const m = startMeeting({ topic: b.topic, participants: b.participants, by: 'owner' });
+    audit(user, 'ai.meeting_started', 'ai_meeting', m.id, { participants: b.participants });
+    if (query.wait === '1') await settleMeeting(m.id);
+    return { meeting: m };
+  }));
+  r.get('/api/ai/meetings/:id', owner, ({ params }) => {
+    const m = getMeeting(Number(params.id));
+    if (!m) throw notFound('الاجتماع غير موجود');
+    return { meeting: m, messages: q.all('SELECT * FROM ai_messages WHERE thread = ? ORDER BY id LIMIT 500', `meeting:${m.id}`) };
+  });
+  r.post('/api/ai/meetings/:id/message', owner, asHttp(async ({ params, body, query }) => {
+    const b = parse({ text: v.str({ min: 1, max: 2000 }) }, body);
+    const p = meetingMessage(Number(params.id), b.text);
+    if (query.wait === '1') await p;
+    return { ok: true };
+  }));
+  r.post('/api/ai/meetings/:id/close', owner, asHttp(async ({ user, params, query }) => {
+    const p = closeMeeting(Number(params.id));
+    audit(user, 'ai.meeting_closed', 'ai_meeting', Number(params.id), {});
+    if (query.wait === '1') await p;
+    return { ok: true };
+  }));
 
   // ---------- Approvals ----------
   r.get('/api/ai/approvals', owner, ({ query }) => ({

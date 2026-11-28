@@ -689,6 +689,17 @@ CREATE TABLE IF NOT EXISTS ai_feedback (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS ai_meetings (
+  id INTEGER PRIMARY KEY,
+  topic TEXT NOT NULL,
+  participants TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  summary TEXT,
+  created_by TEXT NOT NULL DEFAULT 'owner',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+
 `;
 
 /** Additive migrations for databases created by earlier versions. */

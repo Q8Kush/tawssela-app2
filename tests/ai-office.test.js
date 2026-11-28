@@ -57,7 +57,7 @@ test('only the owner can reach the AI Office; staff and customers are refused', 
   const o = await ok(api('GET', '/api/ai/overview', { token: owner }));
   assert.equal(o.employees.length, 8);
   assert.equal(o.mode, 'rules');
-  assert.equal(o.llm.enabled, false, 'generative AI is off by default (zero cost)');
+  assert.equal(o.llm.enabled, false, 'no provider configured in tests');
   assert.equal(o.health.voice, 'disabled');
   for (const e of o.employees) assert.equal(e.performance.tasks.received, 0, 'no invented statistics');
 });
@@ -194,7 +194,7 @@ test('payment receipt upload: own orders only, store and admins can view it, pay
   assert.equal(q.get('SELECT payment_status FROM orders WHERE id = ?', o.id).payment_status, 'pending', 'only the store confirms payment');
 });
 
-test('Ahmed: Sudanese commands become real delegated tasks, verified and consolidated; unknown commands are not guessed', async () => {
+test('rules fallback (no AI provider): Sudanese commands become delegated, verified tasks; free requests are never dropped', async () => {
   const p = parseCommand('أحمد، خلي عمر يراجع النزاعات المفتوحة، واطلب من يوسف يراجع النتائج');
   assert.deepEqual(p.intents.map((i) => i.who), ['omar']);
   assert.equal(p.review, true);
@@ -202,31 +202,129 @@ test('Ahmed: Sudanese commands become real delegated tasks, verified and consoli
   assert.deepEqual(parseCommand('شوف طلبات انضمام المنشآت الجديدة').intents.map((i) => i.who), ['noura']);
   assert.deepEqual(parseCommand('جهز لي تقرير عن المشاكل المالية').intents.map((i) => i.who), ['maryam']);
 
-  const r = await ok(api('POST', '/api/ai/chat', { token: owner, body: { to: 'ahmed', text: 'أحمد، راجع أداء المناديب الأسبوع دا، واطلب من يوسف يراجع النتائج' } }));
+  const r = await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'أحمد، راجع أداء المناديب الأسبوع دا، واطلب من يوسف يراجع النتائج' } }));
+  assert.equal(r.mode, 'rules');
   drain();
   const t = q.get('SELECT * FROM ai_tasks WHERE id = ?', r.taskId);
   assert.equal(t.status, 'completed', t.error || '');
   const kids = q.all('SELECT * FROM ai_tasks WHERE parent_id = ?', t.id);
   assert.ok(kids.some((k) => k.assignee === 'khalid') && kids.some((k) => k.assignee === 'youssef'));
   const chat = await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }));
-  const last = chat.messages.at(-1);
-  assert.equal(last.sender, 'ahmed');
-  assert.match(last.body, /يا مدير/);
-  assert.ok(chat.messages.some((m) => m.kind === 'plan'));
+  assert.equal(chat.messages.at(-1).sender, 'ahmed');
+  assert.match(chat.messages.at(-1).body, /يا مدير/);
 
-  const before = q.get('SELECT COUNT(*) AS n FROM ai_tasks').n;
-  const u = await ok(api('POST', '/api/ai/chat', { token: owner, body: { to: 'ahmed', text: 'احجز لي تذكرة طيران' } }));
-  drain();
-  assert.equal(q.get('SELECT COUNT(*) AS n FROM ai_tasks WHERE parent_id = ?', u.taskId).n, 0);
-  assert.equal(q.get('SELECT COUNT(*) AS n FROM ai_tasks').n, before + 1);
+  // Free request with no matching rule: recorded as a follow-up + current briefing, never "didn't understand".
+  await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'عاوز خطة توسع لمدينة بورتسودان' } }));
   const ch2 = await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }));
-  assert.match(ch2.messages.at(-1).body, /ما فهمت/);
-
-  const d = await ok(api('POST', '/api/ai/chat', { token: owner, body: { to: 'maryam', text: 'جهزي التقرير المالي لليوم' } }));
+  const last = ch2.messages.at(-1).body;
+  assert.doesNotMatch(last, /ما فهمت/);
+  assert.match(last, /مهمة متابعة/);
+  assert.ok(q.get("SELECT 1 FROM ai_tasks WHERE refs LIKE '%ahmed.followup%' AND status = 'escalated'"));
+  // Greetings and identity.
+  await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'السلام عليكم' } }));
+  assert.match((await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }))).messages.at(-1).body, /وعليكم السلام/);
+  // Meeting request in rules mode starts a real meeting with the named employee.
+  await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'عاوزك تعمل اجتماع بيني وبينك وخالد' } }));
+  const meet = q.get('SELECT * FROM ai_meetings ORDER BY id DESC LIMIT 1');
+  assert.deepEqual(JSON.parse(meet.participants), ['khalid']);
+  const { settle } = await import('../server/ai/meetings.js');
+  await settle(meet.id);
+  const mm = await ok(api('GET', `/api/ai/meetings/${meet.id}`, { token: owner }));
+  assert.ok(mm.messages.some((m) => m.sender === 'khalid'), 'Khalid spoke from his data');
+  assert.ok(mm.messages.some((m) => m.sender === 'ahmed' && /ملخص/.test(m.body)));
+  // Direct chat with an employee.
+  const d = await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'maryam', text: 'جهزي التقرير المالي لليوم' } }));
   drain();
-  assert.equal(d.taskIds.length, 1);
-  const mc = await ok(api('GET', '/api/ai/chat?to=maryam', { token: owner }));
-  assert.match(mc.messages.at(-1).body, /القيود المسجلة/);
+  assert.equal(d.mode, 'rules');
+  assert.match((await ok(api('GET', '/api/ai/chat?to=maryam', { token: owner }))).messages.at(-1).body, /القيود المسجلة/);
+});
+
+test('AI mode: real conversation with tool use through the engine; Gemini rate-limited → Groq takes over; all down → rules', async () => {
+  process.env.GEMINI_API_KEY = 'test-gemini'; process.env.GROQ_API_KEY = 'test-groq';
+  L.resetLlmState();
+  const seen = [];
+  let geminiDown = true, groqDown = false;
+  L.setLlmTransport(async (p, body, path) => {
+    if (path === '/models') return { data: p.id === 'gemini' ? [{ id: 'models/gemini-3.5-flash' }, { id: 'models/gemini-3.5-flash-image' }, { id: 'models/gemini-3.0-flash' }] : [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }] };
+    seen.push(`${p.id}:${body.model}`);
+    if (p.id === 'gemini' && geminiDown) throw Object.assign(new Error('gemini 429'), { httpStatus: 429 });
+    if (p.id === 'groq' && groqDown) throw Object.assign(new Error('groq 503'), { httpStatus: 503 });
+    const last = body.messages.at(-1);
+    if (last.role === 'user') {
+      // First step: the model decides to call a real tool (and tries one it does not have).
+      return { choices: [{ message: { content: '', tool_calls: [
+        { id: 'c1', type: 'function', function: { name: 'couriers__pending', arguments: '{}' } },
+        { id: 'c2', type: 'function', function: { name: 'finance__summary', arguments: '{}' } },
+      ] } }], usage: { prompt_tokens: 500, completion_tokens: 30 } };
+    }
+    const toolOut = body.messages.filter((m) => m.role === 'tool');
+    const pending = JSON.parse(toolOut[0].content);
+    const refused = JSON.parse(toolOut[1].content);
+    return { choices: [{ message: { content: `يا مدير، عندنا ${pending.couriers.length} طلب مندوب معلّق. (المالية: ${refused.refused})` } }], usage: { prompt_tokens: 700, completion_tokens: 40 } };
+  });
+  try {
+    const r = await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'khalid', text: 'كم طلب مندوب عندنا وشنو وضع الحسابات؟' } }));
+    assert.equal(r.mode, 'ai');
+    assert.equal(r.provider, 'Groq', 'failover to Groq after Gemini 429');
+    assert.ok(seen.includes('gemini:gemini-3.5-flash'), `picked newest flash model: ${seen}`);
+    assert.ok(seen.includes('groq:llama-3.3-70b-versatile'));
+    const msgs = (await ok(api('GET', '/api/ai/chat?to=khalid', { token: owner }))).messages;
+    const ans = msgs.at(-1);
+    const realPending = q.get("SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status = 'pending'").n;
+    assert.match(ans.body, new RegExp(`عندنا ${realPending} طلب`), 'answer built from the real tool result');
+    assert.match(ans.body, /denied/, 'tool outside Khalid\'s permissions was refused by the engine');
+    assert.equal(JSON.parse(ans.meta).mode, 'ai');
+    assert.ok(q.get("SELECT 1 FROM ai_tool_calls WHERE employee = 'khalid' AND tool = 'finance.summary' AND status = 'denied'"));
+    const u = await ok(api('GET', '/api/ai/overview', { token: owner }));
+    assert.equal(u.llm.enabled, true);
+    assert.ok(u.llm.providers.find((x) => x.id === 'gemini').cooling, 'Gemini cooled down');
+
+    // Everything down → the same message is answered by the rules engine.
+    groqDown = true; L.resetLlmState(); geminiDown = true;
+    const f = await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'راجع طلبات انضمام المنشآت' } }));
+    assert.equal(f.mode, 'rules');
+    drain();
+    const ch = (await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }))).messages;
+    assert.ok(ch.some((m) => m.sender === 'system' && /التحويل للتنفيذ بالقواعد/.test(m.body)));
+    assert.equal(ch.at(-1).sender, 'ahmed');
+  } finally {
+    delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; L.resetLlmState();
+  }
+});
+
+test('AI mode: Ahmed starts a meeting via a tool, every participant speaks, owner can talk and close with minutes', async () => {
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  L.resetLlmState();
+  L.setLlmTransport(async (p, body, path) => {
+    if (path === '/models') return { data: [{ id: 'gemini-3.5-flash' }] };
+    const sys = body.messages[0].content;
+    const me = /^أنت (\S+)،/.exec(sys)?.[1];
+    const inMeeting = /أنت الآن في اجتماع/.test(sys);
+    const last = body.messages.at(-1);
+    if (me === 'أحمد' && !inMeeting && last.role === 'user') {
+      return { choices: [{ message: { content: '', tool_calls: [{ id: 'm1', type: 'function', function: { name: 'start_meeting', arguments: JSON.stringify({ participants: ['khalid', 'maryam'], topic: 'أداء الأسبوع' }) } }] } }] };
+    }
+    if (last.role === 'tool') return { choices: [{ message: { content: `تمام يا مدير، بديت الاجتماع. ${last.content.includes('meetingId') ? 'ادخل تبويب الاجتماعات.' : ''}` } }] };
+    return { choices: [{ message: { content: `${me}: دي مداخلتي في الاجتماع.` } }] };
+  });
+  try {
+    await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'عاوزك تعمل اجتماع بيني وبينك وخالد ومريم عن أداء الأسبوع' } }));
+    const m = q.get('SELECT * FROM ai_meetings ORDER BY id DESC LIMIT 1');
+    assert.equal(m.topic, 'أداء الأسبوع');
+    const { settle } = await import('../server/ai/meetings.js');
+    await settle(m.id);
+    let room = await ok(api('GET', `/api/ai/meetings/${m.id}`, { token: owner }));
+    for (const who of ['ahmed', 'khalid', 'maryam']) assert.ok(room.messages.some((x) => x.sender === who), `${who} spoke`);
+    await ok(api('POST', `/api/ai/meetings/${m.id}/message?wait=1`, { token: owner, body: { text: 'خالد، وضّح لي أكثر' } }));
+    room = await ok(api('GET', `/api/ai/meetings/${m.id}`, { token: owner }));
+    assert.equal(room.messages.at(-1).sender, 'khalid', 'named participant answers');
+    await ok(api('POST', `/api/ai/meetings/${m.id}/close?wait=1`, { token: owner }));
+    assert.equal(q.get('SELECT status FROM ai_meetings WHERE id = ?', m.id).status, 'closed');
+    assert.ok(q.get('SELECT summary FROM ai_meetings WHERE id = ?', m.id).summary);
+    assert.equal((await api('POST', `/api/ai/meetings/${m.id}/message`, { token: owner, body: { text: 'x' } })).status, 409);
+  } finally {
+    delete process.env.GEMINI_API_KEY; L.resetLlmState();
+  }
 });
 
 test('daily executive report is built from recorded data with sections verified, and saved', async () => {
@@ -270,18 +368,23 @@ test('performance is computed from recorded activity; owner feedback lowers reli
   assert.ok(afterR < before, `${afterR} < ${before}`);
 });
 
-test('generative AI stays off without configuration and budgets; usage is metered when enabled', async () => {
+test('AI layer: off without keys, owner can switch it off, budgets enforced', async () => {
   assert.equal((await api('POST', '/api/ai/llm', { token: owner, body: { enabled: true } })).status, 400);
   await assert.rejects(L.chat({ employee: 'ahmed', messages: [] }), /llm_disabled/);
-  process.env.AI_BASE_URL = 'http://127.0.0.1:1/v1'; process.env.AI_MODEL = 'local'; process.env.AI_DAILY_TOKEN_CAP = '100'; process.env.AI_MONTHLY_TOKEN_CAP = '1000';
+  process.env.AI_BASE_URL = 'http://127.0.0.1:1/v1'; process.env.AI_MODEL = 'local'; process.env.AI_DAILY_TOKEN_CAP = '100';
+  L.resetLlmState();
   try {
     L.setLlmTransport(async () => ({ choices: [{ message: { content: 'تمام' } }], usage: { prompt_tokens: 60, completion_tokens: 50 } }));
-    await ok(api('POST', '/api/ai/llm', { token: owner, body: { enabled: true } }));
-    assert.equal(await L.chat({ employee: 'ahmed', messages: [{ role: 'user', content: 'x' }] }), 'تمام');
+    const before = q.get("SELECT COALESCE(SUM(prompt_tokens + completion_tokens),0) AS t FROM ai_usage WHERE date(created_at) = date('now')").t;
+    process.env.AI_DAILY_TOKEN_CAP = String(before + 100);
+    assert.equal((await L.chat({ employee: 'ahmed', messages: [{ role: 'user', content: 'x' }] })).message.content, 'تمام');
     await assert.rejects(L.chat({ employee: 'ahmed', messages: [] }), /llm_budget/, 'daily cap enforced');
     await ok(api('POST', '/api/ai/llm', { token: owner, body: { enabled: false } }));
+    assert.equal(L.llmEnabled(), false);
+    await ok(api('POST', '/api/ai/llm', { token: owner, body: { enabled: true } }));
   } finally {
-    for (const k of ['AI_BASE_URL', 'AI_MODEL', 'AI_DAILY_TOKEN_CAP', 'AI_MONTHLY_TOKEN_CAP']) delete process.env[k];
+    for (const k of ['AI_BASE_URL', 'AI_MODEL', 'AI_DAILY_TOKEN_CAP']) delete process.env[k];
+    L.resetLlmState();
   }
 });
 

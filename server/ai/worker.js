@@ -6,6 +6,7 @@ import { EMPLOYEES, LIMITS } from './employees.js';
 import { PLAYBOOKS } from './playbooks.js';
 import { AHMED_PLAYBOOKS } from './ahmed.js';
 import { executeTool, createTask, getTask, setTaskStatus, postMessage, controls, ensureEmployees } from './engine.js';
+import * as meetingsMod from './meetings.js';
 
 export const ALL_PLAYBOOKS = { ...PLAYBOOKS, ...AHMED_PLAYBOOKS };
 const now = (ms = 0) => new Date(Date.now() + ms).toISOString().replace('T', ' ').slice(0, 19);
@@ -18,7 +19,7 @@ export function verifyChild(t) {
   const c = q.get("SELECT SUM(status='ok') AS ok, SUM(status IN ('denied','invalid','error')) AS bad FROM ai_tool_calls WHERE task_id = ?", t.id);
   if (!c.ok) return { verified: false, reason: 'ما في عمليات ناجحة مسجلة' };
   if (c.bad) return { verified: false, reason: `${c.bad} عملية مرفوضة/فاشلة` };
-  if (!t.result || t.result.mode !== 'rules') return { verified: false, reason: 'نتيجة بدون مصدر' };
+  if (!t.result || !['rules', 'ai'].includes(t.result.mode)) return { verified: false, reason: 'نتيجة بدون مصدر' };
   return { verified: true };
 }
 
@@ -53,6 +54,23 @@ function makeCtx(task) {
       q.run(`INSERT INTO ai_reports(kind, period_start, period_end, data, created_by) VALUES (?,?,?,?, 'ahmed')
         ON CONFLICT(kind, period_start) DO UPDATE SET data = excluded.data, created_at = datetime('now')`, kind, date, date, JSON.stringify(data));
     },
+    briefing: () => {
+      const ops = executeTool('ahmed', 'ops.snapshot', { days: 1 }, { taskId: task.id });
+      const o = ops.ok ? ops.data.orders : null;
+      const appr = q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n;
+      const esc = q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n;
+      const cmp = q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n;
+      const pc = q.get("SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status = 'pending'").n;
+      const ps = q.get("SELECT COUNT(*) AS n FROM stores WHERE approval_status = 'pending'").n;
+      return [o ? `• طلبات اليوم: ${o.total} (مسلّم ${o.delivered}، نشط ${o.active}، ملغي ${o.cancelled}، متأخر ${o.delivered_late})` : '• بيانات الطلبات غير متاحة',
+        `• طلبات انضمام: ${ps} منشأة و${pc} مندوب`, `• شكاوى مفتوحة: ${cmp}`, `• بانتظار قرارك: ${appr} طلب موافقة و${esc} أمر مُصعّد`].join('\n');
+    },
+    followUp: (text) => {
+      const id = createTask({ title: `طلب من المدير للمتابعة: ${String(text).slice(0, 80)}`, assignee: 'ahmed', requestedBy: 'owner', kind: 'ahmed.followup', refs: { text: String(text).slice(0, 1000) }, source: 'chat' });
+      setTaskStatus(id, 'escalated', { result: { summary: `طلب حر من المدير لم تغطه القواعد وسُجل للمتابعة: «${String(text).slice(0, 300)}»`, mode: 'rules' } });
+      return id;
+    },
+    startMeeting: (topic, participants) => { const r = meetingsMod.startMeeting({ topic, participants, by: 'ahmed' }); return r; },
     uninvestigatedComplaints: (max) => q.all(`SELECT c.id, c.code FROM complaints c WHERE c.status IN ('open','investigating','waiting_info')
       AND NOT EXISTS (SELECT 1 FROM ai_tasks t WHERE t.assignee = 'omar' AND t.refs LIKE '%"kind":"omar.investigate_complaint"%' AND t.refs LIKE '%"complaintId":' || c.id || '}%' AND t.status NOT IN ('failed','cancelled'))
       ORDER BY c.id LIMIT ?`, max),
@@ -199,5 +217,6 @@ export function startAiWorker() {
   timer = setInterval(() => { try { tick(); } catch (e) { console.error('[ai] tick', e.message); } }, 5_000);
   scanTimer = setInterval(() => { try { scanEvents(); pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 60_000);
   timer.unref?.(); scanTimer.unref?.();
+  if (process.env.NODE_ENV !== 'test') setTimeout(() => import('./llm.js').then((m) => m.selfTest()).catch(() => {}), 4000).unref?.();
 }
 export function stopAiWorker() { clearInterval(timer); clearInterval(scanTimer); timer = scanTimer = null; }
