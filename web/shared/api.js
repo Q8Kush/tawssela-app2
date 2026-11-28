@@ -56,7 +56,7 @@ export function createApi(portal) {
       es?.close(); es = null;
       if (!session?.token || !listeners.size) return;
       es = new EventSource(`/api/events?token=${encodeURIComponent(session.token)}`);
-      for (const ev of ['order', 'dispatch', 'notification', 'courier_location', 'badges', 'store', 'courier', 'offer']) {
+      for (const ev of ['order', 'dispatch', 'notification', 'courier_location', 'badges', 'store', 'courier', 'offer', 'ai']) {
         es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch { /* ignore */ } listeners.forEach((l) => l(ev, d)); });
       }
       es.onerror = () => { /* EventSource retries automatically */ };

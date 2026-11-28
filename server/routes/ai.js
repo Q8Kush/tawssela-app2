@@ -129,6 +129,15 @@ export function registerAi(r) {
     audit(user, 'ai.task_cancelled', 'ai_task', t.id, {});
     return { ok: true };
   }));
+  r.post('/api/ai/tasks/:id/acknowledge', owner, asHttp(({ user, params, body }) => {
+    const t = getTask(Number(params.id));
+    if (!t || t.status !== 'escalated') throw bad('يمكن إقفال الأمور المُصعّدة فقط');
+    const b = parse({ note: v.str({ max: 300, optional: true }) }, body || {});
+    setTaskStatus(t.id, 'completed', { result: { ...(t.result || {}), ownerNote: b.note || 'اطلع المدير وتعامل معها' } });
+    postMessage({ thread: `task:${t.root_id || t.id}`, taskId: t.id, sender: 'owner', kind: 'system', body: `أقفل المدير الأمر المُصعّد${b.note ? `: ${b.note}` : ''}` });
+    audit(user, 'ai.escalation_closed', 'ai_task', t.id, { note: b.note });
+    return { ok: true };
+  }));
   r.post('/api/ai/tasks/:id/priority', owner, asHttp(({ user, params, body }) => {
     const b = parse({ priority: v.oneOf(['low', 'normal', 'high', 'urgent']) }, body);
     q.run("UPDATE ai_tasks SET priority = ?, updated_at = datetime('now') WHERE id = ?", b.priority, Number(params.id));

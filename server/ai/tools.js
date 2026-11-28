@@ -58,7 +58,7 @@ export const TOOLS = {
     run: ({ userId }) => {
       const c = q.get('SELECT c.*, u.name, u.phone, u.created_at, u.phone_verified_at FROM courier_profiles c JOIN users u ON u.id = c.user_id WHERE c.user_id = ?', userId);
       if (!c) return { found: false };
-      return { found: true, userId, name: c.name, phone: maskPhone(c.phone), phoneVerified: !!c.phone_verified_at, status: c.approval_status, vehicle: c.vehicle_type, cityId: c.city_id, registeredAt: c.created_at, ...courierDocs(c) };
+      return { found: true, userId, name: c.name, phone: maskPhone(c.phone), phoneVerified: !!c.phone_verified_at, status: c.approval_status, vehicle: ({ motorcycle: 'دراجة نارية', car: 'سيارة', bicycle: 'دراجة هوائية' })[c.vehicle_type] || c.vehicle_type, cityId: c.city_id, registeredAt: c.created_at, ...courierDocs(c) };
     },
   },
   'couriers.performance': {

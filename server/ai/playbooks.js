@@ -35,7 +35,8 @@ export const PLAYBOOKS = {
         const r = ctx.call('notify.missing_docs', { targetType: 'courier', targetId: app.userId }, { idem: `missing:courier:${app.userId}:${today()}` });
         return { done: { summary: `يا مدير، طلب المندوب ${app.name} ناقص: ${list(app.missing)}. ${r.ok && r.data.sent ? 'أرسلت ليه إشعار يكمّلها.' : `ما أرسلت إشعار (${r.ar || r.data?.reason}).`}`, application: app, facts, notified: !!(r.ok && r.data.sent) } };
       }
-      const p = ctx.call('propose.courier_decision', { userId: app.userId, decision: 'approve', reason: `ملف ${app.name} مكتمل: كل المستندات مرفوعة و${facts[0]}. ملاحظة: القواعد بتتأكد من وجود الملفات بس — صحة الصور محتاجة نظرتك قبل الموافقة.`, evidence: facts });
+      const reason = `ملف ${app.name}: كل المستندات المطلوبة مرفوعة. ${app.phoneVerified ? 'رقم الهاتف مؤكد بواتساب.' : '⚠️ رقم الهاتف لم يُؤكَّد بواتساب (حساب قديم).'} القواعد بتتأكد من وجود الملفات بس — صحة الصور محتاجة نظرتك قبل الموافقة.`;
+      const p = ctx.call('propose.courier_decision', { userId: app.userId, decision: 'approve', reason, evidence: facts });
       if (!p.ok) return { escalate: { summary: `ملف ${app.name} مكتمل، لكن ما قدرت أرفع طلب الموافقة (${p.ar}). محتاج قرارك مباشرة.`, application: app } };
       return { approval: { summary: `ملف المندوب ${app.name} مكتمل. رفعت ليك طلب موافقة #${p.data.approvalId} — راجع المستندات قبل ما توافق.`, application: app, approvalId: p.data.approvalId } };
     },

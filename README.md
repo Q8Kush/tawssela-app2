@@ -119,3 +119,27 @@ Zero-dependency Node 22 + SQLite delivery marketplace with four Arabic RTL web a
   - الأدوار والصلاحيات تُفرض في الخادم فقط، ولا يمكن لأي مستخدم إنشاء حساب مدير أو ترقية نفسه.
 
 متغيرات البيئة: `OWNER_SETUP_TOKEN`, `PUBLIC_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANG`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `RESEND_API_KEY`, `EMAIL_FROM` (انظر `.env.example`).
+
+## AI Office – المكتب الإلكتروني (owner only: `/admin/#/ai`)
+
+A coordinated workforce of eight employees (أحمد المدير التنفيذي، خالد، نورة، عمر، مريم، سارة، يوسف، ليان) that runs inside
+Tawseela with **zero additional cost**:
+
+- **Rules-based, honestly labelled.** Employees execute predefined workflows (`server/ai/playbooks.js`) on real data and
+  label every result `تنفيذ آلي بقواعد`. Ahmed (`server/ai/ahmed.js`) matches Sudanese/standard Arabic commands to known
+  intents, delegates, verifies sub-results against recorded tool calls and replies once; unknown requests get a
+  clarification, never a guess.
+- **Operations engine** (`server/ai/engine.js`, `server/ai/tools.js`): explicit per-employee allowlist of narrow tools,
+  validation, rate limits, idempotency keys, audit of every call (`ai_tool_calls`). No SQL/code/API access for employees.
+- **Approval levels:** 1 automatic (read / routine), 3 owner approval (store/courier decisions, complaint resolutions).
+  Approvals are bound to an exact payload hash, executed once, through the same functions as the admin portal; money is
+  never moved automatically.
+- **Emergency controls:** monitoring-only mode, write stop, finance stop, per-employee suspension, cancel pending tasks.
+  A fresh install starts in monitoring mode with automatic triggers off (staged rollout).
+- **Triggers** (idempotent): new courier / store application, new complaint, finance scan every 6 h, daily report 23:30
+  Khartoum. Retries with backoff, dead-letter to the owner, lease recovery, 90-day log retention (fits the 500 MB volume).
+- **Generative AI: disabled.** `server/ai/llm.js` accepts any OpenAI-compatible endpoint (paid or self-hosted, e.g. Ollama
+  on an always-on server) only when `AI_BASE_URL`, `AI_MODEL`, `AI_DAILY_TOKEN_CAP`, `AI_MONTHLY_TOKEN_CAP` are set **and**
+  the owner switches it on; usage is metered and capped. Voice is deferred and disabled.
+- Also added: customer complaints (`/customer/#/complaints`), payment-receipt upload on orders (store still confirms),
+  admin complaints page (`/admin/#/complaints`).

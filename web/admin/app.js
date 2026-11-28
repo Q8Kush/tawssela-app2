@@ -3,6 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo
   createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
+import { createAiOffice } from './ai-office.js';
 
 const api = createApi('admin');
 const root = $('#root');
@@ -21,9 +22,9 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 
 // ---------------- Shell ----------------
 const NAV = [
-  ['الرئيسية', [['overview', '📊', 'نظرة عامة', null]]],
+  ['الرئيسية', [['overview', '📊', 'نظرة عامة', null], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
     ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
@@ -1132,13 +1133,43 @@ async function pageSecurity() {
   });
 }
 
+
+// ---------------- Complaints ----------------
+async function pageComplaints({ query }) {
+  const c = shell('complaints', 'الشكاوى والنزاعات');
+  if (!can('orders.view')) return denied(c);
+  const status = query.status ?? 'active';
+  const { complaints } = await api.get(`/api/admin/complaints?${qs({ status })}`);
+  const ST = { open: 'amber', investigating: 'blue', waiting_info: 'amber', resolved: 'green', rejected: 'red' };
+  const PR = { low: 'منخفضة', normal: 'عادية', high: 'عالية', urgent: 'عاجلة' };
+  mount(c, html`<div class="tabs">${[['active', 'المفتوحة'], ['resolved', 'المحلولة'], ['rejected', 'المرفوضة'], ['', 'الكل']].map(([k, t]) => html`<a href="#/complaints?${qs({ status: k })}" class="${status === k ? 'active' : ''}">${t}</a>`)}</div>
+    <div class="table-wrap" style="margin-top:1rem"><table class="table"><thead><tr><th>الرمز</th><th>العميل</th><th>الطلب / المتجر</th><th>التصنيف</th><th>الأولوية</th><th>الحالة</th><th>الوقت</th><th></th></tr></thead><tbody>
+    ${complaints.length ? complaints.map((x) => html`<tr><td class="num">${x.code}</td><td>${x.customer_name}</td><td class="small"><span class="num">${x.order_code || '—'}</span><div class="tiny muted">${x.store_name || ''}</div></td><td>${x.category_ar}</td><td class="tiny">${PR[x.priority]}</td>
+      <td><span class="badge ${ST[x.status]}">${x.status_ar}</span></td><td class="tiny">${timeAgo(x.created_at)}</td><td><button class="btn btn-sm btn-outline" data-act="open" data-id="${x.id}">عرض</button></td></tr>`) : html`<tr><td colspan="8" class="muted small">لا توجد شكاوى</td></tr>`}</tbody></table></div>`);
+  bind(c, {
+    open: (el) => {
+      const x = complaints.find((k) => String(k.id) === el.dataset.id);
+      const closed = ['resolved', 'rejected'].includes(x.status);
+      const m = modal({ title: `الشكوى ${x.code}`, body: html`<p class="small"><b>${x.subject}</b></p><p class="small" style="white-space:pre-line;overflow-wrap:anywhere">${x.body}</p>
+        <p class="tiny muted">${x.category_ar} · ${x.customer_name} · الطلب ${x.order_code || '—'} · ${fmtDateTime(x.created_at)}</p>${x.resolution ? html`<div class="alert info small">${x.resolution}</div>` : ''}
+        ${!closed && can('orders.intervene') ? html`<div class="field" style="margin-top:.6rem"><label>القرار المرسل للعميل</label><textarea class="input" id="res" rows="3" maxlength="600"></textarea></div>` : ''}`,
+      foot: !closed && can('orders.intervene') ? html`<button class="btn btn-primary" id="ok">تم الحل</button><button class="btn btn-danger" id="no">رفض الشكوى</button><button class="btn btn-ghost" data-close>إغلاق</button>` : html`<button class="btn btn-ghost" data-close>إغلاق</button>` });
+      const go = async (st) => { const r = m.el.querySelector('#res').value.trim(); if (r.length < 3) return toast('اكتب القرار'); try { await api.post(`/api/admin/complaints/${x.id}/decide`, { status: st, resolution: r }); m.close(); toast('تم', 'success'); router.run(); } catch (e) { errorToast(e); } };
+      m.el.querySelector('#ok')?.addEventListener('click', () => go('resolved'));
+      m.el.querySelector('#no')?.addEventListener('click', () => go('rejected'));
+    },
+  });
+}
+
+const aiOffice = createAiOffice({ api, shell, bind, router: { go: (h) => router.go(h), run: () => router.run() }, isGM, denied });
+
 // ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
-  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
 let booted = false;
@@ -1159,7 +1190,7 @@ async function boot(fromAuth = false) {
   if (!booted) {
     booted = true;
     api.on((ev, d) => {
-      if (ev === 'badges' || ev === 'order') refreshBadges();
+      if (ev === 'badges' || ev === 'order' || ev === 'ai') refreshBadges();
       if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); beep(1); refreshBadges(); }
     });
   }

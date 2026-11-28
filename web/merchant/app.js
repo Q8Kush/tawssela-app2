@@ -56,7 +56,7 @@ function orderCard(o) {
   return html`<div class="ocard ${cls}" id="o-${o.id}">
     <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
     <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
-    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">💳 العميل يدفع لكم مباشرة: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}` : ''}
+    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">💳 العميل يدفع لكم مباشرة: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}${o.payment_receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-file="${o.payment_receipt}">🧾 عرض إيصال العميل</button>` : ''}` : ''}
     ${itemsHtml(o)}
     ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
     ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}
@@ -112,6 +112,7 @@ async function pageOrders() {
     },
     ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('الطلب جاهز — جارٍ إرسال العرض لأقرب مندوب', 'success'); await load(); }),
     paid: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/payment-received`); toast('تم تأكيد استلام الدفع', 'success'); await load(); }),
+    rcpt: async (el) => { try { const url = await api.fileUrl(el.dataset.file); modal({ title: 'إيصال التحويل من العميل', body: /\.pdf$/.test(el.dataset.file) ? html`<iframe class="viewer" src="${url}" title="الإيصال"></iframe>` : html`<img src="${url}" alt="الإيصال" style="width:100%;border-radius:12px">`, foot: html`<p class="tiny muted">تحقق من وصول المبلغ لحسابك فعلياً قبل تأكيد الاستلام.</p>`, wide: true }); } catch (e) { errorToast(e); } },
     rx: async (el) => { try { const url = await api.fileUrl(el.dataset.file); modal({ title: 'الوصفة الطبية', body: html`<img src="${url}" alt="الوصفة" style="width:100%;border-radius:12px">`, wide: true }); } catch (e) { errorToast(e); } },
     print: (el) => printTicket(orders.find((x) => x.id === Number(el.dataset.id))),
   });

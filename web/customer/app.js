@@ -528,7 +528,9 @@ async function pageOrder({ params }) {
         <textarea class="input" id="rcomment" placeholder="اكتب رأيك (اختياري)" style="margin-top:.6rem" maxlength="300"></textarea>
         <button class="btn btn-primary btn-block" style="margin-top:.6rem" data-act="rate">إرسال التقييم</button></div>` : ''}
       <div class="section card"><div class="row between"><h3>${o.store.name}</h3><span class="small muted">${PAYMENT_AR[o.payment_method]}</span></div>
-        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">ادفع للمتجر مباشرة — بانتظار تأكيده</span>`}</div>` : ''}
+        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">ادفع للمتجر مباشرة — بانتظار تأكيده</span>`}</div>
+          ${o.payment_status !== 'confirmed' && !failed ? html`<div class="row between small" style="margin:.3rem 0;gap:.5rem"><span class="muted">${o.payment_receipt ? '✓ رفعت إيصال التحويل — بانتظار تأكيد المتجر' : 'حوّلت المبلغ؟ ارفع صورة الإيصال ليراها المتجر'}</span>
+            <label class="btn btn-sm btn-outline" style="cursor:pointer">${o.payment_receipt ? 'تغيير الإيصال' : '📎 رفع الإيصال'}<input type="file" accept="image/*,application/pdf" id="rcpt" hidden></label></div>` : ''}` : ''}
         ${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}${i.exclusions ? html` <span class="red">— ${i.exclusions}</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
         <hr><div class="sum-row small"><span>التوصيل</span><span>${money(o.delivery_fee)}</span></div><div class="sum-row small"><span>الخدمة</span><span>${money(o.service_fee)}</span></div>
         ${o.tip ? html`<div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>` : ''}${o.discount ? html`<div class="sum-row small green"><span>الخصم</span><span>−${money(o.discount)}</span></div>` : ''}
@@ -539,7 +541,12 @@ async function pageOrder({ params }) {
         ${o.status === 'DELIVERED' ? html`<button class="btn btn-outline" data-act="receipt">🧾 الفاتورة</button>` : ''}
         ${['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reorder">🔁 إعادة الطلب</button>` : ''}
         <a class="btn btn-ghost" href="tel:${state.meta.support}">☎️ الدعم</a>
+        ${o.status !== 'PLACED' ? html`<button class="btn btn-ghost" data-act="complain">📝 تقديم شكوى</button>` : ''}
       </div>`);
+    $('#rcpt')?.addEventListener('change', async (e) => {
+      if (!e.target.files[0]) return;
+      try { const dataUrl = await fileToDataUrl(e.target.files[0]); await api.post(`/api/customer/orders/${o.id}/receipt`, { dataUrl }); toast('تم رفع الإيصال، سيراجعه المتجر', 'success'); load(); } catch (er) { errorToast(er); }
+    });
     const el = $('#tmap');
     if (el) {
       const markers = [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'عنوانك' }];
@@ -563,6 +570,7 @@ async function pageOrder({ params }) {
         toast('شكراً على تقييمك 🧡', 'success'); load();
       }),
       receipt: () => receipt(o),
+      complain: () => complaintForm(o, load),
       reorder: async () => {
         try {
           const r = await api.get(`/api/customer/orders/${o.id}/reorder`);
@@ -590,6 +598,28 @@ async function pageOrder({ params }) {
     if (ev === 'courier_location' && d.orderId === Number(params.id) && mapCtl?.base) mapCtl.update([...mapCtl.base, { lat: d.lat, lng: d.lng, emoji: '🛵', bg: '#FF5A00', label: 'المندوب' }]);
   });
   onLeave(off);
+}
+
+const COMPLAINT_CATS = { late: 'تأخير في التوصيل', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة الطلب', payment: 'مشكلة في الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
+function complaintForm(o, done) {
+  const m = modal({ title: `شكوى على الطلب ${o.code}`, body: html`<form id="cf"><div class="field"><label>نوع المشكلة</label><select class="input" name="category">${Object.entries(COMPLAINT_CATS).map(([k, t]) => html`<option value="${k}">${t}</option>`)}</select></div>
+    <div class="field"><label>عنوان مختصر</label><input class="input" name="subject" maxlength="120" required minlength="3"></div>
+    <div class="field"><label>التفاصيل</label><textarea class="input" name="body" rows="4" maxlength="2000" required minlength="5"></textarea></div></form>
+    <p class="tiny muted">ستراجع خدمة العملاء شكواك وتتابعها معك. لن نعدك بأي تعويض قبل المراجعة.</p>`,
+  foot: html`<button class="btn btn-primary" id="cfgo">إرسال الشكوى</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+  m.el.querySelector('#cfgo').addEventListener('click', async () => {
+    const f = m.el.querySelector('#cf');
+    if (!f.reportValidity()) return;
+    try { const r = await api.post(`/api/customer/orders/${o.id}/complaint`, { category: f.category.value, subject: f.subject.value, body: f.body.value }); m.close(); toast(`استلمنا شكواك (${r.complaint.code})`, 'success'); done?.(); } catch (e) { errorToast(e); }
+  });
+}
+
+async function pageComplaints() {
+  renderTop({ search: false, title: 'شكاواي', back: '#/account' });
+  if (!requireLogin()) return;
+  const { complaints } = await api.get('/api/customer/complaints');
+  mount(view, html`${complaints.length ? complaints.map((c) => html`<div class="card section"><div class="row between"><b>${c.subject}</b><span class="badge ${c.status === 'resolved' ? 'green' : c.status === 'rejected' ? 'red' : 'amber'}">${c.status_ar}</span></div>
+    <div class="tiny muted">${c.code} · ${c.category_ar} · طلب <span class="num">${c.order_code || '—'}</span> · ${fmtDateTime(c.created_at)}</div>${c.resolution ? html`<p class="small" style="margin-top:.4rem">${c.resolution}</p>` : ''}</div>`) : html`<div class="empty"><div class="big">📝</div><h3>لا توجد شكاوى</h3><p class="muted small">يمكنك تقديم شكوى من صفحة أي طلب.</p></div>`}`);
 }
 
 function receipt(o) {
@@ -623,6 +653,7 @@ async function pageAccount() {
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
     <div class="section card flat col">
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
+      <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span>←</span></a><hr>
       <a href="#/notifications" class="row between"><span>🔔 الإشعارات</span><span>←</span></a><hr>
       ${pushRow()}<hr>
       <button class="row between" style="border:0;background:none;padding:0;cursor:pointer;width:100%" data-act="pw"><span>🔑 تغيير كلمة المرور</span><span>←</span></button><hr>
@@ -737,7 +768,7 @@ function authPage(mode) {
 bindActions(top, { location: openLocation });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout],
-  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
+  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
   onRoute: (p) => {
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); cleanup = [];
