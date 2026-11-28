@@ -1087,10 +1087,59 @@ function pageReset({ params }) {
   });
 }
 
+// ---- Moving to a new server (owner) ----
+const HANDOVER_AR = { off: 'يعمل عادياً', readonly: 'للقراءة فقط (استعداد للنقل)', redirect: 'يحوّل الزوار للخادم الجديد' };
+function migrationCard(m) {
+  return html`<div class="card" style="margin-top:1rem"><h4>نقل الخادم</h4>
+    <p class="small muted" style="margin-bottom:.6rem">لنقل التطبيق لخادم جديد بكل بياناته وإعداداته، بدون نسخ أي مفاتيح يدوياً.</p>
+    <p class="small">رمز النقل: ${m.code.active ? html`<span class="badge amber">فعّال حتى ${fmtDateTime(m.code.expiresAt)}</span> <span class="tiny muted">استُخدم ${m.code.pulls} مرة</span>` : html`<span class="badge">لا يوجد</span>`}</p>
+    <p class="small" style="margin:.3rem 0 .7rem">وضع هذا الخادم: <span class="badge ${m.handover.mode === 'off' ? 'green' : 'amber'}">${HANDOVER_AR[m.handover.mode]}</span>${m.handover.target ? html` <span class="tiny" dir="ltr">${m.handover.target}</span>` : ''}</p>
+    <div class="row" style="gap:.5rem;flex-wrap:wrap">
+      <button class="btn btn-outline btn-sm" data-act="migcode">🔑 إنشاء رمز نقل</button>
+      ${m.code.active ? html`<button class="btn btn-ghost btn-sm red" data-act="migrevoke">إلغاء الرمز</button>` : ''}
+      ${m.handover.mode === 'off' ? html`<button class="btn btn-outline btn-sm" data-act="migro">⏸️ قراءة فقط</button>` : html`<button class="btn btn-outline btn-sm" data-act="migoff">▶️ رجوع للعمل العادي</button>`}
+      ${m.handover.mode !== 'redirect' ? html`<button class="btn btn-dark btn-sm" data-act="migredir">↪️ تحويل الزوار للخادم الجديد</button>` : ''}
+      ${m.source ? html`<button class="btn btn-primary btn-sm" data-act="migsync">⬇️ مزامنة نهائية من الخادم القديم</button>` : ''}
+    </div>${m.source ? html`<p class="tiny muted" style="margin-top:.5rem">هذا هو الخادم الجديد · الخادم القديم: <span dir="ltr">${m.source}</span></p>` : ''}</div>`;
+}
+function migrationActions() {
+  const setMode = async (mode, target) => { await api.post('/api/owner/migration/handover', { mode, target }); toast('تم', 'success'); router.run(); };
+  return {
+    migcode: async () => {
+      if (!(await confirmDialog({ title: 'إنشاء رمز نقل', message: 'الرمز يسمح لخادم جديد بنسخ كل البيانات والإعدادات خلال 3 ساعات. لا تعطِه لأي شخص، والصقه فقط في صفحة الخادم الجديد.', confirmText: 'إنشاء' }))) return;
+      const r = await api.post('/api/owner/migration/code', {});
+      modal({ title: 'رمز النقل', body: html`<div class="alert warn small" style="margin-bottom:.7rem">يظهر مرة واحدة. صالح حتى ${fmtDateTime(r.expiresAt)}.</div>
+        <div class="card flat num" dir="ltr" style="word-break:break-all;font-size:.95rem;user-select:all" id="migc">${r.code}</div>`,
+        foot: html`<button class="btn btn-primary" id="migcopy">نسخ الرمز</button><button class="btn btn-ghost" data-close>إغلاق</button>` })
+        .el.querySelector('#migcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.code); toast('تم النسخ', 'success'); } catch { toast('انسخه يدوياً'); } });
+      router.run();
+    },
+    migrevoke: async () => { await api.post('/api/owner/migration/code/revoke', {}); toast('تم إلغاء الرمز', 'success'); router.run(); },
+    migro: async () => { if (await confirmDialog({ title: 'قراءة فقط', message: 'سيتوقف استقبال الطلبات والتعديلات في هذا الخادم حتى تنتهي المزامنة النهائية.', confirmText: 'تفعيل', danger: true })) await setMode('readonly'); },
+    migoff: async () => setMode('off'),
+    migredir: async () => {
+      const m = modal({ title: 'تحويل الزوار للخادم الجديد', body: html`<p class="small" style="margin-bottom:.6rem">كل من يفتح العنوان القديم سيُحوَّل للجديد، ورسائل واتساب ستُمرَّر للجديد تلقائياً. استخدمه فقط بعد التأكد أن الخادم الجديد يعمل.</p>
+        <div class="field"><label>عنوان الخادم الجديد</label><input class="input" id="migt" dir="ltr" placeholder="https://..." required></div>`,
+        foot: html`<button class="btn btn-danger" id="migok">تحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#migok').addEventListener('click', (e) => busy(e.currentTarget, async () => { await setMode('redirect', m.el.querySelector('#migt').value.trim()); m.close(); }));
+    },
+    migsync: async () => {
+      const m = modal({ title: 'مزامنة نهائية', body: html`<p class="small" style="margin-bottom:.6rem">ينسخ آخر نسخة من بيانات الخادم القديم إلى هنا ثم يعيد التشغيل. أنشئ رمز نقل جديداً في الخادم القديم والصقه هنا.</p>
+        <div class="field"><label>رمز النقل</label><input class="input" id="migsc" dir="ltr" placeholder="mig_..." required></div>`,
+        foot: html`<button class="btn btn-primary" id="migsok">مزامنة</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#migsok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+        const r = await api.post('/api/owner/migration/resync', { code: m.el.querySelector('#migsc').value.trim() });
+        m.close(); toast(`تم نسخ ${r.files} ملف — الخادم يعيد التشغيل، سجّل الدخول مجدداً بعد لحظات`, 'success');
+      }));
+    },
+  };
+}
+
 async function pageSecurity() {
   const c = shell('security', 'الأمان والجلسات');
   if (st.me.role !== 'super_admin') return denied(c);
   const d = await api.get('/api/owner/security');
+  const mig = await api.get('/api/owner/migration').catch(() => null);
   const cfg = d.config;
   const flag = (on, yes, no) => (on ? html`<span class="badge green">✓ ${yes}</span>` : html`<span class="badge amber">${no}</span>`);
   mount(c, html`<div class="grid grid-4">
@@ -1105,6 +1154,7 @@ async function pageSecurity() {
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="pw">🔑 تغيير كلمة المرور</button><button class="btn btn-outline btn-sm" data-act="codes">🔁 رموز استرداد جديدة</button></div></div>
       <div class="card"><h4>حماية فورية</h4><p class="small muted" style="margin-bottom:.6rem">إذا شككت في أي دخول، أنهِ الجلسات ثم غيّر كلمة المرور.</p>
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-dark btn-sm" data-act="revall">⛔ إنهاء جلساتي الأخرى</button><button class="btn btn-danger btn-sm" data-act="revstaff">⛔ إنهاء كل الجلسات (مع الموظفين)</button></div></div></div>
+    ${mig ? migrationCard(mig) : ''}
     <h3 style="margin:1.2rem 0 .6rem">الجلسات النشطة (${d.sessions.length})</h3>
     <div class="table-wrap"><table class="table"><thead><tr><th>المستخدم</th><th>الجهاز</th><th>IP</th><th>بدأت</th><th>آخر نشاط</th><th></th></tr></thead><tbody>
       ${d.sessions.map((s) => html`<tr><td><b>${s.name}</b> ${s.role === 'super_admin' ? html`<span class="badge orange">المالك</span>` : html`<span class="badge">موظف</span>`}</td><td class="small">${s.device}</td><td class="num small" dir="ltr">${s.ip || '—'}</td>
@@ -1113,6 +1163,7 @@ async function pageSecurity() {
     <div class="table-wrap"><table class="table"><thead><tr><th>الوقت</th><th>الحدث</th><th>المستخدم</th><th>الجهاز</th><th>IP</th></tr></thead><tbody>
       ${d.events.map((e) => { const [i, t] = EVENT_AR[e.kind] || ['•', e.kind]; return html`<tr class="${['login_failed', 'mfa_failed', 'lockout', 'reauth_failed', 'setup_failed', 'reset_mfa_failed'].includes(e.kind) ? 'warn-row' : ''}"><td class="small">${fmtDateTime(e.created_at)}</td><td>${i} ${t}</td><td class="small">${e.name || '—'}</td><td class="small">${e.device || '—'}</td><td class="num small" dir="ltr">${e.ip || '—'}</td></tr>`; })}</tbody></table></div>`);
   bind(c, {
+    ...migrationActions(mig),
     rev: async (el) => { if (await confirmDialog({ title: 'إنهاء الجلسة', message: 'سيتم تسجيل خروج هذا الجهاز فوراً.', confirmText: 'إنهاء', danger: true })) { await api.post(`/api/owner/sessions/${el.dataset.id}/revoke`); toast('تم إنهاء الجلسة', 'success'); router.run(); } },
     revall: async () => { const r = await api.post('/api/owner/sessions/revoke-all', {}); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); },
     revstaff: async () => { if (await confirmDialog({ title: 'إنهاء كل الجلسات', message: 'سيتم تسجيل خروج جميع الموظفين وأجهزتك الأخرى فوراً.', confirmText: 'إنهاء الكل', danger: true })) { const r = await api.post('/api/owner/sessions/revoke-all', { includeStaff: true }); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); } },

@@ -7,7 +7,17 @@ import { startJobs } from './lib/jobs.js';
 import { getSetting, setSetting } from './db.js';
 import { ensureWabaSubscription } from './lib/whatsapp.js';
 import { startAiWorker } from './ai/worker.js';
+import fs from 'node:fs';
+import { startMigrationWait } from './migrate-wait.js';
 
+// A brand-new server set up to receive the old server's data starts in "waiting" mode until the data arrives.
+if (process.env.AWAIT_MIGRATION === '1' && !fs.existsSync(config.dbFile)) {
+  startMigrationWait();
+} else {
+  startApp();
+}
+
+function startApp() {
 openDb();
 if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
   console.log('First run — seeding database…');
@@ -30,3 +40,4 @@ server.listen(config.port, config.host, () => {
 const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+}

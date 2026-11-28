@@ -15,8 +15,15 @@ import { registerCourier } from './routes/courier.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerComplaints } from './routes/complaints.js';
 import { registerAi } from './routes/ai.js';
+import { registerMigration } from './routes/migration.js';
+import { handoverState, handoverGuard } from './lib/migration.js';
 
 const WEB = path.join(ROOT, 'web');
+const readRaw = (req) => new Promise((resolve, reject) => {
+  const chunks = []; let size = 0;
+  req.on('data', (c) => { size += c.length; if (size > 2 * 1024 * 1024) { req.destroy(); reject(new HttpError(413, 'حجم الطلب كبير جداً')); } else chunks.push(c); });
+  req.on('end', () => resolve(Buffer.concat(chunks))); req.on('error', reject);
+});
 
 export function buildRouter() {
   const r = new Router();
@@ -30,6 +37,7 @@ export function buildRouter() {
   registerAdmin(r);
   registerComplaints(r);
   registerAi(r);
+  registerMigration(r);
   return r;
 }
 
@@ -47,6 +55,12 @@ export function createServer({ quiet = false } = {}) {
     if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     const ip = clientIp(req);
     try {
+      // While moving to a new server the old one can be read-only or send everyone to the new address.
+      if (handoverState().mode !== 'off') {
+        const raw = handoverState().mode === 'redirect' && url.pathname.startsWith('/api/webhooks/') && !['GET', 'HEAD'].includes(req.method)
+          ? await readRaw(req) : undefined;
+        if (await handoverGuard(req, res, url, raw)) return;
+      }
       if (url.pathname.startsWith('/api/')) {
         // Global per-IP API budget (abuse / scraping), plus a tighter budget for authentication endpoints.
         if (hit(`api:${ip}`, Number(process.env.API_RATE_LIMIT || 600), 60_000)) throw new HttpError(429, 'طلبات كثيرة جداً، حاول بعد قليل');

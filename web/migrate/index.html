@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>نقل توصيلة للخادم الجديد</title>
+  <link rel="stylesheet" href="/shared/styles.css">
+  <style>body{background:#F8F9FA}main{max-width:480px;margin:0 auto;padding:1.4rem 1rem 3rem}.card{margin-top:1rem}</style>
+</head>
+<body>
+  <main>
+    <div class="brand"><span class="logo">🛵</span><span>توصيلة</span></div>
+    <div class="card" id="box">
+      <h2 style="margin:0 0 .4rem">الخادم الجديد جاهز لاستقبال البيانات</h2>
+      <p class="small muted" style="margin-bottom:.9rem">من لوحة الإدارة في الخادم القديم: الأمان ← نقل الخادم ← «إنشاء رمز نقل». انسخ الرمز والصقه هنا.</p>
+      <p class="small" style="margin-bottom:.9rem">الخادم القديم: <b dir="ltr" id="src">…</b></p>
+      <form id="f">
+        <div class="field"><label for="code">رمز النقل</label><input class="input" id="code" dir="ltr" autocomplete="off" required placeholder="mig_..."></div>
+        <div id="msg"></div>
+        <button class="btn btn-primary btn-block" id="go" type="submit">نقل البيانات الآن</button>
+      </form>
+    </div>
+  </main>
+  <script type="module" src="/migrate/migrate.js"></script>
+</body>
+</html>
