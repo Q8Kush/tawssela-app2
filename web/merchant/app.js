@@ -530,7 +530,7 @@ const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash =
 const router = createRouter([
   ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
   ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
-], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
+], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
 
 document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });
 

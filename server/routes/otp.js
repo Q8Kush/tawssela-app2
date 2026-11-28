@@ -11,7 +11,7 @@ export const OTP_POLICY = {
   maxAttempts: 5, // wrong guesses per code
   resendSec: 60, // cooldown between sends to the same number
   perPhoneHour: 5,
-  perIpHour: 10,
+  perIpHour: Number(process.env.OTP_IP_HOURLY || 60), // shared mobile IPs (CGNAT): per-phone limits do the real work
   ticketMin: 15, // after verification, registration must complete within 15 minutes
 };
 const ROLES = ['customer', 'merchant', 'courier'];
@@ -35,7 +35,7 @@ export function registerOtp(r) {
     const b = parse({ phone, role: v.oneOf(ROLES), website: v.str({ max: 200, optional: true }) }, body);
     // Honeypot: real users never fill the hidden "website" field.
     if (b.website) throw err(400, 'تعذّر معالجة الطلب', 'Request rejected.');
-    limit(`otp-ip-min:${ip}`, 3, 60e3);
+    limit(`otp-ip-min:${ip}`, 10, 60e3);
     limit(`otp-ip-hour:${ip}`, OTP_POLICY.perIpHour, 3600e3);
     if (!waConfigured()) throw err(503, 'التسجيل متوقف مؤقتاً: خدمة التحقق عبر واتساب لم تُفعّل بعد', 'Registration is temporarily unavailable: WhatsApp verification is not configured yet.', { code: 'OTP_UNAVAILABLE' });
     if (q.get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw err(409, 'رقم الهاتف مسجل مسبقاً، يمكنك تسجيل الدخول', 'This phone number is already registered. Please sign in.');

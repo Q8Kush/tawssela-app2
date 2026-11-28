@@ -1,5 +1,5 @@
 // Maps via Leaflet + OpenStreetMap (no API key). Degrades to coordinate inputs if the CDN is unreachable.
-import { html, modal, toast } from './ui.js';
+import { html, modal, toast, esc } from './ui.js';
 
 let loading = null;
 export function loadLeaflet() {
@@ -22,7 +22,7 @@ export function loadLeaflet() {
 const tiles = (L) => L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
 const emojiIcon = (L, emoji, bg = '#0F0F11') => L.divIcon({
   className: '', iconSize: [38, 38], iconAnchor: [19, 19],
-  html: `<div style="width:38px;height:38px;border-radius:50%;background:${bg};display:grid;place-items:center;font-size:20px;border:3px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.3)">${emoji}</div>`,
+  html: `<div style="width:38px;height:38px;border-radius:50%;background:${/^#[0-9a-f]{3,8}$/i.test(bg) ? bg : '#0F0F11'};display:grid;place-items:center;font-size:20px;border:3px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.3)">${esc(emoji)}</div>`,
 });
 
 /** Render a read-only map with markers [{lat,lng,emoji,bg,label}]. Returns { update(markers) }. */
@@ -30,7 +30,7 @@ export async function showMap(el, markers, { zoom = 14 } = {}) {
   const L = await loadLeaflet();
   const valid = markers.filter((m) => Number.isFinite(m?.lat) && Number.isFinite(m?.lng));
   if (!L || !el.isConnected) {
-    el.innerHTML = `<div class="map-fallback">🗺️<br>تعذر تحميل الخريطة<br><span class="small">${valid.map((m) => `${m.label || ''}: ${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}`).join('<br>')}</span></div>`;
+    el.innerHTML = `<div class="map-fallback">🗺️<br>تعذر تحميل الخريطة<br><span class="small">${valid.map((m) => `${esc(m.label || '')}: ${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}`).join('<br>')}</span></div>`;
     return { update() {} };
   }
   const map = L.map(el, { zoomControl: true, attributionControl: true });
@@ -39,7 +39,7 @@ export async function showMap(el, markers, { zoom = 14 } = {}) {
   const draw = (ms) => {
     layer.clearLayers();
     const pts = ms.filter((m) => Number.isFinite(m?.lat) && Number.isFinite(m?.lng));
-    pts.forEach((m) => L.marker([m.lat, m.lng], { icon: emojiIcon(L, m.emoji || '📍', m.bg) }).addTo(layer).bindTooltip(m.label || ''));
+    pts.forEach((m) => L.marker([m.lat, m.lng], { icon: emojiIcon(L, m.emoji || '📍', m.bg) }).addTo(layer).bindTooltip(esc(m.label || '')));
     if (pts.length > 1) map.fitBounds(L.latLngBounds(pts.map((m) => [m.lat, m.lng])), { padding: [40, 40] });
     else if (pts.length) map.setView([pts[0].lat, pts[0].lng], zoom);
   };

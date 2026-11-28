@@ -9,6 +9,8 @@ import {
   createMigrationCode, revokeMigrationCode, migrationCodeInfo, checkMigrationCode, buildManifest, manifestFile,
   handoverState, setHandover, pullFromSource, restartSoon,
 } from '../lib/migration.js';
+import { demoPreview, purgeDemoData } from '../lib/demo.js';
+import { getSetting } from '../db.js';
 
 const requireOwner = (ctx) => {
   requireAuth(ctx);
@@ -47,6 +49,21 @@ export function registerMigration(r) {
     audit(user, 'migration.handover', 'system', null, h);
     alertOwner('تغيير وضع نقل الخادم', b.mode === 'off' ? 'عاد الخادم للعمل العادي.' : b.mode === 'readonly' ? 'الخادم القديم أصبح للقراءة فقط استعداداً للنسخة النهائية.' : `الخادم القديم يحوّل الزوار إلى ${target}`, { ip, ua });
     return h;
+  });
+
+  // ---- Launch-day cleanup of the demo data that came with the first install ----
+  r.get('/api/owner/demo', requireOwner, () => ({ demoMode: !!getSetting('demo_mode', false), ...demoPreview() }));
+  r.post('/api/owner/demo/purge', requireOwner, requireFreshAuth, ({ user, body, ip, ua }) => {
+    const b = parse({ confirm: v.str({ max: 60 }) }, body);
+    if (b.confirm !== 'احذف البيانات التجريبية') throw err(400, 'اكتب العبارة كما هي للتأكيد: احذف البيانات التجريبية', 'Type the confirmation phrase exactly.');
+    let r0;
+    try { r0 = purgeDemoData(user.id); } catch (e) {
+      console.error('[demo] purge failed, nothing was changed', e);
+      throw err(500, 'تعذّر الحذف ولم يتغيّر أي شيء (تم التراجع بالكامل). أبلغ الدعم الفني.', 'Purge failed; nothing changed.');
+    }
+    audit(user, 'demo.purged', 'system', null, r0);
+    alertOwner('تم حذف البيانات التجريبية', `حُذف ${r0.users} حساب تجريبي و${r0.stores} متجر و${r0.orders} طلب. نسخة احتياطية قبل الحذف: ${r0.backup}`, { ip, ua });
+    return r0;
   });
 
   // ---- Old server: hand the data to the new server (authorised by the one-time code) ----

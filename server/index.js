@@ -10,6 +10,11 @@ import { startAiWorker } from './ai/worker.js';
 import fs from 'node:fs';
 import { startMigrationWait } from './migrate-wait.js';
 
+// A background promise that fails must never take the whole app down: log it and keep serving.
+process.on('unhandledRejection', (e) => console.error('[error] unhandled rejection:', e?.stack || e));
+// A truly unexpected crash: log it and exit so the host restarts a clean process within seconds.
+process.on('uncaughtException', (e) => { console.error('[fatal] uncaught exception:', e?.stack || e); setTimeout(() => process.exit(1), 100).unref(); });
+
 // A brand-new server set up to receive the old server's data starts in "waiting" mode until the data arrives.
 if (process.env.AWAIT_MIGRATION === '1' && !fs.existsSync(config.dbFile)) {
   startMigrationWait();

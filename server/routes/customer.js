@@ -4,6 +4,7 @@ import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
+import { limit } from '../lib/security.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR } from '../lib/orders.js';
 
 const guard = requireRole('customer');
@@ -74,6 +75,7 @@ export function registerCustomer(r) {
   });
 
   r.post('/api/customer/orders', guard, ({ user, body }) => {
+    limit(`order-place:${user.id}`, Number(process.env.ORDER_HOURLY_CAP || 15), 3600e3, 'طلبات كثيرة خلال ساعة، حاول لاحقاً');
     const b = parse(cartShape, body);
     const a = ownAddress(user, b.addressId);
     if (b.rxFile && !q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%"${b.rxFile}"%`)) {

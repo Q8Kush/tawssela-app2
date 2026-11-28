@@ -473,3 +473,9 @@ test('forgot password via WhatsApp: Sarah sends a one-time link only to the acco
   const help = await ok(api('GET', '/api/auth/password-help'));
   assert.equal(help.text, 'نسيت كلمة المرور');
 });
+
+test('client IP for rate limits cannot be chosen by the client', () => {
+  assert.equal(S.clientIp({ headers: { 'x-forwarded-for': '1.2.3.4, 9.9.9.9' } }), '9.9.9.9', 'last hop, appended by the proxy');
+  assert.equal(S.clientIp({ headers: { 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '5.5.5.5' } }), '5.5.5.5', 'edge-set X-Real-IP wins');
+  assert.equal(S.clientIp({ headers: {}, socket: { remoteAddress: '7.7.7.7' } }), '7.7.7.7');
+});

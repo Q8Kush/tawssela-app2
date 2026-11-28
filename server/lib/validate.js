@@ -75,3 +75,7 @@ export function parsePartial(shape, data) {
 
 export const phone = v.str({ min: 9, max: 15, pattern: /^\+?[0-9]{9,14}$/ });
 export const password = v.str({ min: 8, max: 72, trim: false });
+
+// Picture fields chosen by merchants: one of our own uploaded images, an emoji, or a built-in gradient — never an
+// outside link (an outside image would let a store track customers' IP addresses or swap the picture later).
+export const imageRef = (opts = {}) => v.str({ max: 300, optional: true, ...opts, pattern: /^(|\/uploads\/[a-f0-9]{24}\.(jpg|png|webp)|emoji:[^<>"'\s]{1,16}|grad:[a-z0-9-]{1,20}|[^<>"'\s\/:]{1,16})$/u });

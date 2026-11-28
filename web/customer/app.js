@@ -440,7 +440,7 @@ async function pageCheckout() {
       <div class="sum-row total"><span>الإجمالي (يُدفع للمتجر)</span><span class="orange">${money(q.total)}</span></div>
       <p class="tiny muted" style="margin-top:.4rem">⏱️ الوصول المتوقع خلال <span class="num">${q.etaMinutes}</span> دقيقة${q.busy ? ' — المتجر مزدحم حالياً' : ''}</p>`);
     const pm = $('#promo-msg');
-    if (st.promo) pm.innerHTML = q.promoError ? `<span class="red">✗ ${q.promoError}</span>` : q.promoCode ? `<span class="green">✓ تم تطبيق الكود — وفّرت ${moneyText(q.discount)}</span>` : '';
+    if (st.promo) mount(pm, q.promoError ? html`<span class="red">✗ ${q.promoError}</span>` : q.promoCode ? html`<span class="green">✓ تم تطبيق الكود — وفّرت ${moneyText(q.discount)}</span>` : '');
     if (q.requiresRx) { const h = $('#rx-hint'); if (h) { h.textContent = '⚠️ السلة تحتوي على أدوية تتطلب وصفة طبية — إرفاق الوصفة إلزامي.'; h.className = 'small red bold'; } }
     if ($('#payamt')) mount($('#payamt'), money(q.total));
     $('#place').disabled = !storeInfo.bank;
@@ -462,7 +462,7 @@ async function pageCheckout() {
   $('#rcptfile')?.addEventListener('change', async (e) => {
     try {
       const f = e.target.files[0]; if (!f) return;
-      st.receipt = await fileToDataUrl(f, { allowPdf: true });
+      st.receipt = await fileToDataUrl(f, { allowPdf: true, maxDim: 1280, quality: 0.72 });
       mount($('#rcptprev'), /^data:application\/pdf/.test(st.receipt) ? html`<span class="green small bold">✓ تم إرفاق الإيصال (PDF)</span>`
         : html`<div class="row"><img src="${st.receipt}" alt="الإيصال" style="width:70px;height:70px;object-fit:cover;border-radius:10px"><span class="green small bold">✓ تم إرفاق الإيصال</span></div>`);
     } catch (err) { st.receipt = null; $('#rcptprev').innerHTML = ''; errorToast(err); }
@@ -793,6 +793,7 @@ const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout],
   ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
+  before: async () => { if (!state.meta) state.meta = await api.get('/api/meta'); },
   onRoute: (p) => {
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); cleanup = [];
     routeCtl.abort(); routeCtl = new AbortController();

@@ -1140,6 +1140,7 @@ async function pageSecurity() {
   if (st.me.role !== 'super_admin') return denied(c);
   const d = await api.get('/api/owner/security');
   const mig = await api.get('/api/owner/migration').catch(() => null);
+  const demo = await api.get('/api/owner/demo').catch(() => null);
   const cfg = d.config;
   const flag = (on, yes, no) => (on ? html`<span class="badge green">✓ ${yes}</span>` : html`<span class="badge amber">${no}</span>`);
   mount(c, html`<div class="grid grid-4">
@@ -1154,6 +1155,10 @@ async function pageSecurity() {
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="pw">🔑 تغيير كلمة المرور</button><button class="btn btn-outline btn-sm" data-act="codes">🔁 رموز استرداد جديدة</button></div></div>
       <div class="card"><h4>حماية فورية</h4><p class="small muted" style="margin-bottom:.6rem">إذا شككت في أي دخول، أنهِ الجلسات ثم غيّر كلمة المرور.</p>
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-dark btn-sm" data-act="revall">⛔ إنهاء جلساتي الأخرى</button><button class="btn btn-danger btn-sm" data-act="revstaff">⛔ إنهاء كل الجلسات (مع الموظفين)</button></div></div></div>
+    ${demo && (demo.users || demo.stores) ? html`<div class="card" style="margin-top:1rem;border-color:var(--red)"><h4>🧹 البيانات التجريبية</h4>
+      <p class="small" style="margin:.4rem 0">موجود حالياً: <b class="num">${demo.users}</b> حساب تجريبي · <b class="num">${demo.stores}</b> متجر · <b class="num">${demo.orders}</b> طلب${demo.realOrdersAtDemoStores ? html` (منها <b class="num">${demo.realOrdersAtDemoStores}</b> طلب تجربة من حسابات حقيقية على متاجر تجريبية)` : ''}.</p>
+      <p class="tiny muted" style="margin-bottom:.6rem">احذفها يوم الإطلاق. الحسابات الحقيقية ما بتتأثر، وبتتأخذ نسخة احتياطية كاملة تلقائياً قبل الحذف.</p>
+      <button class="btn btn-danger btn-sm" data-act="demopurge">حذف البيانات التجريبية</button></div>` : ''}
     ${mig ? migrationCard(mig) : ''}
     <h3 style="margin:1.2rem 0 .6rem">الجلسات النشطة (${d.sessions.length})</h3>
     <div class="table-wrap"><table class="table"><thead><tr><th>المستخدم</th><th>الجهاز</th><th>IP</th><th>بدأت</th><th>آخر نشاط</th><th></th></tr></thead><tbody>
@@ -1164,6 +1169,11 @@ async function pageSecurity() {
       ${d.events.map((e) => { const [i, t] = EVENT_AR[e.kind] || ['•', e.kind]; return html`<tr class="${['login_failed', 'mfa_failed', 'lockout', 'reauth_failed', 'setup_failed', 'reset_mfa_failed'].includes(e.kind) ? 'warn-row' : ''}"><td class="small">${fmtDateTime(e.created_at)}</td><td>${i} ${t}</td><td class="small">${e.name || '—'}</td><td class="small">${e.device || '—'}</td><td class="num small" dir="ltr">${e.ip || '—'}</td></tr>`; })}</tbody></table></div>`);
   bind(c, {
     ...migrationActions(mig),
+    demopurge: async () => {
+      const phrase = await confirmDialog({ title: 'حذف البيانات التجريبية', message: `سيتم حذف ${demo.users} حساب و${demo.stores} متجر و${demo.orders} طلب نهائياً (مع نسخة احتياطية قبلها). للتأكيد اكتب: احذف البيانات التجريبية`, confirmText: 'حذف نهائي', danger: true, input: { label: 'عبارة التأكيد', required: true } });
+      if (!phrase) return;
+      try { const r = await api.post('/api/owner/demo/purge', { confirm: phrase.trim() }); toast(`تم الحذف: ${r.users} حساب، ${r.stores} متجر، ${r.orders} طلب`, 'success'); router.run(); } catch (e) { errorToast(e); }
+    },
     rev: async (el) => { if (await confirmDialog({ title: 'إنهاء الجلسة', message: 'سيتم تسجيل خروج هذا الجهاز فوراً.', confirmText: 'إنهاء', danger: true })) { await api.post(`/api/owner/sessions/${el.dataset.id}/revoke`); toast('تم إنهاء الجلسة', 'success'); router.run(); } },
     revall: async () => { const r = await api.post('/api/owner/sessions/revoke-all', {}); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); },
     revstaff: async () => { if (await confirmDialog({ title: 'إنهاء كل الجلسات', message: 'سيتم تسجيل خروج جميع الموظفين وأجهزتك الأخرى فوراً.', confirmText: 'إنهاء الكل', danger: true })) { const r = await api.post('/api/owner/sessions/revoke-all', { includeStaff: true }); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); } },

@@ -115,3 +115,21 @@ test('migration handover: read-only blocks changes, redirect moves visitors and 
   await ok(api('POST', '/api/owner/migration/handover', { token: owner, body: { mode: 'off' } }));
   assert.equal((await api('GET', '/customer/')).status, 200);
 });
+
+test('launch cleanup: demo accounts, stores and orders are removed; real accounts stay; backup first', async () => {
+  // A real customer registered after the install, with the same kind of number as the demo ones.
+  q.run("INSERT INTO users(role, name, phone, password_hash, status, created_at) VALUES ('customer', 'زبون حقيقي', '0912000099', 'x', 'active', datetime('now', '+1 day'))");
+  const before = await ok(api('GET', '/api/owner/demo', { token: owner }));
+  assert.ok(before.users > 0 && before.stores > 0);
+  assert.equal((await api('POST', '/api/owner/demo/purge', { token: owner, body: { confirm: 'نعم' } })).status, 400, 'exact phrase required');
+  const r = await ok(api('POST', '/api/owner/demo/purge', { token: owner, body: { confirm: 'احذف البيانات التجريبية' } }));
+  assert.equal(r.users, before.users); assert.equal(r.stores, before.stores);
+  assert.ok(fs.existsSync(path.join(dir, 'backups', r.backup)), 'backup taken first');
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM users WHERE phone = '0912000099'").n, 1, 'real account kept');
+  assert.ok(q.get('SELECT 1 FROM owner_auth o JOIN users u ON u.id = o.user_id'), 'owner kept');
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM stores').n, 0);
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM orders").n, 0);
+  assert.deepEqual(q.all('PRAGMA foreign_key_check'), [], 'no broken references');
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM (SELECT journal_id, SUM(amount) s FROM ledger_lines GROUP BY journal_id HAVING s != 0)').n, 0, 'books still balance');
+  assert.equal((await ok(api('GET', '/api/meta'))).demo, false);
+});

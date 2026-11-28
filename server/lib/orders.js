@@ -211,7 +211,14 @@ function releaseOrder(order) {
   if (order.promo_code) q.run('UPDATE promo_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?', order.promo_code);
 }
 
-const refundNote = (o) => (o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة' : '');
+const refundNote = (o) => (o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة'
+  : o.payment_method === 'direct_store' && o.payment_receipt ? ' — لو حوّلت المبلغ، المتجر ملزم بإرجاعه لك. لو ما رجع، قدّم شكوى من صفحة الطلب وحنتابعها معاك' : '');
+/** A voided order the customer had already paid for by transfer needs a human to make sure the money goes back. */
+function flagPaidVoid(o, why) {
+  if (o.payment_method !== 'direct_store' || !o.payment_receipt) return;
+  q.run('UPDATE orders SET needs_review = 1 WHERE id = ?', o.id);
+  q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', o.id, o.status, o.status, null, 'system', `${why} — العميل أرفق إيصال تحويل: يجب التأكد من إرجاع المبلغ له`);
+}
 
 export function merchantAccept(order, user, prepMinutes, { paymentConfirmed = false } = {}) {
   return tx(() => acceptInTx(order, user, prepMinutes, paymentConfirmed));
@@ -233,6 +240,7 @@ export function merchantReject(order, user, reason) {
   return tx(() => {
     const o = transition({ orderId: order.id, from: [STATUS.PLACED], to: STATUS.REJECTED, actor: { id: user.id, role: 'merchant' }, note: reason, set: { reject_reason: reason } });
     releaseOrder(o);
+    flagPaidVoid(o, 'رفض المتجر طلباً مدفوعاً');
     notify(o.customer_id, 'عذراً، تم رفض طلبك', `${reason}${refundNote(o)}`, `#/order/${o.id}`);
     return o;
   });
@@ -321,8 +329,9 @@ export function cancelOrder(order, actor, reason) {
     const o = transition({ orderId: order.id, from: allowed, to: STATUS.CANCELLED, actor, note: `${CANCEL_STAGE_AR[stage]} — ${reason}`, set: { cancel_reason: reason, cancelled_by: actor.role, cancel_stage: stage, needs_review: stage === 'before_acceptance' ? 0 : 1 } });
     withdrawOffers(o.id);
     releaseOrder(o);
+    flagPaidVoid(o, actor.role === 'customer' ? 'العميل ألغى طلباً حوّل مبلغه' : 'أُلغي طلب مدفوع');
     const store = q.get('SELECT owner_id FROM stores WHERE id = ?', o.store_id);
-    notify(store.owner_id, `تم إلغاء الطلب ${o.code}`, reason, '#/orders');
+    notify(store.owner_id, `تم إلغاء الطلب ${o.code}`, `${reason}${o.payment_method === 'direct_store' && o.payment_receipt ? ' — العميل كان حوّل المبلغ: لو وصلكم، أرجعوه له' : ''}`, '#/orders');
     if (actor.role !== 'customer') notify(o.customer_id, 'تم إلغاء طلبك', `${reason}${refundNote(o)}`, `#/order/${o.id}`);
     if (o.courier_id) notify(o.courier_id, `تم إلغاء الطلب ${o.code}`, reason, '#/');
     return o;

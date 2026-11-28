@@ -329,3 +329,24 @@ test('v1 databases migrate: payment_method CHECK removed, rows kept', async () =
   `], { input: '', encoding: 'utf8' });
   assert.deepEqual(JSON.parse(out.trim().split('\n').pop()), [false, 1]);
 });
+
+test('paid orders: longer acceptance window, refund follow-up when voided, old receipts cleaned up', async () => {
+  const { expireUnacceptedOrders, storageHousekeeping } = await import('../server/lib/jobs.js');
+  const o = await place();
+  q.run("UPDATE orders SET created_at = datetime('now', '-12 minutes') WHERE id = ?", o.id);
+  expireUnacceptedOrders();
+  assert.equal(q.get('SELECT status FROM orders WHERE id = ?', o.id).status, 'PLACED', 'a paid order gets the longer window (20 min)');
+  q.run("UPDATE orders SET created_at = datetime('now', '-25 minutes') WHERE id = ?", o.id);
+  expireUnacceptedOrders();
+  const c = q.get('SELECT status, needs_review FROM orders WHERE id = ?', o.id);
+  assert.equal(c.status, 'CANCELLED'); assert.equal(c.needs_review, 1, 'refund follow-up flagged for admin');
+  const note = q.get("SELECT body FROM notifications WHERE user_id = (SELECT customer_id FROM orders WHERE id = ?) ORDER BY id DESC LIMIT 1", o.id).body;
+  assert.match(note, /ملزم بإرجاعه/);
+  // Receipts of old finished orders are removed after the retention period; flagged ones are kept.
+  const o2 = await place();
+  q.run("UPDATE orders SET status = 'DELIVERED', delivered_at = datetime('now', '-200 days') WHERE id = ?", o2.id);
+  const r = storageHousekeeping({ force: true });
+  assert.ok(r.removed >= 1);
+  assert.equal(q.get('SELECT payment_receipt FROM orders WHERE id = ?', o2.id).payment_receipt, null);
+  assert.ok(q.get('SELECT payment_receipt FROM orders WHERE id = ?', o.id).payment_receipt, 'order under review keeps its receipt');
+});

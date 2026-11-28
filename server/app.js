@@ -62,9 +62,15 @@ export function createServer({ quiet = false } = {}) {
         if (await handoverGuard(req, res, url, raw)) return;
       }
       if (url.pathname.startsWith('/api/')) {
-        // Global per-IP API budget (abuse / scraping), plus a tighter budget for authentication endpoints.
-        if (hit(`api:${ip}`, Number(process.env.API_RATE_LIMIT || 600), 60_000)) throw new HttpError(429, 'طلبات كثيرة جداً، حاول بعد قليل');
-        if (/^\/api\/(auth|owner)\//.test(url.pathname) && hit(`auth:${ip}`, Number(process.env.AUTH_RATE_LIMIT || 30), 60_000)) {
+        // API budget against abuse/scraping. Signed-in requests are counted per account; anonymous ones per IP with a
+        // higher ceiling, because Sudanese mobile networks put many real users behind one shared IP (CGNAT).
+        const bearer = String(req.headers.authorization || '');
+        const who = bearer.startsWith('Bearer ') && bearer.length > 20 ? `tok:${bearer.slice(-24)}` : `ip:${ip}`;
+        // The per-IP ceiling always applies (so made-up tokens cannot dodge it); real accounts also get their own budget.
+        if (hit(`api:ip:${ip}`, Number(process.env.API_IP_RATE_LIMIT || 3000), 60_000)
+          || (who.startsWith('tok:') && hit(`api:${who}`, Number(process.env.API_RATE_LIMIT || 600), 60_000))) throw new HttpError(429, 'طلبات كثيرة جداً، حاول بعد قليل');
+        // Sign-in endpoints also have per-phone / per-account limits; this per-IP ceiling only stops floods.
+        if (/^\/api\/(auth|owner)\//.test(url.pathname) && hit(`auth:${ip}`, Number(process.env.AUTH_RATE_LIMIT || 120), 60_000)) {
           throw Object.assign(new HttpError(429, 'محاولات كثيرة، حاول مرة أخرى بعد دقيقة'), { en: 'Too many attempts, try again in a minute.' });
         }
         // Same-origin enforcement for state-changing requests sent by browsers (defence in depth; tokens are not cookies).

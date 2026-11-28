@@ -1,7 +1,7 @@
 // Merchant partner endpoints: store ops, order queue, catalog CRUD, analytics, document resubmission.
 import { q, tx } from '../db.js';
 import { bad, notFound, forbidden } from '../lib/http.js';
-import { v, parse, parsePartial } from '../lib/validate.js';
+import { v, parse, parsePartial, imageRef } from '../lib/validate.js';
 import { requireRole, audit, verifyPassword } from '../lib/auth.js';
 import { limit } from '../lib/security.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
@@ -41,7 +41,7 @@ function myCategory(store, id) {
 
 const storeShape = {
   name: v.str({ min: 2, max: 80 }), description: v.str({ max: 300, optional: true }), address: v.str({ min: 3, max: 200 }),
-  logo: v.str({ max: 300, optional: true }), cover: v.str({ max: 300, optional: true }), tags: v.str({ max: 200, optional: true }),
+  logo: imageRef(), cover: imageRef(), tags: v.str({ max: 200, optional: true }),
   op_status: v.oneOf(['open', 'busy', 'closed']), open_time: v.str({ pattern: HHMM }), close_time: v.str({ pattern: HHMM }),
   prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }), free_delivery: v.bool(),
   promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }), payment_info: v.str({ max: 300, optional: true }),
@@ -49,7 +49,7 @@ const storeShape = {
 };
 const productShape = {
   category_id: v.int({ min: 1, optional: true }), name: v.str({ min: 2, max: 100 }), description: v.str({ max: 400, optional: true }),
-  price: v.int({ min: 0, max: 10_000_000 }), image: v.str({ max: 300, optional: true }), unit_label: v.str({ max: 40, optional: true }),
+  price: v.int({ min: 0, max: 10_000_000 }), image: imageRef(), unit_label: v.str({ max: 40, optional: true }),
   stock_qty: v.int({ min: 0, max: 1_000_000, optional: true }), in_stock: v.bool(), featured: v.bool({ optional: true }),
   requires_rx: v.bool({ optional: true }), active: v.bool({ optional: true }), sort: v.int({ min: 0, max: 10000, optional: true }),
 };

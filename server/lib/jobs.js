@@ -3,6 +3,9 @@ import { q, getSetting } from '../db.js';
 import { cancelOrder } from './orders.js';
 import { audit } from './auth.js';
 import { notify, publish } from './events.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
 import { createBackup, listBackups } from './backup.js';
 import { runDispatch } from './dispatch.js';
 import { weeklyStatementJob } from './statements.js';
@@ -16,12 +19,16 @@ function notifyStaff(perm, title, body, link) {
 /** Cancel orders the merchant did not accept in time. Returns the number cancelled. */
 export function expireUnacceptedOrders() {
   const mins = Number(getSetting('merchant_accept_timeout_min', 8));
+  // Orders the customer already paid by transfer (receipt attached) give the cashier longer to check the account.
+  const paidMins = Number(getSetting('merchant_accept_timeout_paid_min', 20));
   if (!mins) return 0;
-  const rows = q.all("SELECT * FROM orders WHERE status = 'PLACED' AND julianday('now') - julianday(created_at) > ? / 1440.0", mins);
+  const rows = q.all(`SELECT * FROM orders WHERE status = 'PLACED'
+    AND julianday('now') - julianday(created_at) > (CASE WHEN payment_receipt IS NOT NULL THEN ? ELSE ? END) / 1440.0`, paidMins || mins, mins);
   let n = 0;
   for (const o of rows) {
+    const m = o.payment_receipt ? (paidMins || mins) : mins;
     try {
-      cancelOrder(o, { id: null, role: 'system' }, `لم يقبل المتجر الطلب خلال ${mins} دقائق — تم الإلغاء تلقائياً`);
+      cancelOrder(o, { id: null, role: 'system' }, `لم يقبل المتجر الطلب خلال ${m} دقيقة — تم الإلغاء تلقائياً`);
       audit(null, 'order.auto_cancelled', 'order', o.id, { code: o.code, minutes: mins });
       notifyStaff('orders.view', `إلغاء تلقائي للطلب ${o.code}`, `المتجر لم يرد خلال ${mins} دقائق`, '#/orders?scope=all');
       n++;
@@ -35,7 +42,8 @@ export function alertUnassignedOrders() {
   const mins = Number(getSetting('dispatch_alert_min', 10));
   if (!mins) return 0;
   const rows = q.all(`SELECT o.id, o.code, s.name AS store_name FROM orders o JOIN stores s ON s.id = o.store_id
-    WHERE o.status = 'READY_FOR_PICKUP' AND o.courier_id IS NULL AND o.dispatch_alerted = 0
+    WHERE o.status IN ('PREPARING','READY_FOR_PICKUP') AND o.courier_id IS NULL AND o.dispatch_alerted = 0
+    AND (o.status = 'READY_FOR_PICKUP' OR o.payment_method <> 'direct_store' OR o.payment_status = 'confirmed')
     AND julianday('now') - julianday(COALESCE(o.ready_at, o.accepted_at)) > ? / 1440.0`, mins);
   for (const o of rows) {
     q.run('UPDATE orders SET dispatch_alerted = 1 WHERE id = ?', o.id);
@@ -43,6 +51,36 @@ export function alertUnassignedOrders() {
     publish('admin', 'badges', {});
   }
   return rows.length;
+}
+
+/**
+ * Storage housekeeping (daily): payment receipts of finished orders are deleted after the retention period
+ * (default 180 days) so the disk does not fill up, and the owner is warned when free space runs low.
+ */
+let lastHousekeeping = 0;
+export function storageHousekeeping({ force = false } = {}) {
+  if (!force && Date.now() - lastHousekeeping < 23 * 3600e3) return null;
+  lastHousekeeping = Date.now();
+  const days = Number(getSetting('receipt_retention_days', 180));
+  let removed = 0;
+  if (days > 0) {
+    const rows = q.all(`SELECT id, payment_receipt FROM orders WHERE payment_receipt IS NOT NULL
+      AND status IN ('DELIVERED','CANCELLED','REJECTED','DELIVERY_FAILED') AND needs_review = 0
+      AND julianday('now') - julianday(COALESCE(delivered_at, updated_at, created_at)) > ?`, days);
+    for (const r of rows) {
+      fs.rmSync(path.join(config.privateUploads, r.payment_receipt), { force: true });
+      q.run("UPDATE orders SET payment_receipt = NULL WHERE id = ?", r.id);
+      removed++;
+    }
+  }
+  let freePct = null;
+  try {
+    const st = fs.statfsSync(config.dataDir);
+    freePct = Math.round((st.bavail / st.blocks) * 100);
+    if (freePct < 15) notifyStaff('staff.manage', '⚠️ مساحة التخزين قاربت على الامتلاء', `المساحة الفاضية ${freePct}% فقط — راجع النسخ الاحتياطية والملفات`, '#/backups');
+  } catch { /* statfs not available */ }
+  if (removed) console.log(`[jobs] removed ${removed} old payment receipts (> ${days} days)`);
+  return { removed, freePct };
 }
 
 export function dailyBackup() {
@@ -53,7 +91,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob]) {
+    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

@@ -717,6 +717,35 @@ CREATE TABLE IF NOT EXISTS ai_meetings (
 
 `;
 
+// Indexes for the lookups every screen makes (an order's items and history, a user's notifications, a store's
+// products...). Created after the migrations so they may use columns added there. Safe to run on every start.
+const INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events(order_id, id);
+CREATE INDEX IF NOT EXISTS idx_reviews_order ON reviews(order_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_target ON reviews(target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_lines_journal ON ledger_lines(journal_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_journals_ref ON ledger_journals(ref_type, ref_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, id);
+CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
+CREATE INDEX IF NOT EXISTS idx_categories_store ON categories(store_id);
+CREATE INDEX IF NOT EXISTS idx_modifier_groups_product ON modifier_groups(product_id);
+CREATE INDEX IF NOT EXISTS idx_modifier_options_group ON modifier_options(group_id);
+CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses(user_id);
+CREATE INDEX IF NOT EXISTS idx_stores_city ON stores(city_id, approval_status);
+CREATE INDEX IF NOT EXISTS idx_stores_owner ON stores(owner_id);
+CREATE INDEX IF NOT EXISTS idx_offers_order ON delivery_offers(order_id);
+CREATE INDEX IF NOT EXISTS idx_offers_courier ON delivery_offers(courier_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_store_status ON orders(store_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_receipt ON orders(payment_receipt);
+CREATE INDEX IF NOT EXISTS idx_orders_rx ON orders(rx_file);
+CREATE INDEX IF NOT EXISTS idx_store_documents_store ON store_documents(store_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id, id);
+CREATE INDEX IF NOT EXISTS idx_phone_otps_ref ON phone_otps(ref_hash);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+`;
+
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
   ['orders', 'dispatch_alerted', 'INTEGER NOT NULL DEFAULT 0'],
@@ -772,6 +801,8 @@ export function openDb(file = config.dbFile) {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
     if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
+  db.exec(INDEXES);
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;
 }

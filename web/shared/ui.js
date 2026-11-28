@@ -203,7 +203,7 @@ export function fileToDataUrl(file, { maxDim = 1400, quality = 0.82, allowPdf = 
 }
 
 // ---------- Router (hash based) ----------
-export function createRouter(routes, { onRoute } = {}) {
+export function createRouter(routes, { onRoute, before } = {}) {
   const compiled = routes.map(([pattern, fn]) => {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/:([a-zA-Z]+)/g, (_, k) => { keys.push(k); return '([^/?]+)'; }) + '/?$');
@@ -219,6 +219,8 @@ export function createRouter(routes, { onRoute } = {}) {
         const params = {};
         r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
         onRoute?.(p);
+        // e.g. load the app's settings again if the first attempt failed (weak network), instead of crashing a page.
+        if (before) { try { await before(); } catch (e) { errorToast(e); return; } }
         try { await r.fn({ params, query, path: p }); } catch (e) { console.error(e); errorToast(e); }
         return;
       }

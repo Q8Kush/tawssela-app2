@@ -135,8 +135,13 @@ export const normRecovery = (c) => String(c || '').toUpperCase().replace(/[^A-Z2
 
 // ---------------- Request helpers ----------------
 export function clientIp(req) {
-  // Railway's proxy appends the real client address; take the first hop.
-  return String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim().slice(0, 64);
+  // X-Real-IP is set (and any copy sent by the client overwritten) by the edge proxy: Railway's edge, or Caddy on our
+  // own server (configured with header_up X-Real-IP). Never trust the first X-Forwarded-For entry, which the client
+  // can write itself; as a fallback take the last hop, which the nearest proxy appended.
+  const real = String(req.headers['x-real-ip'] || '').trim();
+  if (real) return real.slice(0, 64);
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return String(xff.at(-1) || req.socket?.remoteAddress || 'unknown').slice(0, 64);
 }
 export const userAgent = (req) => String(req.headers['user-agent'] || '').slice(0, 300);
 export function deviceLabel(ua) {

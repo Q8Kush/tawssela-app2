@@ -32,7 +32,8 @@ function cityOr404(id) {
 const pointFrom = (query) => (query.lat && query.lng ? { lat: Number(query.lat), lng: Number(query.lng) } : null);
 
 export function registerPublic(r) {
-  r.get('/api/health', () => ({ ok: true, time: new Date().toISOString() }));
+  // Health check for the host: also proves the database answers (a broken disk shows up as unhealthy, not as 200).
+  r.get('/api/health', () => { q.get('SELECT 1 AS ok'); return { ok: true, time: new Date().toISOString() }; });
 
   r.get('/api/meta', () => ({
     verticals: VERTICALS,

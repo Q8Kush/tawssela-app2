@@ -20,7 +20,7 @@ export function startMigrationWait() {
     try {
       if (url.pathname === '/api/migration/status') return sendJson(res, 200, { waiting: true, source: source || null });
       if (url.pathname === '/api/migration/import' && req.method === 'POST') {
-        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+        const ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '').trim();
         const n = (tries.get(ip) || 0) + 1; tries.set(ip, n);
         if (n > 20) return sendJson(res, 429, { error: 'محاولات كثيرة، انتظر قليلاً' });
         if (!source) return sendJson(res, 500, { error: 'عنوان الخادم القديم غير مضبوط في إعدادات هذا الخادم' });
