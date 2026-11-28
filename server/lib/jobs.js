@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { createBackup, listBackups } from './backup.js';
+import { sendOffsiteBackup } from './offsite.js';
 import { runDispatch } from './dispatch.js';
 import { weeklyStatementJob } from './statements.js';
 
@@ -83,6 +84,14 @@ export function storageHousekeeping({ force = false } = {}) {
   return { removed, freePct };
 }
 
+/** Weekly encrypted copy emailed to the owner (runs only once a key exists; at most one attempt per hour). */
+let offsiteTried = 0;
+export function weeklyOffsite() {
+  if (Date.now() - offsiteTried < 3600e3) return;
+  offsiteTried = Date.now();
+  sendOffsiteBackup().catch((e) => console.error('[jobs] off-site backup:', e.message));
+}
+
 export function dailyBackup() {
   const last = listBackups()[0];
   if (last && Date.now() - new Date(last.created_at).getTime() < 23.5 * 3600e3) return null;
@@ -91,7 +100,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping]) {
+    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping, weeklyOffsite]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

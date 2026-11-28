@@ -148,3 +148,10 @@ Tawseela with **zero additional cost**:
   named participants answer, Ahmed writes the minutes on close.
 - Also added: customer complaints (`/customer/#/complaints`), payment-receipt upload on orders (store still confirms),
   admin complaints page (`/admin/#/complaints`).
+
+## Off-site backup (weekly, encrypted, emailed to the owner)
+
+Owner → Security → «نسخة احتياطية أسبوعية في بريدك»: create the backup key (shown once — write it down), then a
+compressed AES-256-GCM encrypted copy (`.twbk`) of the database (+ uploaded files when they fit) is emailed every week.
+Restore: `node scripts/restore-backup.mjs tawseela-backup-YYYY-MM-DD.twbk "<key>" ./restored` then run the app with
+`DATA_DIR=./restored` (or move it to a server with the migration tools).

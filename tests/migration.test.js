@@ -17,6 +17,8 @@ process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
 process.env.GEMINI_API_KEY = 'gemini-test-key';
 process.env.PUBLIC_URL = 'https://old.example.test';
+process.env.RESEND_API_KEY = 'test';
+process.env.EMAIL_FROM = 'Tawseela <onboarding@resend.dev>';
 const H = await import('./_helpers.js');
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -132,4 +134,35 @@ test('launch cleanup: demo accounts, stores and orders are removed; real account
   assert.deepEqual(q.all('PRAGMA foreign_key_check'), [], 'no broken references');
   assert.equal(q.get('SELECT COUNT(*) AS n FROM (SELECT journal_id, SUM(amount) s FROM ledger_lines GROUP BY journal_id HAVING s != 0)').n, 0, 'books still balance');
   assert.equal((await ok(api('GET', '/api/meta'))).demo, false);
+});
+
+test('weekly off-site backup: encrypted copy emailed to the owner, restorable only with the key', async () => {
+  const before = (await ok(api('GET', '/api/owner/offsite', { token: owner })));
+  assert.equal(before.configured, false);
+  assert.equal((await api('POST', '/api/owner/offsite/send', { token: owner })).status, 400, 'needs a key first');
+  const k = await ok(api('POST', '/api/owner/offsite/key', { token: owner }));
+  assert.match(k.key, /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{1,4})+$/, 'handwriting-safe alphabet');
+  assert.ok(!JSON.stringify(q.all("SELECT value FROM settings WHERE key = 'offsite_backup'")).includes(k.key.replace(/-/g, '')), 'key stored only encrypted');
+  const n0 = H.mails.length;
+  const r = await ok(api('POST', '/api/owner/offsite/send', { token: owner }));
+  assert.equal(r.sent, true); assert.equal(r.included, 'full');
+  const mail = H.mails.slice(n0).find((m) => m.attachments?.length);
+  assert.equal(mail.to, H.OWNER.email);
+  const buf = Buffer.from(mail.attachments[0].content);
+  assert.equal(buf.subarray(0, 5).toString(), 'TWBK1');
+  assert.ok(!buf.includes(Buffer.from('SQLite format')), 'database is not readable without the key');
+  const M2 = await import('../server/lib/offsite.js');
+  assert.throws(() => M2.openBundle(buf, 'A'.repeat(52)), 'wrong key fails');
+  assert.ok(M2.openBundle(buf, k.key.toLowerCase().replace(/-/g, ' ')).files.length, 'key accepted in lower case and with spaces');
+  // The restore script writes a working database.
+  const f = path.join(target, 'b.twbk'); fs.writeFileSync(f, buf);
+  const out = path.join(target, 'restored');
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/restore-backup.mjs', f, k.key, out], { encoding: 'utf8' });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(out, 'tawseela.db'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get().n, q.get('SELECT COUNT(*) AS n FROM users').n);
+  db.close();
+  assert.ok(fs.existsSync(path.join(out, '.secret')));
+  // Weekly job does not resend before a week has passed.
+  assert.equal((await M2.sendOffsiteBackup()).skipped, 'not due');
 });

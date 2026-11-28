@@ -1141,6 +1141,7 @@ async function pageSecurity() {
   const d = await api.get('/api/owner/security');
   const mig = await api.get('/api/owner/migration').catch(() => null);
   const demo = await api.get('/api/owner/demo').catch(() => null);
+  const off = await api.get('/api/owner/offsite').catch(() => null);
   const cfg = d.config;
   const flag = (on, yes, no) => (on ? html`<span class="badge green">✓ ${yes}</span>` : html`<span class="badge amber">${no}</span>`);
   mount(c, html`<div class="grid grid-4">
@@ -1159,6 +1160,16 @@ async function pageSecurity() {
       <p class="small" style="margin:.4rem 0">موجود حالياً: <b class="num">${demo.users}</b> حساب تجريبي · <b class="num">${demo.stores}</b> متجر · <b class="num">${demo.orders}</b> طلب${demo.realOrdersAtDemoStores ? html` (منها <b class="num">${demo.realOrdersAtDemoStores}</b> طلب تجربة من حسابات حقيقية على متاجر تجريبية)` : ''}.</p>
       <p class="tiny muted" style="margin-bottom:.6rem">احذفها يوم الإطلاق. الحسابات الحقيقية ما بتتأثر، وبتتأخذ نسخة احتياطية كاملة تلقائياً قبل الحذف.</p>
       <button class="btn btn-danger btn-sm" data-act="demopurge">حذف البيانات التجريبية</button></div>` : ''}
+    ${off ? html`<div class="card" style="margin-top:1rem"><h4>☁️ نسخة احتياطية أسبوعية في بريدك</h4>
+      <p class="small muted" style="margin:.3rem 0 .6rem">كل أسبوع تتبعت لبريدك نسخة كاملة مضغوطة ومشفّرة من البيانات. لو الخادم ضاع، البيانات بترجع منها بمفتاحك.</p>
+      ${off.configured ? html`<p class="small">الحالة: <span class="badge green">مفعّل</span> · بصمة المفتاح <b class="num" dir="ltr">${off.fingerprint}</b></p>
+        <p class="small" style="margin:.3rem 0">آخر نسخة: ${off.lastSentAt ? html`<b>${fmtDateTime(off.lastSentAt)}</b> <span class="tiny muted">(${(off.lastSize / 1048576).toFixed(1)} ميجا · ${off.lastIncluded === 'full' ? 'كاملة' : 'قاعدة البيانات فقط'})</span>` : html`<span class="muted">لسه ما اترسلت</span>`}</p>
+        ${off.lastError ? html`<div class="alert warn small">آخر محاولة فشلت: ${off.lastError}</div>` : ''}`
+        : html`<p class="small">الحالة: <span class="badge amber">غير مفعّل</span></p>`}
+      ${!off.mail ? html`<div class="alert warn small" style="margin-top:.4rem">خدمة البريد غير مضبوطة.</div>` : ''}
+      <div class="row" style="gap:.5rem;flex-wrap:wrap;margin-top:.6rem">
+        ${off.configured ? html`<button class="btn btn-primary btn-sm" data-act="offsend">📤 أرسل نسخة الآن</button><button class="btn btn-ghost btn-sm" data-act="offkey">تغيير المفتاح</button>`
+          : html`<button class="btn btn-primary btn-sm" data-act="offkey">🔑 تفعيل وإنشاء المفتاح</button>`}</div></div>` : ''}
     ${mig ? migrationCard(mig) : ''}
     <h3 style="margin:1.2rem 0 .6rem">الجلسات النشطة (${d.sessions.length})</h3>
     <div class="table-wrap"><table class="table"><thead><tr><th>المستخدم</th><th>الجهاز</th><th>IP</th><th>بدأت</th><th>آخر نشاط</th><th></th></tr></thead><tbody>
@@ -1169,6 +1180,18 @@ async function pageSecurity() {
       ${d.events.map((e) => { const [i, t] = EVENT_AR[e.kind] || ['•', e.kind]; return html`<tr class="${['login_failed', 'mfa_failed', 'lockout', 'reauth_failed', 'setup_failed', 'reset_mfa_failed'].includes(e.kind) ? 'warn-row' : ''}"><td class="small">${fmtDateTime(e.created_at)}</td><td>${i} ${t}</td><td class="small">${e.name || '—'}</td><td class="small">${e.device || '—'}</td><td class="num small" dir="ltr">${e.ip || '—'}</td></tr>`; })}</tbody></table></div>`);
   bind(c, {
     ...migrationActions(mig),
+    offkey: async () => {
+      if (off.configured && !(await confirmDialog({ title: 'تغيير المفتاح', message: 'النسخ القديمة في بريدك حتحتاج المفتاح القديم. متأكد؟', confirmText: 'تغيير', danger: true }))) return;
+      const k = await api.post('/api/owner/offsite/key', {});
+      const m = modal({ title: 'مفتاح النسخ الاحتياطي — يظهر مرة واحدة', body: html`<div class="alert warn small" style="margin-bottom:.7rem">اكتب المفتاح ده واحفظه في مكان آمن خارج الجوال والبريد (ورقة أو مدير كلمات مرور). بدونه النسخ ما بتتفتح، وما في أي طريقة لاسترجاعه.</div>
+        <div class="card flat num" dir="ltr" style="font-size:1.1rem;letter-spacing:.04em;line-height:1.8;word-break:normal;overflow-wrap:normal;user-select:all;text-align:center">${k.key.split("-").map((g) => html`<span style="white-space:nowrap">${g}</span>`).reduce((a, g, i) => (i ? html`${a}-<wbr>${g}` : html`${g}`), "")}</div>
+        <p class="tiny muted" style="margin-top:.5rem">بصمة المفتاح (للتأكد لاحقاً): <b dir="ltr">${k.fingerprint}</b></p>
+        <label class="check" style="margin-top:.7rem"><input type="checkbox" id="offsaved"> <span class="small">حفظت المفتاح في مكان آمن</span></label>`,
+        foot: html`<button class="btn btn-outline" id="offcopy">نسخ</button><button class="btn btn-primary" id="offdone">تم</button>` });
+      m.el.querySelector('#offcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(k.key); toast('تم النسخ', 'success'); } catch { toast('انسخه يدوياً'); } });
+      m.el.querySelector('#offdone').addEventListener('click', () => { if (!m.el.querySelector('#offsaved').checked) return toast('علّم إنك حفظت المفتاح أولاً'); m.close(); router.run(); return undefined; });
+    },
+    offsend: (el) => busy(el, async () => { const r = await api.post('/api/owner/offsite/send', {}); toast(`اترسلت نسخة (${(r.size / 1048576).toFixed(1)} ميجا) لبريدك`, 'success'); router.run(); }),
     demopurge: async () => {
       const phrase = await confirmDialog({ title: 'حذف البيانات التجريبية', message: `سيتم حذف ${demo.users} حساب و${demo.stores} متجر و${demo.orders} طلب نهائياً (مع نسخة احتياطية قبلها). للتأكيد اكتب: احذف البيانات التجريبية`, confirmText: 'حذف نهائي', danger: true, input: { label: 'عبارة التأكيد', required: true } });
       if (!phrase) return;

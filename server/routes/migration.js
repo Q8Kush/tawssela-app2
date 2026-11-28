@@ -10,6 +10,7 @@ import {
   handoverState, setHandover, pullFromSource, restartSoon,
 } from '../lib/migration.js';
 import { demoPreview, purgeDemoData } from '../lib/demo.js';
+import { offsiteStatus, createOffsiteKey, sendOffsiteBackup } from '../lib/offsite.js';
 import { getSetting } from '../db.js';
 
 const requireOwner = (ctx) => {
@@ -49,6 +50,25 @@ export function registerMigration(r) {
     audit(user, 'migration.handover', 'system', null, h);
     alertOwner('تغيير وضع نقل الخادم', b.mode === 'off' ? 'عاد الخادم للعمل العادي.' : b.mode === 'readonly' ? 'الخادم القديم أصبح للقراءة فقط استعداداً للنسخة النهائية.' : `الخادم القديم يحوّل الزوار إلى ${target}`, { ip, ua });
     return h;
+  });
+
+  // ---- Weekly encrypted backup emailed to the owner ----
+  r.get('/api/owner/offsite', requireOwner, () => offsiteStatus());
+  r.post('/api/owner/offsite/key', requireOwner, requireFreshAuth, ({ user, ip, ua }) => {
+    const replacing = offsiteStatus().configured;
+    const k = createOffsiteKey();
+    audit(user, 'backup.offsite_key_created', 'system', null, { fingerprint: k.fingerprint, replacing });
+    alertOwner(replacing ? 'تم تغيير مفتاح النسخ الاحتياطي' : 'تم تفعيل النسخ الاحتياطي الخارجي', `بصمة المفتاح الجديد: ${k.fingerprint}${replacing ? ' — النسخ القديمة تحتاج المفتاح القديم' : ''}`, { ip, ua });
+    return k;
+  });
+  r.post('/api/owner/offsite/send', requireOwner, requireFreshAuth, async ({ user }) => {
+    limit(`offsite-send:${user.id}`, 5, 3600e3);
+    if (!offsiteStatus().configured) throw err(400, 'فعّل النسخ الاحتياطي وأنشئ المفتاح أولاً', 'Create the backup key first.');
+    const r0 = await sendOffsiteBackup({ force: true });
+    if (r0.skipped === 'no email') throw err(400, 'خدمة البريد غير مضبوطة', 'Email is not configured.');
+    if (!r0.sent) throw err(502, 'تعذّر إرسال النسخة بالبريد، حاول لاحقاً', 'Could not email the backup.');
+    audit(user, 'backup.offsite_sent', 'system', null, { size: r0.size, included: r0.included });
+    return r0;
   });
 
   // ---- Launch-day cleanup of the demo data that came with the first install ----
