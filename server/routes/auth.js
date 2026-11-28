@@ -214,9 +214,11 @@ export function registerAuth(r) {
     const cour = q.get('SELECT user_id, city_id FROM courier_profiles WHERE id_doc = ? OR license_doc = ? OR photo = ?', n, n, n);
     const rx = q.get('SELECT o.customer_id, o.city_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.rx_file = ?', n);
     const rxDraft = q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%${n}%`);
+    const receipt = q.get('SELECT o.customer_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
     const ok = (doc && (doc.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || (cour && (cour.user_id === user.id || hasPerm(user, 'couriers.view')))
       || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || hasPerm(user, 'orders.view')))
+      || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || hasPerm(user, 'orders.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });

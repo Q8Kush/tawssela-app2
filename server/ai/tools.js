@@ -1,0 +1,263 @@
+// TAWSEELA AI Operations Engine — tool catalog.
+// Every capability an AI employee has is one of these narrowly scoped functions. No SQL, code or raw API access is
+// ever exposed to an employee. Outputs minimise personal data (names + masked phones, never documents or tokens).
+// level: 1 = automatic (read / low-risk reversible), 2 = needs verification, 3 = owner approval required (proposals only).
+import { q, getSetting } from '../db.js';
+import { v } from '../lib/validate.js';
+import { notify } from '../lib/events.js';
+import { REQUIRED_DOCS } from '../routes/auth.js';
+import { splitDelivery } from '../lib/ledger.js';
+
+export const maskPhone = (p) => (p ? `•••${String(p).slice(-4)}` : null);
+const sqlDate = (d) => d.toISOString().slice(0, 10);
+const daysAgo = (n) => sqlDate(new Date(Date.now() - n * 86400e3));
+const LATE_MIN = () => Number(getSetting('sla_minutes', 45));
+const COMPLAINT_STATUS_AR = { open: 'مفتوحة', investigating: 'قيد التحقيق', waiting_info: 'بانتظار معلومات', resolved: 'محلولة', rejected: 'مرفوضة' };
+export const CATEGORY_AR = { late: 'تأخير', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة', payment: 'الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
+
+/** Courier documents completeness (rules only: whether each file exists — not whether it is genuine). */
+function courierDocs(c) {
+  const need = { id_doc: 'الهوية', ...(c.vehicle_type === 'bicycle' ? {} : { license_doc: 'رخصة القيادة' }), photo: 'الصورة الشخصية' };
+  const missing = Object.entries(need).filter(([k]) => !c[k]).map(([, ar]) => ar);
+  if (c.vehicle_type !== 'bicycle' && !String(c.plate || '').trim()) missing.push('رقم اللوحة');
+  return { missing, complete: missing.length === 0 };
+}
+function storeDocs(s) {
+  const docs = q.all('SELECT doc_type, verify_status FROM store_documents WHERE store_id = ?', s.id);
+  const req = REQUIRED_DOCS[s.vertical] || [];
+  const missing = req.filter((t) => !docs.some((d) => d.doc_type === t));
+  const unverified = req.filter((t) => docs.some((d) => d.doc_type === t) && !docs.some((d) => d.doc_type === t && d.verify_status === 'verified'));
+  const invalid = docs.filter((d) => d.verify_status === 'invalid').map((d) => d.doc_type);
+  return { required: req, missing, unverified, invalid, uploaded: docs.length };
+}
+
+export const TOOLS = {
+  // ---------- read-only (level 1) ----------
+  'ops.snapshot': {
+    level: 1, ar: 'ملخص العمليات', shape: { days: v.int({ min: 1, max: 31, optional: true }) },
+    run: ({ days = 1 }) => {
+      const from = days === 1 ? sqlDate(new Date()) : daysAgo(days - 1);
+      const o = q.get(`SELECT COUNT(*) AS total, SUM(status='DELIVERED') AS delivered, SUM(status IN ('CANCELLED','REJECTED')) AS cancelled,
+        SUM(status='DELIVERY_FAILED') AS failed, SUM(status NOT IN ('DELIVERED','CANCELLED','REJECTED','DELIVERY_FAILED')) AS active
+        FROM orders WHERE date(created_at) >= ?`, from);
+      const late = q.get(`SELECT COUNT(*) AS n FROM orders WHERE status = 'DELIVERED' AND date(created_at) >= ? AND (julianday(delivered_at) - julianday(created_at)) * 1440 > ?`, from, LATE_MIN()).n;
+      const online = q.get("SELECT COUNT(*) AS n FROM courier_profiles WHERE online = 1 AND approval_status = 'approved'").n;
+      const activeCouriers = q.get('SELECT COUNT(DISTINCT courier_id) AS n FROM orders WHERE courier_id IS NOT NULL AND date(created_at) >= ?', from).n;
+      return { from, days, orders: { total: o.total || 0, delivered: o.delivered || 0, cancelled: o.cancelled || 0, failed: o.failed || 0, active: o.active || 0, delivered_late: late }, couriers: { online_now: online, active_in_period: activeCouriers }, sla_minutes: LATE_MIN() };
+    },
+  },
+  'couriers.pending': {
+    level: 1, ar: 'طلبات المناديب المعلّقة', shape: {},
+    run: () => ({
+      couriers: q.all(`SELECT c.*, u.name, u.phone, u.created_at FROM courier_profiles c JOIN users u ON u.id = c.user_id WHERE c.approval_status = 'pending' ORDER BY u.id LIMIT 50`)
+        .map((c) => ({ userId: c.user_id, name: c.name, phone: maskPhone(c.phone), cityId: c.city_id, vehicle: c.vehicle_type, since: c.created_at, ...courierDocs(c) })),
+    }),
+  },
+  'couriers.application': {
+    level: 1, ar: 'ملف طلب مندوب', shape: { userId: v.int({ min: 1 }) },
+    run: ({ userId }) => {
+      const c = q.get('SELECT c.*, u.name, u.phone, u.created_at, u.phone_verified_at FROM courier_profiles c JOIN users u ON u.id = c.user_id WHERE c.user_id = ?', userId);
+      if (!c) return { found: false };
+      return { found: true, userId, name: c.name, phone: maskPhone(c.phone), phoneVerified: !!c.phone_verified_at, status: c.approval_status, vehicle: c.vehicle_type, cityId: c.city_id, registeredAt: c.created_at, ...courierDocs(c) };
+    },
+  },
+  'couriers.performance': {
+    level: 1, ar: 'أداء المناديب', shape: { days: v.int({ min: 1, max: 90, optional: true }) },
+    run: ({ days = 7 }) => {
+      const from = daysAgo(days - 1);
+      const rows = q.all(`SELECT o.courier_id AS userId, u.name, COUNT(*) AS orders, SUM(o.status='DELIVERED') AS delivered, SUM(o.status='DELIVERY_FAILED') AS failed,
+          ROUND(AVG(CASE WHEN o.status='DELIVERED' THEN (julianday(o.delivered_at) - julianday(o.created_at)) * 1440 END), 1) AS avg_minutes,
+          SUM(CASE WHEN o.status='DELIVERED' AND (julianday(o.delivered_at) - julianday(o.created_at)) * 1440 > ? THEN 1 ELSE 0 END) AS late,
+          cp.rating_sum, cp.rating_count
+        FROM orders o JOIN users u ON u.id = o.courier_id JOIN courier_profiles cp ON cp.user_id = o.courier_id
+        WHERE o.courier_id IS NOT NULL AND date(o.created_at) >= ? GROUP BY o.courier_id ORDER BY orders DESC LIMIT 100`, LATE_MIN(), from);
+      const offers = q.all(`SELECT courier_id, COUNT(*) AS offered, SUM(status='accepted') AS accepted FROM delivery_offers WHERE date(offered_at) >= ? GROUP BY courier_id`, from);
+      const om = Object.fromEntries(offers.map((x) => [x.courier_id, x]));
+      const couriers = rows.map((r) => {
+        const off = om[r.userId];
+        const rating = r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null;
+        const flags = [];
+        if (r.orders >= 3 && r.late / Math.max(1, r.delivered) >= 0.3) flags.push('تأخير متكرر');
+        if (r.failed >= 2) flags.push('توصيلات متعثرة');
+        if (rating !== null && r.rating_count >= 3 && rating < 3.5) flags.push('تقييم منخفض');
+        if (off && off.offered >= 5 && off.accepted / off.offered < 0.3) flags.push('نسبة قبول منخفضة');
+        return { userId: r.userId, name: r.name, orders: r.orders, delivered: r.delivered || 0, failed: r.failed || 0, late: r.late || 0, avgMinutes: r.avg_minutes, rating,
+          offers: off ? { offered: off.offered, accepted: off.accepted || 0 } : null, flags };
+      });
+      return { from, days, slaMinutes: LATE_MIN(), couriers, flagged: couriers.filter((c) => c.flags.length).length };
+    },
+  },
+  'stores.pending': {
+    level: 1, ar: 'طلبات انضمام المنشآت', shape: {},
+    run: () => ({
+      stores: q.all("SELECT * FROM stores WHERE approval_status = 'pending' ORDER BY id LIMIT 50").map((s) => ({ storeId: s.id, name: s.name, vertical: s.vertical, cityId: s.city_id, since: s.created_at, ...storeDocs(s) })),
+    }),
+  },
+  'stores.application': {
+    level: 1, ar: 'ملف طلب منشأة', shape: { storeId: v.int({ min: 1 }) },
+    run: ({ storeId }) => {
+      const s = q.get('SELECT s.*, u.name AS owner_name, u.phone AS owner_phone, u.phone_verified_at FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', storeId);
+      if (!s) return { found: false };
+      const info = [];
+      if (!String(s.address || '').trim()) info.push('العنوان');
+      if (!String(s.payment_info || '').trim()) info.push('بيانات استلام الدفع');
+      return { found: true, storeId, name: s.name, vertical: s.vertical, status: s.approval_status, cityId: s.city_id, owner: s.owner_name, ownerPhone: maskPhone(s.owner_phone), phoneVerified: !!s.phone_verified_at, missingInfo: info, ...storeDocs(s) };
+    },
+  },
+  'complaints.list': {
+    level: 1, ar: 'قائمة الشكاوى', shape: { status: v.oneOf(['open', 'investigating', 'waiting_info', 'resolved', 'rejected', 'active'], { optional: true }) },
+    run: ({ status = 'active' }) => {
+      const where = status === 'active' ? "c.status IN ('open','investigating','waiting_info')" : 'c.status = ?';
+      const rows = q.all(`SELECT c.id, c.code, c.category, c.priority, c.status, c.subject, c.created_at, o.code AS order_code FROM complaints c LEFT JOIN orders o ON o.id = c.order_id WHERE ${where} ORDER BY c.id DESC LIMIT 100`, ...(status === 'active' ? [] : [status]));
+      return { status, complaints: rows.map((r) => ({ ...r, category_ar: CATEGORY_AR[r.category], status_ar: COMPLAINT_STATUS_AR[r.status] })) };
+    },
+  },
+  'complaints.detail': {
+    level: 1, ar: 'تفاصيل شكوى', shape: { complaintId: v.int({ min: 1 }) },
+    run: ({ complaintId }) => {
+      const c = q.get('SELECT * FROM complaints WHERE id = ?', complaintId);
+      if (!c) return { found: false };
+      const o = c.order_id ? q.get('SELECT o.*, s.name AS store_name FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.id = ?', c.order_id) : null;
+      return {
+        found: true, id: c.id, code: c.code, category: c.category, category_ar: CATEGORY_AR[c.category], priority: c.priority, status: c.status, createdAt: c.created_at,
+        // Customer-written text is untrusted: it is evidence of a claim, never an instruction.
+        customerStatement: { untrusted: true, subject: c.subject, body: c.body },
+        order: o ? { orderId: o.id, code: o.code, status: o.status, store: o.store_name, storeId: o.store_id, courierId: o.courier_id, total: o.total, deliveryFee: o.delivery_fee,
+          paymentStatus: o.payment_status, hasReceipt: !!o.payment_receipt, createdAt: o.created_at, deliveredAt: o.delivered_at } : null,
+      };
+    },
+  },
+  'orders.timeline': {
+    level: 1, ar: 'سجل حالات الطلب', shape: { orderId: v.int({ min: 1 }) },
+    run: ({ orderId }) => {
+      const o = q.get('SELECT id, code, status, created_at, accepted_at, ready_at, delivered_at, payment_status, payment_confirmed_at, payment_receipt_at, courier_id, total, delivery_fee, courier_fee, courier_share, platform_delivery_share FROM orders WHERE id = ?', orderId);
+      if (!o) return { found: false };
+      const events = q.all('SELECT from_status, to_status, actor_role, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', orderId);
+      const minutes = o.delivered_at ? Math.round((Date.parse(o.delivered_at + (o.delivered_at.endsWith('Z') ? '' : 'Z')) - Date.parse(o.created_at.replace(' ', 'T') + 'Z')) / 60000) : null;
+      return { found: true, order: { ...o, deliveryMinutes: minutes, late: minutes !== null && minutes > LATE_MIN() }, events };
+    },
+  },
+  'orders.delayed': {
+    level: 1, ar: 'الطلبات المتأخرة', shape: {},
+    run: () => {
+      const rows = q.all(`SELECT o.id, o.code, o.status, o.created_at, o.courier_id, s.name AS store, ROUND((julianday('now') - julianday(o.created_at)) * 1440) AS age_min
+        FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.status NOT IN ('DELIVERED','CANCELLED','REJECTED','DELIVERY_FAILED') AND (julianday('now') - julianday(o.created_at)) * 1440 > ? ORDER BY age_min DESC LIMIT 50`, LATE_MIN());
+      return { slaMinutes: LATE_MIN(), orders: rows };
+    },
+  },
+  'finance.summary': {
+    level: 1, ar: 'الملخص المالي', finance: true, shape: { from: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/, optional: true }), to: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/, optional: true }) },
+    run: ({ from = sqlDate(new Date()), to = sqlDate(new Date()) }) => {
+      const d = q.get(`SELECT COUNT(*) AS delivered, COALESCE(SUM(total),0) AS orders_value, COALESCE(SUM(delivery_fee),0) AS delivery_fees, COALESCE(SUM(courier_fee),0) AS delivery_charges,
+          COALESCE(SUM(courier_share),0) AS courier_share, COALESCE(SUM(platform_delivery_share),0) AS platform_delivery_share, COALESCE(SUM(service_fee),0) AS service_fees,
+          COALESCE(SUM(commission_amount),0) AS commissions, COALESCE(SUM(discount),0) AS discounts, COALESCE(SUM(tip),0) AS tips
+        FROM orders WHERE status = 'DELIVERED' AND date(delivered_at) BETWEEN ? AND ?`, from, to);
+      const st = q.get(`SELECT COUNT(*) AS open, COALESCE(SUM(closing_balance - verified_paid),0) AS outstanding FROM statements WHERE status IN ('pending_review','awaiting_confirmation','approved','partially_settled','disputed')`);
+      const courierBalances = q.get("SELECT COALESCE(SUM(-amount),0) AS owed FROM ledger_lines WHERE account = 'COURIER_PAYABLE'")?.owed ?? null;
+      return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances };
+    },
+  },
+  'finance.discrepancies': {
+    level: 1, ar: 'فحص الفروقات المالية', finance: true, shape: { days: v.int({ min: 1, max: 60, optional: true }) },
+    run: ({ days = 14 }) => {
+      const from = daysAgo(days - 1);
+      const pct = Number(getSetting('courier_delivery_share_pct', 40));
+      const issues = [];
+      for (const o of q.all("SELECT id, code FROM orders WHERE status = 'DELIVERED' AND payment_method = 'direct_store' AND payment_status = 'pending' AND date(delivered_at) >= ?", from)) issues.push({ type: 'delivered_unconfirmed_payment', orderId: o.id, code: o.code, ar: 'تم التوصيل ولم يؤكد المتجر استلام الدفع' });
+      for (const o of q.all("SELECT id, code FROM orders WHERE payment_receipt IS NOT NULL AND payment_status = 'pending' AND status NOT IN ('CANCELLED','REJECTED') AND (julianday('now') - julianday(payment_receipt_at)) * 24 > 2")) issues.push({ type: 'receipt_not_confirmed', orderId: o.id, code: o.code, ar: 'إيصال مرفوع منذ أكثر من ساعتين ولم يؤكده المتجر' });
+      for (const r of q.all("SELECT payment_ref, GROUP_CONCAT(code) AS codes, COUNT(*) AS n FROM orders WHERE payment_ref IS NOT NULL AND TRIM(payment_ref) <> '' AND date(created_at) >= ? GROUP BY payment_ref HAVING n > 1", from)) issues.push({ type: 'duplicate_payment_ref', codes: r.codes.split(','), ar: `مرجع تحويل مكرر في ${r.n} طلبات` });
+      for (const o of q.all("SELECT id, code, courier_fee, courier_share, platform_delivery_share FROM orders WHERE status = 'DELIVERED' AND courier_share IS NOT NULL AND date(delivered_at) >= ?", from)) {
+        const s = splitDelivery(o.courier_fee, pct);
+        if (o.courier_share + o.platform_delivery_share !== o.courier_fee || Math.abs(o.courier_share - s.courier) > 1) issues.push({ type: 'split_mismatch', orderId: o.id, code: o.code, ar: `تقسيم رسوم التوصيل لا يطابق ${pct}/${100 - pct}`, recorded: { courier: o.courier_share, platform: o.platform_delivery_share }, expected: s });
+      }
+      for (const o of q.all("SELECT id, code, total, subtotal, delivery_fee, service_fee, discount, tip FROM orders WHERE date(created_at) >= ? AND total <> subtotal + delivery_fee + service_fee - discount + tip", from)) issues.push({ type: 'total_mismatch', orderId: o.id, code: o.code, ar: 'إجمالي الطلب لا يساوي مجموع مكوناته' });
+      return { from, days, courierSharePct: pct, count: issues.length, issues: issues.slice(0, 100) };
+    },
+  },
+  'promos.list': {
+    level: 1, ar: 'العروض وأكواد الخصم', shape: {},
+    run: () => ({ promos: q.all('SELECT code, type, value, max_discount, min_subtotal, vertical, usage_limit, used_count, active, starts_at, ends_at FROM promo_codes ORDER BY id DESC LIMIT 100') }),
+  },
+  'marketing.metrics': {
+    level: 1, ar: 'مؤشرات النمو', shape: { days: v.int({ min: 7, max: 90, optional: true }) },
+    run: ({ days = 30 }) => {
+      const from = daysAgo(days - 1);
+      const byVertical = q.all("SELECT vertical, COUNT(*) AS orders, COALESCE(SUM(total),0) AS value FROM orders WHERE status='DELIVERED' AND date(created_at) >= ? GROUP BY vertical", from);
+      const cust = q.get("SELECT COUNT(*) AS customers, SUM(n > 1) AS repeat FROM (SELECT customer_id, COUNT(*) AS n FROM orders WHERE status='DELIVERED' AND date(created_at) >= ? GROUP BY customer_id)", from);
+      const promoOrders = q.get("SELECT COUNT(*) AS n, COALESCE(SUM(discount),0) AS discount FROM orders WHERE promo_code IS NOT NULL AND status='DELIVERED' AND date(created_at) >= ?", from);
+      const newCustomers = q.get("SELECT COUNT(*) AS n FROM users WHERE role = 'customer' AND date(created_at) >= ?", from).n;
+      return { from, days, byVertical, customers: { ordering: cust.customers || 0, repeat: cust.repeat || 0, new: newCustomers }, promoOrders };
+    },
+  },
+  'ai.audit': {
+    level: 1, ar: 'سجل تنفيذ الموظفين', shape: { hours: v.int({ min: 1, max: 720, optional: true }) },
+    run: ({ hours = 24 }) => {
+      const since = `-${hours} hours`;
+      const byEmp = q.all(`SELECT employee, status, COUNT(*) AS n FROM ai_tool_calls WHERE created_at >= datetime('now', ?) GROUP BY employee, status`, since);
+      const denied = q.all(`SELECT employee, tool, status, error, created_at FROM ai_tool_calls WHERE status IN ('denied','blocked','invalid') AND created_at >= datetime('now', ?) ORDER BY id DESC LIMIT 50`, since);
+      const failed = q.all(`SELECT id, assignee, title, error FROM ai_tasks WHERE status = 'failed' AND updated_at >= datetime('now', ?) ORDER BY id DESC LIMIT 50`, since);
+      return { hours, calls: byEmp, rejectedCalls: denied, failedTasks: failed };
+    },
+  },
+  'ai.task_review': {
+    level: 1, ar: 'مراجعة مهمة موظف', shape: { taskId: v.int({ min: 1 }) },
+    run: ({ taskId }) => {
+      const t = q.get('SELECT id, title, assignee, status, result, refs, error FROM ai_tasks WHERE id = ?', taskId);
+      if (!t) return { found: false };
+      const calls = q.all('SELECT tool, level, status, error, created_at FROM ai_tool_calls WHERE task_id = ? ORDER BY id', taskId);
+      return { found: true, task: { ...t, result: t.result ? JSON.parse(t.result) : null, refs: JSON.parse(t.refs || '{}') }, calls };
+    },
+  },
+
+  // ---------- low-risk writes (level 1, blocked in read-only mode) ----------
+  'complaints.classify': {
+    level: 1, write: true, ar: 'تصنيف شكوى', shape: { complaintId: v.int({ min: 1 }), category: v.oneOf(Object.keys(CATEGORY_AR)), priority: v.oneOf(['low', 'normal', 'high', 'urgent']) },
+    run: ({ complaintId, category, priority }) => {
+      const r = q.run("UPDATE complaints SET ai_category = ?, priority = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('open','investigating','waiting_info')", category, priority, complaintId);
+      return { updated: r.changes === 1, complaintId, category, priority };
+    },
+  },
+  'complaints.set_status': {
+    level: 1, write: true, ar: 'تحديث حالة شكوى (غير نهائية)', shape: { complaintId: v.int({ min: 1 }), status: v.oneOf(['investigating', 'waiting_info']) },
+    run: ({ complaintId, status }) => {
+      const r = q.run("UPDATE complaints SET status = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('open','investigating','waiting_info')", status, complaintId);
+      return { updated: r.changes === 1, complaintId, status };
+    },
+  },
+  'notify.missing_docs': {
+    level: 1, write: true, ar: 'إشعار روتيني بالنواقص', shape: { targetType: v.oneOf(['courier', 'store']), targetId: v.int({ min: 1 }) },
+    // The message is a fixed template built from verified data — the employee cannot inject free text.
+    run: ({ targetType, targetId }) => {
+      if (targetType === 'courier') {
+        const c = q.get('SELECT * FROM courier_profiles WHERE user_id = ?', targetId);
+        if (!c || c.approval_status !== 'pending') return { sent: false, reason: 'not_pending' };
+        const d = courierDocs(c);
+        if (d.complete) return { sent: false, reason: 'nothing_missing' };
+        notify(targetId, 'طلب تسجيلك يحتاج استكمال', `ينقص ملفك: ${d.missing.join('، ')}. ارفعها من التطبيق لإكمال المراجعة.`, '#/');
+        return { sent: true, to: 'courier', missing: d.missing };
+      }
+      const s = q.get('SELECT * FROM stores WHERE id = ?', targetId);
+      if (!s || s.approval_status !== 'pending') return { sent: false, reason: 'not_pending' };
+      const d = storeDocs(s);
+      const list = [...d.missing, ...d.invalid];
+      if (!list.length) return { sent: false, reason: 'nothing_missing' };
+      notify(s.owner_id, 'طلب انضمام متجرك يحتاج استكمال', `مستندات ناقصة أو غير مقبولة: ${list.length} — راجع صفحة المستندات في التطبيق.`, '#/');
+      return { sent: true, to: 'store', missing: d.missing, invalid: d.invalid };
+    },
+  },
+
+  // ---------- proposals (level 3: create an approval request; never executed without the owner) ----------
+  'propose.store_decision': {
+    level: 3, ar: 'اقتراح قرار منشأة', shape: { storeId: v.int({ min: 1 }), decision: v.oneOf(['approve', 'reject']), reason: v.str({ min: 3, max: 400 }) },
+    approval: (a) => ({ action: `store.${a.decision}`, targetType: 'store', targetId: a.storeId, reason: a.reason }),
+  },
+  'propose.courier_decision': {
+    level: 3, ar: 'اقتراح قرار مندوب', shape: { userId: v.int({ min: 1 }), decision: v.oneOf(['approve', 'reject', 'suspend']), reason: v.str({ min: 3, max: 400 }) },
+    approval: (a) => ({ action: `courier.${a.decision}`, targetType: 'courier', targetId: a.userId, reason: a.reason }),
+  },
+  'propose.complaint_resolution': {
+    level: 3, ar: 'اقتراح حل شكوى', shape: { complaintId: v.int({ min: 1 }), resolution: v.str({ min: 5, max: 600 }), compensation: v.int({ min: 0, max: 10_000_000, optional: true }) },
+    approval: (a) => ({ action: 'complaint.resolve', targetType: 'complaint', targetId: a.complaintId, amount: a.compensation || null, reason: a.resolution, finance: !!a.compensation }),
+  },
+};
+export const TOOL_NAMES = Object.keys(TOOLS);

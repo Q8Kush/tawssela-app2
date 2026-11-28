@@ -14,6 +14,7 @@ import { createBackup, listBackups, backupPath } from '../lib/backup.js';
 import { forbidden } from '../lib/http.js';
 import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked } from '../lib/orders.js';
 import { REQUIRED_DOCS } from './auth.js';
+import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
 
 const staff = requireRole('staff', 'super_admin');
@@ -154,32 +155,18 @@ export function registerAdmin(r) {
     return { documents: q.all('SELECT * FROM store_documents WHERE store_id = ?', s.id) };
   });
   r.post('/api/admin/merchants/:id/approve', P('merchants.approve'), ({ user, params }) => {
-    const s = storeOr404(params.id);
-    assertCity(user, s.city_id);
-    if (!['pending', 'rejected'].includes(s.approval_status)) throw conflict('المتجر ليس بانتظار الموافقة');
-    const docs = q.all('SELECT doc_type, verify_status FROM store_documents WHERE store_id = ?', s.id);
-    const missing = REQUIRED_DOCS[s.vertical].filter((t) => !docs.some((d) => d.doc_type === t && d.verify_status === 'verified'));
-    if (missing.length) throw bad('يجب التحقق من جميع المستندات المطلوبة قبل الاعتماد', { missing });
-    q.run("UPDATE stores SET approval_status = 'approved', rejection_reason = NULL WHERE id = ?", s.id);
-    audit(user, 'merchant.approved', 'store', s.id, {});
-    notify(s.owner_id, 'تم اعتماد متجرك 🎉', 'متجرك الآن ظاهر للعملاء، ابدأ باستقبال الطلبات', '#/');
-    publish('admin', 'badges', {});
-    return { store: storeOr404(s.id) };
+    assertCity(user, storeOr404(params.id).city_id);
+    return { store: approveStore(user, params.id) };
   });
-  const merchantDecision = (to, from, action, title) => ({ user, params, body }) => {
+  const merchantDecision = (kind) => ({ user, params, body }) => {
     const s = storeOr404(params.id);
     assertCity(user, s.city_id);
-    const b = parse({ reason: v.str({ min: to === 'approved' ? 0 : 3, max: 300, optional: to === 'approved' }) }, body);
-    if (!from.includes(s.approval_status)) throw conflict('لا يمكن تنفيذ هذا الإجراء في الحالة الحالية');
-    q.run('UPDATE stores SET approval_status = ?, rejection_reason = ?, op_status = CASE WHEN ? = \'approved\' THEN op_status ELSE \'closed\' END WHERE id = ?', to, b.reason || null, to, s.id);
-    audit(user, action, 'store', s.id, { reason: b.reason });
-    notify(s.owner_id, title, b.reason || '', '#/');
-    publish('admin', 'badges', {});
-    return { store: storeOr404(s.id) };
+    const b = parse({ reason: v.str({ min: kind === 'reactivated' ? 0 : 3, max: 300, optional: kind === 'reactivated' }) }, body);
+    return { store: decideStore(user, s.id, kind, b.reason) };
   };
-  r.post('/api/admin/merchants/:id/reject', P('merchants.approve'), merchantDecision('rejected', ['pending'], 'merchant.rejected', 'تم رفض طلب انضمام متجرك'));
-  r.post('/api/admin/merchants/:id/suspend', P('merchants.approve'), merchantDecision('suspended', ['approved'], 'merchant.suspended', 'تم إيقاف متجرك مؤقتاً'));
-  r.post('/api/admin/merchants/:id/reactivate', P('merchants.approve'), merchantDecision('approved', ['suspended'], 'merchant.reactivated', 'تم إعادة تفعيل متجرك'));
+  r.post('/api/admin/merchants/:id/reject', P('merchants.approve'), merchantDecision('rejected'));
+  r.post('/api/admin/merchants/:id/suspend', P('merchants.approve'), merchantDecision('suspended'));
+  r.post('/api/admin/merchants/:id/reactivate', P('merchants.approve'), merchantDecision('reactivated'));
   r.patch('/api/admin/merchants/:id', P('merchants.approve'), ({ user, params, body }) => {
     const s = storeOr404(params.id);
     assertCity(user, s.city_id);
@@ -253,23 +240,18 @@ export function registerAdmin(r) {
     assertCity(user, c.city_id);
     return { courier: { ...c, position: courierPosition(c.user_id), city: q.get('SELECT name_ar FROM cities WHERE id = ?', c.city_id).name_ar } };
   });
-  const courierDecision = (to, from, action, title) => ({ user, params, body }) => {
+  const courierDecision = (kind) => ({ user, params, body }) => {
     const c = courierOr404(params.id);
     assertCity(user, c.city_id);
-    const needsReason = to === 'rejected' || to === 'suspended';
+    const needsReason = kind === 'rejected' || kind === 'suspended';
     const b = parse({ reason: v.str({ min: needsReason ? 3 : 0, max: 300, optional: !needsReason }) }, body);
-    if (!from.includes(c.approval_status)) throw conflict('لا يمكن تنفيذ هذا الإجراء في الحالة الحالية');
-    if (to !== 'approved' && c.shift_id) closeShift({ id: c.user_id }, { force: true });
-    q.run('UPDATE courier_profiles SET approval_status = ?, rejection_reason = ?, online = CASE WHEN ? = \'approved\' THEN online ELSE 0 END WHERE user_id = ?', to, b.reason || null, to, c.user_id);
-    audit(user, action, 'courier', c.user_id, { reason: b.reason });
-    notify(c.user_id, title, b.reason || '', '#/');
-    publish('admin', 'badges', {});
+    decideCourier(user, c.user_id, kind, b.reason);
     return { courier: courierOr404(c.user_id) };
   };
-  r.post('/api/admin/couriers/:id/approve', P('couriers.approve'), courierDecision('approved', ['pending', 'rejected'], 'courier.approved', 'تم تفعيل حسابك كمندوب 🎉'));
-  r.post('/api/admin/couriers/:id/reject', P('couriers.approve'), courierDecision('rejected', ['pending'], 'courier.rejected', 'يرجى إعادة رفع المستندات'));
-  r.post('/api/admin/couriers/:id/suspend', P('couriers.approve'), courierDecision('suspended', ['approved'], 'courier.suspended', 'تم إيقاف حسابك مؤقتاً'));
-  r.post('/api/admin/couriers/:id/reactivate', P('couriers.approve'), courierDecision('approved', ['suspended'], 'courier.reactivated', 'تم إعادة تفعيل حسابك'));
+  r.post('/api/admin/couriers/:id/approve', P('couriers.approve'), courierDecision('approved'));
+  r.post('/api/admin/couriers/:id/reject', P('couriers.approve'), courierDecision('rejected'));
+  r.post('/api/admin/couriers/:id/suspend', P('couriers.approve'), courierDecision('suspended'));
+  r.post('/api/admin/couriers/:id/reactivate', P('couriers.approve'), courierDecision('reactivated'));
 
   // ---------- Finance ----------
   r.get('/api/admin/finance/couriers', P('finance.view'), ({ user, query }) => {

@@ -6,6 +6,7 @@ import { createServer } from './app.js';
 import { startJobs } from './lib/jobs.js';
 import { getSetting, setSetting } from './db.js';
 import { ensureWabaSubscription } from './lib/whatsapp.js';
+import { startAiWorker } from './ai/worker.js';
 
 openDb();
 if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
@@ -14,7 +15,7 @@ if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
 }
 // Databases seeded by an earlier version: detect demo data so login hints can show test accounts.
 if (getSetting('demo_mode', null) === null) setSetting('demo_mode', !!q.get("SELECT 1 FROM users WHERE phone = '0912000001'"));
-if (process.env.JOBS_DISABLED !== 'true') startJobs();
+if (process.env.JOBS_DISABLED !== 'true') { startJobs(); startAiWorker(); }
 
 const server = createServer({ quiet: process.env.LOG_REQUESTS === 'false' });
 server.listen(config.port, config.host, () => {

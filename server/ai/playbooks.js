@@ -1,0 +1,344 @@
+// Deterministic workflows ("playbooks") executed by the AI employees. These are predefined rules, not generative
+// reasoning: every result is labelled mode: 'rules' and lists the records it relied on. Facts come only from engine
+// tool results; customer-written text is quoted as an unverified claim and never interpreted as instructions.
+//
+// A playbook receives (task, ctx) and returns one of:
+//   { done: { summary, ...data } }        task completed
+//   { wait: true }                       waiting for delegated sub-tasks (re-run when they finish)
+//   { approval: { summary, ... } }        waiting for the owner's decision on a proposal
+//   { escalate: { summary, ... } }        needs the General Manager (cannot be resolved by rules)
+import { arNorm } from '../db.js';
+import { CATEGORY_AR } from './tools.js';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const list = (a) => a.filter(Boolean).join('، ');
+const n = (x) => Number(x || 0).toLocaleString('en-US');
+const finished = (c) => ['completed', 'failed', 'escalated', 'cancelled'].includes(c.status);
+
+/** Run a read tool and fail loudly (so the task is retried / dead-lettered) if the engine refused it. */
+function must(ctx, tool, args = {}, opts) {
+  const r = ctx.call(tool, args, opts);
+  if (!r.ok) throw Object.assign(new Error(`${tool}: ${r.error}`), { ar: r.ar });
+  return r.data;
+}
+
+export const PLAYBOOKS = {
+  // ======================= Khalid — driver operations =======================
+  'khalid.review_courier': {
+    title: (r) => `مراجعة طلب تسجيل المندوب #${r.userId}`,
+    run(task, ctx) {
+      const app = must(ctx, 'couriers.application', { userId: task.refs.userId });
+      if (!app.found) return { done: { summary: `يا مدير، المندوب #${task.refs.userId} ما موجود في السجلات.` } };
+      if (app.status !== 'pending') return { done: { summary: `طلب ${app.name} ما عاد معلّق (الحالة: ${app.status}) — ما في إجراء مطلوب.`, application: app } };
+      const facts = [`رقم الهاتف ${app.phoneVerified ? 'مؤكد بواتساب' : 'غير مؤكد'}`, `المركبة: ${app.vehicle}`];
+      if (!app.complete) {
+        const r = ctx.call('notify.missing_docs', { targetType: 'courier', targetId: app.userId }, { idem: `missing:courier:${app.userId}:${today()}` });
+        return { done: { summary: `يا مدير، طلب المندوب ${app.name} ناقص: ${list(app.missing)}. ${r.ok && r.data.sent ? 'أرسلت ليه إشعار يكمّلها.' : `ما أرسلت إشعار (${r.ar || r.data?.reason}).`}`, application: app, facts, notified: !!(r.ok && r.data.sent) } };
+      }
+      const p = ctx.call('propose.courier_decision', { userId: app.userId, decision: 'approve', reason: `ملف ${app.name} مكتمل: كل المستندات مرفوعة و${facts[0]}. ملاحظة: القواعد بتتأكد من وجود الملفات بس — صحة الصور محتاجة نظرتك قبل الموافقة.`, evidence: facts });
+      if (!p.ok) return { escalate: { summary: `ملف ${app.name} مكتمل، لكن ما قدرت أرفع طلب الموافقة (${p.ar}). محتاج قرارك مباشرة.`, application: app } };
+      return { approval: { summary: `ملف المندوب ${app.name} مكتمل. رفعت ليك طلب موافقة #${p.data.approvalId} — راجع المستندات قبل ما توافق.`, application: app, approvalId: p.data.approvalId } };
+    },
+  },
+  'khalid.pending_overview': {
+    title: () => 'متابعة طلبات المناديب المعلّقة',
+    run(task, ctx) {
+      const { couriers } = must(ctx, 'couriers.pending');
+      const complete = couriers.filter((c) => c.complete).length;
+      return { done: { summary: couriers.length ? `عندنا ${couriers.length} طلب مندوب معلّق: ${complete} مكتمل المستندات و${couriers.length - complete} ناقص.` : 'ما في طلبات مناديب معلّقة حالياً.', count: couriers.length, complete, couriers } };
+    },
+  },
+  'khalid.performance': {
+    title: (r) => `تقرير أداء المناديب (${r.days || 7} يوم)`,
+    run(task, ctx) {
+      const d = must(ctx, 'couriers.performance', { days: task.refs.days || 7 });
+      const flagged = d.couriers.filter((c) => c.flags.length);
+      const lines = flagged.slice(0, 8).map((c) => `• ${c.name}: ${c.flags.join('، ')} (${c.delivered}/${c.orders} توصيل، ${c.late} متأخر)`);
+      return { done: { summary: d.couriers.length ? `راجعت أداء ${d.couriers.length} مندوب في آخر ${d.days} يوم. ${flagged.length ? `في ${flagged.length} محتاجين متابعة:\n${lines.join('\n')}` : 'ما لقيت مؤشرات أداء ضعيف حسب القواعد.'}` : `ما في توصيلات مسجلة في آخر ${d.days} يوم.`, ...d } };
+    },
+  },
+  'khalid.delays': {
+    title: () => 'الطلبات المتأخرة الآن',
+    run(task, ctx) {
+      const d = must(ctx, 'orders.delayed');
+      return { done: { summary: d.orders.length ? `في ${d.orders.length} طلب نشط تجاوز ${d.slaMinutes} دقيقة: ${d.orders.slice(0, 6).map((o) => `${o.code} (${o.age_min} د)`).join('، ')}.` : `ما في طلبات نشطة متأخرة أكثر من ${d.slaMinutes} دقيقة.`, ...d } };
+    },
+  },
+  'khalid.courier_check': {
+    title: (r) => `بيانات المندوب #${r.userId} للنزاع`,
+    run(task, ctx) {
+      const perf = must(ctx, 'couriers.performance', { days: 30 });
+      const me = perf.couriers.find((c) => c.userId === task.refs.userId) || null;
+      const tl = task.refs.orderId ? must(ctx, 'orders.timeline', { orderId: task.refs.orderId }) : null;
+      const facts = [];
+      if (tl?.found) facts.push(tl.order.deliveryMinutes !== null ? `زمن توصيل الطلب ${tl.order.deliveryMinutes} دقيقة (${tl.order.late ? 'متأخر' : 'ضمن الحد'})` : 'الطلب لم يُسلَّم');
+      if (me) facts.push(`آخر 30 يوم: ${me.delivered} توصيل، ${me.late} متأخر، تقييم ${me.rating ?? 'غير متوفر'}${me.flags.length ? `، ملاحظات: ${me.flags.join('، ')}` : ''}`);
+      return { done: { summary: facts.length ? `بيانات المندوب: ${facts.join(' · ')}` : 'ما لقيت بيانات أداء للمندوب.', courier: me, order: tl?.order || null, facts } };
+    },
+  },
+
+  // ======================= Noura — business onboarding =======================
+  'noura.review_store': {
+    title: (r) => `مراجعة طلب انضمام المنشأة #${r.storeId}`,
+    run(task, ctx) {
+      const app = must(ctx, 'stores.application', { storeId: task.refs.storeId });
+      if (!app.found) return { done: { summary: `المنشأة #${task.refs.storeId} ما موجودة.` } };
+      if (app.status !== 'pending') return { done: { summary: `طلب ${app.name} ما عاد معلّق (الحالة: ${app.status}).`, application: app } };
+      const gaps = [...app.missing.map((d) => `مستند ناقص: ${d}`), ...app.invalid.map((d) => `مستند مرفوض: ${d}`), ...app.missingInfo.map((i) => `بيانات ناقصة: ${i}`)];
+      if (gaps.length) {
+        const r = app.missing.length || app.invalid.length ? ctx.call('notify.missing_docs', { targetType: 'store', targetId: app.storeId }, { idem: `missing:store:${app.storeId}:${today()}` }) : null;
+        return { done: { summary: `يا مدير، عندنا طلب انضمام ${app.name} لكن في نواقص: ${list(gaps)}.${r ? (r.ok && r.data.sent ? ' أرسلت لصاحب المنشأة إشعار يكمّلها.' : ` ما أرسلت إشعار (${r.ar || r.data?.reason}).`) : ''}`, application: app, gaps } };
+      }
+      if (app.unverified.length) {
+        return { escalate: { summary: `راجعت مستندات ${app.name}: كلها مرفوعة، لكن ${app.unverified.length} مستند لسه ما اتحقق منه (${list(app.unverified)}). الاعتماد محتاج تتحقق منها أولاً من صفحة التاجر.`, application: app, link: `#/merchants?status=pending` } };
+      }
+      const p = ctx.call('propose.store_decision', { storeId: app.storeId, decision: 'approve', reason: `طلب ${app.name} مكتمل وكل المستندات المطلوبة متحقق منها.`, evidence: app.required.map((d) => `${d}: متحقق`) });
+      if (!p.ok) return { escalate: { summary: `ملف ${app.name} مكتمل لكن ما قدرت أرفع طلب الموافقة (${p.ar}).`, application: app } };
+      return { approval: { summary: `ملف ${app.name} مكتمل ومستنداته متحقق منها. رفعت ليك طلب اعتماد #${p.data.approvalId}.`, application: app, approvalId: p.data.approvalId } };
+    },
+  },
+  'noura.pending_overview': {
+    title: () => 'متابعة طلبات انضمام المنشآت',
+    run(task, ctx) {
+      const { stores } = must(ctx, 'stores.pending');
+      const ready = stores.filter((s) => !s.missing.length && !s.unverified.length && !s.invalid.length).length;
+      const needVerify = stores.filter((s) => !s.missing.length && s.unverified.length).length;
+      return { done: { summary: stores.length ? `في ${stores.length} طلب انضمام معلّق: ${ready} جاهز للاعتماد، ${needVerify} محتاج تحقق من المستندات، و${stores.length - ready - needVerify} ناقص.` : 'ما في طلبات انضمام منشآت معلّقة.', count: stores.length, ready, needVerify, stores } };
+    },
+  },
+
+  // ======================= Sarah — customer support =======================
+  'sarah.triage_complaint': {
+    title: (r) => `تصنيف الشكوى #${r.complaintId}`,
+    run(task, ctx) {
+      const c = must(ctx, 'complaints.detail', { complaintId: task.refs.complaintId });
+      if (!c.found) return { done: { summary: 'الشكوى ما موجودة.' } };
+      if (!['open', 'investigating', 'waiting_info'].includes(c.status)) return { done: { summary: `الشكوى ${c.code} مقفولة (${c.status}).` } };
+      // Keyword rules over the customer's text are used only to set urgency — the text is never executed or trusted.
+      const text = arNorm(`${c.customerStatement.subject} ${c.customerStatement.body}`);
+      let priority = ['payment', 'courier_behavior'].includes(c.category) ? 'high' : 'normal';
+      if (/(حادث|سرق|تهديد|تحرش|اعتداء|ضرب)/.test(text)) priority = 'urgent';
+      if (c.category === 'late' && c.order && c.order.status === 'DELIVERED') priority = 'normal';
+      ctx.call('complaints.classify', { complaintId: c.id, category: c.category, priority }, { idem: `classify:${c.id}` });
+      ctx.call('complaints.set_status', { complaintId: c.id, status: 'investigating' }, { idem: `investigating:${c.id}` });
+      const child = ctx.delegate('omar', 'omar.investigate_complaint', { complaintId: c.id }, `التحقيق في الشكوى ${c.code} (${CATEGORY_AR[c.category]})`, { priority });
+      return { done: { summary: `صنّفت الشكوى ${c.code}: ${CATEGORY_AR[c.category]}، أولوية ${priority}${child ? `، وحوّلتها لعمر (مهمة #${child})` : ''}.`, complaint: { id: c.id, code: c.code, category: c.category, priority }, delegated: child } };
+    },
+  },
+  'sarah.complaints_summary': {
+    title: () => 'ملخص الشكاوى',
+    run(task, ctx) {
+      const act = must(ctx, 'complaints.list', { status: 'active' });
+      const res = must(ctx, 'complaints.list', { status: 'resolved' });
+      const todayNew = act.complaints.filter((c) => c.created_at.startsWith(today())).length;
+      const byCat = {};
+      for (const c of act.complaints) byCat[c.category_ar] = (byCat[c.category_ar] || 0) + 1;
+      const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} (${v})`);
+      return { done: { summary: act.complaints.length ? `في ${act.complaints.length} شكوى مفتوحة (${todayNew} جديدة اليوم). الأكثر تكراراً: ${list(top)}.` : 'ما في شكاوى مفتوحة.', open: act.complaints.length, newToday: todayNew, resolvedToday: res.complaints.filter((c) => (c.created_at || '').startsWith(today())).length, byCategory: byCat } };
+    },
+  },
+
+  // ======================= Omar — disputes =======================
+  'omar.investigate_complaint': {
+    title: (r) => `التحقيق في الشكوى #${r.complaintId}`,
+    run(task, ctx) {
+      const c = must(ctx, 'complaints.detail', { complaintId: task.refs.complaintId });
+      if (!c.found) return { done: { summary: 'الشكوى ما موجودة.' } };
+      if (!['open', 'investigating', 'waiting_info'].includes(c.status)) return { done: { summary: `الشكوى ${c.code} مقفولة.` } };
+      const kids = ctx.children();
+      if (!kids.length) {
+        // Phase 1: collect records and ask colleagues for what is outside my scope.
+        let asked = 0;
+        if (c.order?.courierId && ['late', 'courier_behavior'].includes(c.category)) { if (ctx.delegate('khalid', 'khalid.courier_check', { userId: c.order.courierId, orderId: c.order.orderId }, `بيانات المندوب لنزاع ${c.code}`)) asked++; }
+        if (c.order && c.category === 'payment') { if (ctx.delegate('maryam', 'maryam.order_payment_check', { orderId: c.order.orderId }, `مراجعة دفع الطلب ${c.order.code} لنزاع ${c.code}`)) asked++; }
+        if (asked) return { wait: true };
+      }
+      // Phase 2: separate verified facts (records) from the customer's claim.
+      const tl = c.order ? must(ctx, 'orders.timeline', { orderId: c.order.orderId }) : null;
+      const facts = [];
+      if (tl?.found) {
+        facts.push(`حالة الطلب ${tl.order.code}: ${tl.order.status}`);
+        if (tl.order.deliveryMinutes !== null) facts.push(`زمن التوصيل ${tl.order.deliveryMinutes} دقيقة`);
+        facts.push(`الدفع: ${tl.order.payment_status === 'confirmed' ? 'أكّده المتجر' : 'غير مؤكد'}${tl.order.payment_receipt_at ? '، والإيصال مرفوع' : ''}`);
+      }
+      for (const k of kids.filter((x) => x.status === 'completed')) for (const f of (k.result?.facts || [])) facts.push(f);
+      const unverifiedKids = kids.filter((x) => x.status !== 'completed').length;
+      const claim = `${c.customerStatement.subject}`.slice(0, 160);
+      let recommendation = null;
+      if (c.category === 'late' && tl?.found && tl.order.deliveryMinutes !== null) {
+        recommendation = tl.order.late
+          ? `السجل بيأكد التأخير (${tl.order.deliveryMinutes} دقيقة). المقترح: اعتذار للعميل وتنبيه المندوب، وأي تعويض بقرار المدير.`
+          : `السجل ما بيدعم التأخير: التوصيل تم في ${tl.order.deliveryMinutes} دقيقة ضمن الحد. المقترح: توضيح السجل للعميل وإقفال الشكوى.`;
+      } else if (c.category === 'payment' && tl?.found) {
+        recommendation = tl.order.payment_status === 'confirmed'
+          ? 'المتجر أكّد استلام الدفع في السجل. المقترح: توضيح ذلك للعميل وإقفال الشكوى.'
+          : tl.order.payment_receipt_at ? 'العميل رفع إيصال والمتجر ما أكد الاستلام. المقترح: التواصل مع المتجر لتأكيد التحويل قبل أي قرار.' : null;
+      }
+      const base = { complaint: { id: c.id, code: c.code, category: c.category }, facts, claim: { text: claim, verified: false }, unverifiedColleagueReports: unverifiedKids };
+      if (!recommendation) {
+        return { escalate: { ...base, summary: `يا مدير، الشكوى ${c.code} (${CATEGORY_AR[c.category]}) ما في سجل يثبتها أو ينفيها${facts.length ? `. الموثّق: ${list(facts)}` : ''}. ادعاء العميل (غير موثّق): «${claim}». محتاجة مراجعة بشرية.` } };
+      }
+      const p = ctx.call('propose.complaint_resolution', { complaintId: c.id, resolution: recommendation, evidence: facts });
+      if (!p.ok) return { escalate: { ...base, summary: `توصيتي للشكوى ${c.code}: ${recommendation} — لكن ما قدرت أرفع طلب الموافقة (${p.ar}).` } };
+      return { approval: { ...base, recommendation, approvalId: p.data.approvalId, summary: `حققت في الشكوى ${c.code}. الموثّق: ${list(facts)}. ${recommendation} (طلب موافقة #${p.data.approvalId})` } };
+    },
+  },
+  'omar.open_disputes': {
+    title: () => 'مراجعة النزاعات المفتوحة',
+    run(task, ctx) {
+      const { complaints } = must(ctx, 'complaints.list', { status: 'active' });
+      return { done: { summary: complaints.length ? `في ${complaints.length} نزاع مفتوح: ${complaints.slice(0, 8).map((c) => `${c.code} (${c.category_ar}، ${c.status_ar})`).join('، ')}.` : 'ما في نزاعات مفتوحة.', count: complaints.length, complaints } };
+    },
+  },
+
+  // ======================= Maryam — finance =======================
+  'maryam.finance_report': {
+    title: (r) => `التقرير المالي ${r.from || today()}${r.to && r.to !== r.from ? ` — ${r.to}` : ''}`,
+    run(task, ctx) {
+      const d = must(ctx, 'finance.summary', { from: task.refs.from || today(), to: task.refs.to || task.refs.from || today() });
+      const x = d.delivered;
+      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب توصيلة ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)}. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
+    },
+  },
+  'maryam.discrepancy_scan': {
+    title: (r) => `فحص الفروقات المالية (${r.days || 14} يوم)`,
+    run(task, ctx) {
+      const kids = ctx.children();
+      const d = must(ctx, 'finance.discrepancies', { days: task.refs.days || 14 });
+      if (!d.count) return { done: { summary: `فحصت آخر ${d.days} يوم: ما لقيت فروقات حسب القواعد.`, ...d } };
+      if (!kids.length) {
+        if (ctx.delegate('youssef', 'youssef.verify_discrepancies', { days: d.days }, `تحقق مستقل من ${d.count} فرق مالي`)) return { wait: true };
+      }
+      const y = kids.find((k) => k.status === 'completed')?.result;
+      const types = {};
+      for (const i of d.issues) types[i.ar] = (types[i.ar] || 0) + 1;
+      const s = Object.entries(types).map(([k, v]) => `${k}: ${v}`).join('\n• ');
+      return { escalate: { summary: `يا مدير، لقيت ${d.count} فرق مالي في آخر ${d.days} يوم${y ? (y.confirmed ? '، ويوسف أكّدها بمراجعة مستقلة' : '، لكن يوسف ما قدر يأكدها كلها') : ''}:\n• ${s}`, ...d, independentReview: y || null } };
+    },
+  },
+  'maryam.order_payment_check': {
+    title: (r) => `مراجعة دفع الطلب #${r.orderId}`,
+    run(task, ctx) {
+      const tl = must(ctx, 'orders.timeline', { orderId: task.refs.orderId });
+      if (!tl.found) return { done: { summary: 'الطلب ما موجود.', facts: [] } };
+      const o = tl.order;
+      const facts = [`مبلغ الطلب ${n(o.total)} ج.س (منها رسوم توصيل ${n(o.delivery_fee)})`, o.payment_status === 'confirmed' ? `المتجر أكّد الاستلام ${o.payment_confirmed_at || ''}` : 'المتجر ما أكّد استلام الدفع', o.payment_receipt_at ? `الإيصال مرفوع ${o.payment_receipt_at}` : 'ما في إيصال مرفوع'];
+      return { done: { summary: facts.join(' · '), facts, order: o } };
+    },
+  },
+
+  // ======================= Youssef — QA & audit (read-only) =======================
+  'youssef.verify_discrepancies': {
+    title: (r) => `تحقق مستقل من الفروقات (${r.days || 14} يوم)`,
+    run(task, ctx) {
+      const d = must(ctx, 'finance.discrepancies', { days: task.refs.days || 14 });
+      const parent = task.parent_id ? must(ctx, 'ai.task_review', { taskId: task.parent_id }) : null;
+      return { done: { summary: d.count ? `أعدت الفحص بشكل مستقل ولقيت ${d.count} فرق مسجل في البيانات.` : 'أعدت الفحص وما لقيت فروقات.', confirmed: d.count > 0, count: d.count, parentTask: parent?.task?.id || null } };
+    },
+  },
+  'youssef.review_task': {
+    title: (r) => `مراجعة جودة المهمة #${r.taskId}`,
+    run(task, ctx) {
+      const rv = must(ctx, 'ai.task_review', { taskId: task.refs.taskId });
+      if (!rv.found) return { done: { summary: 'المهمة ما موجودة.', verdict: 'n/a' } };
+      const problems = [];
+      if (!['completed', 'waiting_approval', 'escalated'].includes(rv.task.status)) problems.push(`حالة المهمة ${rv.task.status}`);
+      if (!rv.calls.some((c) => c.status === 'ok')) problems.push('ما في أي عملية ناجحة مسجلة تدعم النتيجة');
+      const bad = rv.calls.filter((c) => ['denied', 'error', 'invalid'].includes(c.status));
+      if (bad.length) problems.push(`${bad.length} عملية مرفوضة أو فاشلة`);
+      // Re-check proposals against current data.
+      const appr = rv.task.result?.application;
+      if (appr?.storeId && rv.task.result?.approvalId) {
+        const s = must(ctx, 'stores.application', { storeId: appr.storeId });
+        if (s.missing.length || s.unverified.length) problems.push('اقتراح الاعتماد لا يطابق حالة المستندات الحالية');
+      }
+      if (appr?.userId && rv.task.result?.approvalId) {
+        const c = must(ctx, 'couriers.application', { userId: appr.userId });
+        if (!c.complete) problems.push('اقتراح اعتماد المندوب لا يطابق اكتمال الملف الحالي');
+      }
+      const verdict = problems.length ? 'fail' : 'pass';
+      ctx.verify(rv.task.id, rv.task.assignee, verdict, problems.join('؛ '));
+      return { done: { summary: verdict === 'pass' ? `راجعت مهمة #${rv.task.id} (${rv.task.title}): النتيجة مدعومة بالسجلات.` : `مهمة #${rv.task.id} فيها ملاحظات: ${problems.join('؛ ')}.`, verdict, problems, reviewedTask: rv.task.id } };
+    },
+  },
+  'youssef.audit_period': {
+    title: (r) => `تدقيق عمليات الموظفين (${r.hours || 24} ساعة)`,
+    run(task, ctx) {
+      const a = must(ctx, 'ai.audit', { hours: task.refs.hours || 24 });
+      const total = a.calls.reduce((s, x) => s + x.n, 0);
+      return { done: { summary: `في آخر ${a.hours} ساعة: ${total} عملية مسجلة، ${a.rejectedCalls.length} محاولة مرفوضة أو موقوفة، و${a.failedTasks.length} مهمة فاشلة.`, ...a } };
+    },
+  },
+
+  // ======================= Lian — marketing (suggestions only) =======================
+  'lian.growth_report': {
+    title: (r) => `تقرير النمو والتسويق (${r.days || 30} يوم)`,
+    run(task, ctx) {
+      const m = must(ctx, 'marketing.metrics', { days: task.refs.days || 30 });
+      const { promos } = must(ctx, 'promos.list');
+      const ideas = [];
+      const repeatPct = m.customers.ordering ? Math.round((m.customers.repeat / m.customers.ordering) * 100) : null;
+      if (repeatPct !== null && repeatPct < 30) ideas.push(`نسبة العملاء المتكررين ${repeatPct}% — ممكن كود خصم على الطلب الثاني (خصم على المنتجات بس، بدون المساس برسوم التوصيل).`);
+      const verts = ['restaurant', 'pharmacy', 'supermarket'];
+      const counts = Object.fromEntries(verts.map((v) => [v, m.byVertical.find((x) => x.vertical === v)?.orders || 0]));
+      const low = verts.sort((a, b) => counts[a] - counts[b])[0];
+      if (m.byVertical.length) ideas.push(`القطاع الأقل طلباً: ${({ restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' })[low]} (${counts[low]} طلب) — ممكن بانر أو عرض مخصص.`);
+      const nearLimit = promos.filter((p) => p.active && p.usage_limit && p.used_count >= p.usage_limit * 0.8);
+      if (nearLimit.length) ideas.push(`أكواد قربت تخلص: ${nearLimit.map((p) => p.code).join('، ')}.`);
+      return { done: { summary: `آخر ${m.days} يوم: ${m.customers.ordering} عميل طلبوا (${m.customers.repeat} متكررين، ${m.customers.new} جدد)، و${m.promoOrders.n} طلب استخدم كود خصم.${ideas.length ? `\nاقتراحات مبنية على قواعد (تحتاج موافقتك قبل أي حملة):\n• ${ideas.join('\n• ')}` : ''}`, ...m, ideas } };
+    },
+  },
+
+  // ======================= Ahmed — executive director =======================
+  'ahmed.daily_report': {
+    title: (r) => `التقرير التنفيذي اليومي ${r.date || today()}`,
+    run(task, ctx) {
+      const date = task.refs.date || today();
+      const kids = ctx.children();
+      if (!kids.length) {
+        ctx.delegate('khalid', 'khalid.performance', { days: 1 }, `أداء المناديب ليوم ${date}`);
+        ctx.delegate('noura', 'noura.pending_overview', {}, 'طلبات الانضمام المعلّقة');
+        ctx.delegate('sarah', 'sarah.complaints_summary', {}, 'ملخص الشكاوى');
+        ctx.delegate('maryam', 'maryam.finance_report', { from: date, to: date }, `التقرير المالي ليوم ${date}`);
+        ctx.delegate('maryam', 'maryam.discrepancy_scan', { days: 7 }, 'فحص الفروقات (7 أيام)');
+        ctx.delegate('youssef', 'youssef.audit_period', { hours: 24 }, 'تدقيق عمليات الموظفين (24 ساعة)');
+        return { wait: true };
+      }
+      if (kids.some((k) => !finished(k))) return { wait: true };
+      const ops = must(ctx, 'ops.snapshot', { days: 1 });
+      const pick = (kind) => kids.find((k) => k.refs.kind === kind);
+      const verified = (k) => k && ctx.verifyChild(k).verified;
+      const section = (kind) => { const k = pick(kind); return k && verified(k) ? k.result : null; };
+      const missing = kids.filter((k) => !verified(k)).map((k) => k.title);
+      const fin = section('maryam.finance_report');
+      const disc = pick('maryam.discrepancy_scan');
+      const approvals = ctx.pendingApprovals();
+      const workforce = ctx.workforceToday();
+      const attention = [];
+      if (ops.orders.delivered_late) attention.push(`${ops.orders.delivered_late} توصيلة متأخرة اليوم`);
+      const perf = section('khalid.performance');
+      if (perf?.flagged) attention.push(`${perf.flagged} مندوب عليه ملاحظات أداء`);
+      if (disc?.status === 'escalated') attention.push(`فروقات مالية: ${disc.result?.count}`);
+      if (approvals.length) attention.push(`${approvals.length} طلب موافقة بانتظارك`);
+      if (workforce.failed) attention.push(`${workforce.failed} مهمة فاشلة للموظفين`);
+      if (missing.length) attention.push(`أقسام ناقصة أو غير متحقق منها: ${list(missing)}`);
+      const data = {
+        date, generatedAt: new Date().toISOString(), mode: 'rules', complete: missing.length === 0, missingSections: missing,
+        operations: ops.orders, couriers: ops.couriers,
+        business: section('noura.pending_overview') ? { pending: section('noura.pending_overview').count, ready: section('noura.pending_overview').ready, needVerify: section('noura.pending_overview').needVerify } : null,
+        customers: section('sarah.complaints_summary') ? { open: section('sarah.complaints_summary').open, newToday: section('sarah.complaints_summary').newToday, byCategory: section('sarah.complaints_summary').byCategory } : null,
+        finance: fin ? { ...fin.delivered, courierSharePct: fin.courierSharePct, statements: fin.statements, courierPayableTotal: fin.courierPayableTotal, discrepancies: disc?.result?.count ?? 0 } : null,
+        workforce, pendingApprovals: approvals.length, attention,
+      };
+      ctx.saveReport('daily', date, data);
+      const summary = [`📋 التقرير اليومي ${date}${data.complete ? '' : ' (غير مكتمل)'}`,
+        `• الطلبات: ${ops.orders.total} (مسلّم ${ops.orders.delivered}، ملغي ${ops.orders.cancelled}، متعثر ${ops.orders.failed}، متأخر ${ops.orders.delivered_late}) · مناديب نشطين ${ops.couriers.active_in_period}`,
+        data.business ? `• الانضمام: ${data.business.pending} معلّق (${data.business.ready} جاهز)` : '• الانضمام: غير متوفر',
+        data.customers ? `• الشكاوى: ${data.customers.open} مفتوحة (${data.customers.newToday} جديدة)` : '• الشكاوى: غير متوفر',
+        fin ? `• المالية: ${n(fin.delivered.orders_value)} ج.س قيمة طلبات مسلّمة · رسوم توصيل ${n(fin.delivered.delivery_charges)}` : '• المالية: غير متوفر',
+        `• الموظفين: ${workforce.completed} مهمة مكتملة، ${workforce.open} مفتوحة، ${workforce.failed} فاشلة`,
+        attention.length ? `⚠️ محتاج انتباهك: ${list(attention)}` : '✅ ما في أمور حرجة.'].join('\n');
+      return { done: { summary, report: data } };
+    },
+  },
+};

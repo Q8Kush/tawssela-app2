@@ -524,6 +524,171 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   auth TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- ===== Customer complaints / disputes =====
+CREATE TABLE IF NOT EXISTS complaints (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  order_id INTEGER REFERENCES orders(id),
+  customer_id INTEGER NOT NULL REFERENCES users(id),
+  store_id INTEGER REFERENCES stores(id),
+  courier_id INTEGER REFERENCES users(id),
+  category TEXT NOT NULL CHECK (category IN ('late','missing_items','wrong_order','quality','payment','courier_behavior','store_behavior','other')),
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','investigating','waiting_info','resolved','rejected')),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
+  ai_category TEXT,
+  resolution TEXT,
+  resolved_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
+CREATE INDEX IF NOT EXISTS idx_complaints_customer ON complaints(customer_id);
+
+-- ===== AI Office =====
+CREATE TABLE IF NOT EXISTS ai_employees (
+  key TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+  tools TEXT NOT NULL DEFAULT '[]',
+  instructions TEXT NOT NULL DEFAULT '',
+  instructions_version INTEGER NOT NULL DEFAULT 1,
+  last_activity_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS ai_tasks (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  assignee TEXT NOT NULL REFERENCES ai_employees(key),
+  requested_by TEXT NOT NULL,
+  parent_id INTEGER REFERENCES ai_tasks(id),
+  root_id INTEGER,
+  depth INTEGER NOT NULL DEFAULT 0,
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
+  status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('pending','assigned','in_progress','waiting_info','waiting_approval','under_review','completed','failed','escalated','cancelled')),
+  source TEXT NOT NULL DEFAULT 'manual',
+  event_key TEXT UNIQUE,
+  refs TEXT NOT NULL DEFAULT '{}',
+  verification TEXT NOT NULL DEFAULT '',
+  result TEXT,
+  error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  lease_until TEXT,
+  run_after TEXT,
+  due_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  started_at TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_tasks_status ON ai_tasks(status);
+CREATE INDEX IF NOT EXISTS idx_ai_tasks_assignee ON ai_tasks(assignee);
+CREATE INDEX IF NOT EXISTS idx_ai_tasks_parent ON ai_tasks(parent_id);
+CREATE TABLE IF NOT EXISTS ai_messages (
+  id INTEGER PRIMARY KEY,
+  thread TEXT NOT NULL,
+  task_id INTEGER REFERENCES ai_tasks(id),
+  sender TEXT NOT NULL,
+  recipient TEXT,
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text','plan','result','blocker','escalation','system','voice')),
+  body TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread, id);
+CREATE INDEX IF NOT EXISTS idx_ai_messages_task ON ai_messages(task_id);
+CREATE TABLE IF NOT EXISTS ai_tool_calls (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER REFERENCES ai_tasks(id),
+  employee TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  args TEXT NOT NULL DEFAULT '{}',
+  idem_key TEXT UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('ok','denied','invalid','error','blocked')),
+  result TEXT,
+  error TEXT,
+  ms INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_tool_calls_emp ON ai_tool_calls(employee, created_at);
+CREATE TABLE IF NOT EXISTS ai_approvals (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER REFERENCES ai_tasks(id),
+  employee TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id INTEGER NOT NULL,
+  amount INTEGER,
+  reason TEXT NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '[]',
+  payload TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','executed','failed','expired','manual')),
+  decided_by INTEGER REFERENCES users(id),
+  decision_note TEXT,
+  decided_at TEXT,
+  executed_at TEXT,
+  exec_result TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_approvals_status ON ai_approvals(status);
+CREATE TABLE IF NOT EXISTS ai_reports (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('daily','weekly','custom')),
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  data TEXT NOT NULL,
+  narrative TEXT,
+  created_by TEXT NOT NULL DEFAULT 'ahmed',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (kind, period_start)
+);
+CREATE TABLE IF NOT EXISTS ai_knowledge (
+  id INTEGER PRIMARY KEY,
+  scope TEXT NOT NULL DEFAULT 'all',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  doc_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved','archived')),
+  proposed_by TEXT NOT NULL,
+  approved_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  approved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_knowledge_doc ON ai_knowledge(doc_key, version);
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id INTEGER PRIMARY KEY,
+  employee TEXT NOT NULL,
+  task_id INTEGER,
+  model TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 1,
+  error TEXT,
+  ms INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(created_at);
+CREATE TABLE IF NOT EXISTS ai_events (
+  event_key TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  task_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS ai_feedback (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES ai_tasks(id),
+  employee TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('correct','incorrect','corrected')),
+  note TEXT,
+  by_user INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 `;
 
 /** Additive migrations for databases created by earlier versions. */
@@ -549,6 +714,8 @@ const MIGRATIONS = [
   ['phone_otps', 'method', "TEXT NOT NULL DEFAULT 'template'"],
   ['phone_otps', 'ref_hash', 'TEXT'],
   ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'payment_receipt', 'TEXT'],
+  ['orders', 'payment_receipt_at', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

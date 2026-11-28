@@ -1,0 +1,269 @@
+// AI Office API — owner (General Manager) only. Sensitive changes (permissions, controls, approvals, AI provider)
+// require a fresh re-authentication. Every list here is read from recorded activity; nothing is simulated.
+import { q, arNorm } from '../db.js';
+import { HttpError, notFound, bad } from '../lib/http.js';
+import { v, parse } from '../lib/validate.js';
+import { requireRole, requireFreshAuth, audit } from '../lib/auth.js';
+import { EMPLOYEES, EMPLOYEE_KEYS } from '../ai/employees.js';
+import { TOOLS } from '../ai/tools.js';
+import { ALL_PLAYBOOKS, tick } from '../ai/worker.js';
+import { parseCommand, helpText } from '../ai/ahmed.js';
+import { employee, setEmployeeTools, controls, setControls, createTask, getTask, setTaskStatus, postMessage, decideApproval, cancelOpenTasks,
+  performance, liveState, STATE_AR, TASK_STATUS_AR, APPROVAL_ACTION_AR, ensureEmployees } from '../ai/engine.js';
+import { usage as llmUsage, setLlmEnabled } from '../ai/llm.js';
+
+const owner = requireRole('super_admin');
+const J = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const asHttp = (fn) => (ctx) => {
+  try { return fn(ctx); } catch (e) {
+    if (e instanceof HttpError) throw e;
+    if (e.status) throw new HttpError(e.status, e.ar || e.message);
+    throw e;
+  }
+};
+const toolInfo = (t) => ({ name: t, ar: TOOLS[t].ar, level: TOOLS[t].level, write: !!TOOLS[t].write, finance: !!TOOLS[t].finance });
+const kindsFor = (key) => Object.entries(ALL_PLAYBOOKS).filter(([k]) => k.startsWith(`${key}.`) && k !== 'ahmed.command').map(([k, pb]) => ({ kind: k, title: pb.title({}) }));
+
+function employeeCard(key) {
+  const e = employee(key);
+  const s = liveState(key);
+  const p = performance(key, 30);
+  return { key, name: e.name, title: e.title, dept: e.dept, avatar: e.avatar, color: e.color, scope: e.scope, status: e.status, state: s.status, stateAr: STATE_AR[s.status],
+    currentTask: s.currentTask, lastActivityAt: e.lastActivityAt, tools: e.allowed.map(toolInfo), readOnly: !!e.readOnly, performance: p,
+    pending: p.tasks.open, completed: p.tasks.completed };
+}
+const taskRow = (t) => ({ ...t, refs: J(t.refs, {}), result: J(t.result), statusAr: TASK_STATUS_AR[t.status], assigneeName: EMPLOYEES[t.assignee]?.name,
+  requesterName: t.requested_by === 'owner' ? 'المدير العام' : t.requested_by === 'system' ? 'تشغيل آلي' : EMPLOYEES[t.requested_by]?.name || t.requested_by });
+
+export function registerAi(r) {
+  ensureEmployees();
+
+  r.get('/api/ai/overview', owner, () => {
+    const counts = q.get(`SELECT SUM(status IN ('assigned','in_progress','pending')) AS queued, SUM(status = 'waiting_info') AS waiting, SUM(status = 'waiting_approval') AS waiting_approval,
+      SUM(status = 'escalated') AS escalated, SUM(status = 'failed') AS failed, SUM(status = 'completed' AND date(finished_at) = date('now')) AS completed_today FROM ai_tasks`);
+    const lastReport = q.get("SELECT id, period_start, created_at FROM ai_reports WHERE kind = 'daily' ORDER BY period_start DESC LIMIT 1");
+    const lastCall = q.get('SELECT MAX(created_at) AS t FROM ai_tool_calls').t;
+    return {
+      employees: EMPLOYEE_KEYS.map(employeeCard), counts, pendingApprovals: q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n,
+      controls: controls(), llm: llmUsage(), lastReport, mode: 'rules',
+      health: { lastActivityAt: lastCall, deadLetters: counts.failed || 0, dbBytes: q.get('SELECT page_count * page_size AS b FROM pragma_page_count(), pragma_page_size()').b, voice: 'disabled' },
+    };
+  });
+
+  // ---------- Employees ----------
+  r.get('/api/ai/employees/:key', owner, ({ params }) => {
+    if (!EMPLOYEES[params.key]) throw notFound('الموظف غير موجود');
+    const key = params.key;
+    return {
+      employee: employeeCard(key), allTools: Object.keys(TOOLS).map(toolInfo), kinds: kindsFor(key),
+      tasks: q.all('SELECT * FROM ai_tasks WHERE assignee = ? ORDER BY id DESC LIMIT 30', key).map(taskRow),
+      calls: q.all('SELECT id, task_id, tool, level, status, error, ms, created_at FROM ai_tool_calls WHERE employee = ? ORDER BY id DESC LIMIT 40', key),
+      instructions: q.all("SELECT id, version, status, body, created_at, approved_at FROM ai_knowledge WHERE doc_key = ? ORDER BY version DESC LIMIT 20", `instructions:${key}`),
+    };
+  });
+  r.put('/api/ai/employees/:key/tools', owner, requireFreshAuth, asHttp(({ user, params, body }) => {
+    const tools = body?.tools;
+    if (!Array.isArray(tools) || tools.length > 40 || tools.some((t) => typeof t !== 'string' || !TOOLS[t])) throw bad('قائمة الأدوات غير صالحة');
+    return { employee: employeeCard(setEmployeeTools(params.key, tools, user).key) };
+  }));
+  r.post('/api/ai/employees/:key/status', owner, asHttp(({ user, params, body }) => {
+    if (!EMPLOYEES[params.key]) throw notFound('الموظف غير موجود');
+    const b = parse({ status: v.oneOf(['active', 'suspended']) }, body);
+    q.run("UPDATE ai_employees SET status = ?, updated_at = datetime('now') WHERE key = ?", b.status, params.key);
+    audit(user, `ai.employee_${b.status}`, 'ai_employee', null, { employee: params.key });
+    return { employee: employeeCard(params.key) };
+  }));
+  r.put('/api/ai/employees/:key/instructions', owner, asHttp(({ user, params, body }) => {
+    if (!EMPLOYEES[params.key]) throw notFound('الموظف غير موجود');
+    const b = parse({ body: v.str({ min: 1, max: 6000 }) }, body);
+    const docKey = `instructions:${params.key}`;
+    const ver = (q.get('SELECT MAX(version) AS v FROM ai_knowledge WHERE doc_key = ?', docKey).v || 0) + 1;
+    q.run("UPDATE ai_knowledge SET status = 'archived' WHERE doc_key = ? AND status = 'approved'", docKey);
+    q.run("INSERT INTO ai_knowledge(scope, title, body, version, doc_key, status, proposed_by, approved_by, approved_at) VALUES (?,?,?,?,?, 'approved', 'owner', ?, datetime('now'))", `employee:${params.key}`, `تعليمات ${EMPLOYEES[params.key].name}`, b.body, ver, docKey, user.id);
+    q.run("UPDATE ai_employees SET instructions = ?, instructions_version = ? WHERE key = ?", b.body, ver, params.key);
+    audit(user, 'ai.instructions_changed', 'ai_employee', null, { employee: params.key, version: ver });
+    return { version: ver };
+  }));
+
+  // ---------- Tasks ----------
+  r.get('/api/ai/task-kinds', owner, () => ({ kinds: Object.fromEntries(EMPLOYEE_KEYS.map((k) => [k, kindsFor(k)])) }));
+  r.get('/api/ai/tasks', owner, ({ query }) => {
+    const where = ['1=1'], p = [];
+    if (query.status === 'open') where.push("status IN ('pending','assigned','in_progress','waiting_info','waiting_approval','under_review')");
+    else if (query.status) { where.push('status = ?'); p.push(query.status); }
+    if (query.assignee) { where.push('assignee = ?'); p.push(query.assignee); }
+    if (query.root === '1') where.push('parent_id IS NULL');
+    return { tasks: q.all(`SELECT * FROM ai_tasks WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 200`, ...p).map(taskRow) };
+  });
+  r.get('/api/ai/tasks/:id', owner, ({ params }) => {
+    const t = q.get('SELECT * FROM ai_tasks WHERE id = ?', Number(params.id));
+    if (!t) throw notFound('المهمة غير موجودة');
+    const root = t.root_id || t.id;
+    return {
+      task: taskRow(t), children: q.all('SELECT * FROM ai_tasks WHERE parent_id = ? ORDER BY id', t.id).map(taskRow),
+      parent: t.parent_id ? taskRow(q.get('SELECT * FROM ai_tasks WHERE id = ?', t.parent_id)) : null,
+      messages: q.all('SELECT * FROM ai_messages WHERE thread = ? OR task_id = ? ORDER BY id LIMIT 300', `task:${root}`, t.id),
+      calls: q.all('SELECT id, employee, tool, level, args, status, error, ms, created_at FROM ai_tool_calls WHERE task_id = ? ORDER BY id', t.id),
+      approvals: q.all('SELECT * FROM ai_approvals WHERE task_id = ? ORDER BY id', t.id),
+      feedback: q.all('SELECT * FROM ai_feedback WHERE task_id = ? ORDER BY id', t.id),
+    };
+  });
+  r.post('/api/ai/tasks', owner, asHttp(({ user, body }) => {
+    const b = parse({ assignee: v.oneOf(EMPLOYEE_KEYS), kind: v.str({ max: 60 }), title: v.str({ max: 160, optional: true }), description: v.str({ max: 1000, optional: true }),
+      priority: v.oneOf(['low', 'normal', 'high', 'urgent'], { optional: true }), refs: v.obj({}, { optional: true }), dueAt: v.str({ max: 30, optional: true }) }, body);
+    if (!b.kind.startsWith(`${b.assignee}.`) || !ALL_PLAYBOOKS[b.kind] || b.kind === 'ahmed.command') throw bad('هذه المهمة ليست من اختصاص الموظف المختار');
+    const refs = {};
+    for (const [k, val] of Object.entries(body.refs || {})) if (/^(userId|storeId|complaintId|orderId|taskId|days|hours)$/.test(k) && Number.isInteger(Number(val)) && Number(val) > 0) refs[k] = Number(val);
+    for (const k of ['from', 'to', 'date']) if (typeof body.refs?.[k] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.refs[k])) refs[k] = body.refs[k];
+    const id = createTask({ title: b.title || ALL_PLAYBOOKS[b.kind].title(refs), description: b.description || '', assignee: b.assignee, requestedBy: 'owner', kind: b.kind, refs, priority: b.priority || 'normal', dueAt: b.dueAt || null });
+    audit(user, 'ai.task_assigned', 'ai_task', id, { assignee: b.assignee, kind: b.kind, refs });
+    return { task: taskRow(q.get('SELECT * FROM ai_tasks WHERE id = ?', id)) };
+  }));
+  r.post('/api/ai/tasks/:id/cancel', owner, asHttp(({ user, params }) => {
+    const t = getTask(Number(params.id));
+    if (!t) throw notFound('المهمة غير موجودة');
+    if (['completed', 'failed', 'cancelled'].includes(t.status)) throw bad('المهمة منتهية');
+    if (t.status === 'in_progress') throw bad('المهمة قيد التنفيذ الآن، حاول بعد ثوانٍ');
+    setTaskStatus(t.id, 'cancelled', { error: 'ألغاها المدير العام' });
+    q.run("UPDATE ai_approvals SET status = 'expired' WHERE task_id = ? AND status = 'pending'", t.id);
+    audit(user, 'ai.task_cancelled', 'ai_task', t.id, {});
+    return { ok: true };
+  }));
+  r.post('/api/ai/tasks/:id/priority', owner, asHttp(({ user, params, body }) => {
+    const b = parse({ priority: v.oneOf(['low', 'normal', 'high', 'urgent']) }, body);
+    q.run("UPDATE ai_tasks SET priority = ?, updated_at = datetime('now') WHERE id = ?", b.priority, Number(params.id));
+    audit(user, 'ai.task_priority', 'ai_task', Number(params.id), b);
+    return { ok: true };
+  }));
+  r.post('/api/ai/tasks/:id/retry', owner, asHttp(({ user, params }) => {
+    const t = getTask(Number(params.id));
+    if (!t || t.status !== 'failed') throw bad('يمكن إعادة المهام الفاشلة فقط');
+    q.run("UPDATE ai_tasks SET status = 'assigned', attempts = 0, error = NULL, run_after = NULL, finished_at = NULL, updated_at = datetime('now') WHERE id = ?", t.id);
+    audit(user, 'ai.task_retried', 'ai_task', t.id, {});
+    return { ok: true };
+  }));
+  r.post('/api/ai/tasks/:id/feedback', owner, asHttp(({ user, params, body }) => {
+    const t = getTask(Number(params.id));
+    if (!t) throw notFound('المهمة غير موجودة');
+    const b = parse({ verdict: v.oneOf(['correct', 'incorrect', 'corrected']), note: v.str({ max: 500, optional: true }) }, body);
+    q.run('INSERT INTO ai_feedback(task_id, employee, verdict, note, by_user) VALUES (?,?,?,?,?)', t.id, t.assignee, b.verdict, b.note || null, user.id);
+    return { ok: true };
+  }));
+
+  // ---------- Chat (owner ↔ Ahmed or any employee) ----------
+  r.get('/api/ai/chat', owner, ({ query }) => {
+    const to = EMPLOYEES[query.to] ? query.to : 'ahmed';
+    return { to, mode: 'rules', help: helpText(to === 'ahmed' ? null : to), messages: q.all('SELECT * FROM ai_messages WHERE thread = ? ORDER BY id DESC LIMIT 100', `chat:${to}`).reverse() };
+  });
+  r.post('/api/ai/chat', owner, asHttp(({ user, body }) => {
+    const b = parse({ to: v.oneOf(EMPLOYEE_KEYS), text: v.str({ min: 2, max: 1000 }) }, body);
+    const thread = `chat:${b.to}`;
+    postMessage({ thread, sender: 'owner', recipient: b.to, kind: 'text', body: b.text });
+    audit(user, 'ai.chat', 'ai', null, { to: b.to, text: b.text.slice(0, 200) });
+    if (b.to === 'ahmed') {
+      const id = createTask({ title: ALL_PLAYBOOKS['ahmed.command'].title({ text: b.text }), assignee: 'ahmed', requestedBy: 'owner', kind: 'ahmed.command', refs: { text: b.text, thread }, priority: 'high', source: 'chat' });
+      tick(3);
+      return { thread, taskId: id };
+    }
+    // Direct to one employee: run the matching duties of that employee only.
+    const { intents } = parseCommand(b.text, b.to);
+    if (!intents.length) {
+      postMessage({ thread, sender: b.to, recipient: 'owner', kind: 'text', body: `ما فهمت المطلوب، فما نفّذت أي حاجة.\n${helpText(b.to)}` });
+      return { thread, taskIds: [] };
+    }
+    const ids = intents.map((it) => createTask({ title: it.ar, assignee: b.to, requestedBy: 'owner', kind: it.kind, refs: { ...it.args, thread }, priority: 'high', source: 'chat' }));
+    postMessage({ thread, sender: b.to, recipient: 'owner', kind: 'plan', body: `حاضر يا مدير، بديت في: ${intents.map((i) => i.ar).join('، ')} (مهمة ${ids.map((i) => `#${i}`).join('، ')}).` });
+    tick(3);
+    return { thread, taskIds: ids };
+  }));
+  r.get('/api/ai/messages', owner, ({ query }) => {
+    const where = ["thread LIKE 'task:%'"], p = [];
+    if (query.employee) { where.push('(sender = ? OR recipient = ?)'); p.push(query.employee, query.employee); }
+    return { messages: q.all(`SELECT * FROM ai_messages WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 150`, ...p) };
+  });
+
+  // ---------- Approvals ----------
+  r.get('/api/ai/approvals', owner, ({ query }) => ({
+    approvals: q.all(`SELECT * FROM ai_approvals ${query.status ? 'WHERE status = ?' : ''} ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 100`, ...(query.status ? [query.status] : []))
+      .map((a) => ({ ...a, evidence: J(a.evidence, []), payload: J(a.payload, {}), exec_result: J(a.exec_result), actionAr: APPROVAL_ACTION_AR[a.action] || a.action, employeeName: EMPLOYEES[a.employee]?.name })),
+  }));
+  r.post('/api/ai/approvals/:id/decide', owner, requireFreshAuth, asHttp(({ user, params, body }) => {
+    const b = parse({ decision: v.oneOf(['approve', 'reject']), note: v.str({ max: 300, optional: true }) }, body);
+    return decideApproval(Number(params.id), b.decision, user, b.note || '');
+  }));
+
+  // ---------- Reports ----------
+  r.get('/api/ai/reports', owner, ({ query }) => ({
+    reports: q.all(`SELECT id, kind, period_start, period_end, created_at, data FROM ai_reports ${query.kind ? 'WHERE kind = ?' : ''} ORDER BY period_start DESC LIMIT 60`, ...(query.kind ? [query.kind] : []))
+      .map((x) => ({ ...x, data: J(x.data, {}) })),
+  }));
+  r.post('/api/ai/reports/daily', owner, asHttp(({ user }) => {
+    const date = new Date().toISOString().slice(0, 10);
+    const open = q.get("SELECT id FROM ai_tasks WHERE assignee = 'ahmed' AND refs LIKE '%\"kind\":\"ahmed.daily_report\"%' AND status IN ('assigned','in_progress','waiting_info')");
+    if (open) return { taskId: open.id, existing: true };
+    const id = createTask({ title: `التقرير التنفيذي اليومي ${date} (طلب المدير)`, assignee: 'ahmed', requestedBy: 'owner', kind: 'ahmed.daily_report', refs: { date, thread: 'chat:ahmed' }, priority: 'high' });
+    audit(user, 'ai.report_requested', 'ai_task', id, {});
+    tick(10);
+    return { taskId: id };
+  }));
+  r.get('/api/ai/weekly', owner, () => {
+    const rows = q.all("SELECT period_start, data FROM ai_reports WHERE kind = 'daily' AND period_start >= date('now', '-6 days') ORDER BY period_start");
+    const days = rows.map((x) => ({ date: x.period_start, ...J(x.data, {}) }));
+    const sum = (f) => days.reduce((s, d) => s + (f(d) || 0), 0);
+    return { from: days[0]?.date || null, to: days.at(-1)?.date || null, daysCovered: days.length, missingDays: 7 - days.length,
+      totals: { orders: sum((d) => d.operations?.total), delivered: sum((d) => d.operations?.delivered), late: sum((d) => d.operations?.delivered_late), ordersValue: sum((d) => d.finance?.orders_value), deliveryCharges: sum((d) => d.finance?.delivery_charges), tasksCompleted: sum((d) => d.workforce?.completed), tasksFailed: sum((d) => d.workforce?.failed) }, days };
+  });
+
+  // ---------- Audit & internal communication ----------
+  r.get('/api/ai/audit', owner, ({ query }) => {
+    const where = ['1=1'], p = [];
+    if (query.employee) { where.push('employee = ?'); p.push(query.employee); }
+    if (query.status) { where.push('status = ?'); p.push(query.status); }
+    if (query.q) { where.push('tool LIKE ?'); p.push(`%${arNorm(query.q)}%`); }
+    return { calls: q.all(`SELECT * FROM ai_tool_calls WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 300`, ...p).map((c) => ({ ...c, args: J(c.args, {}), toolAr: TOOLS[c.tool]?.ar || c.tool })) };
+  });
+
+  // ---------- Knowledge base (versioned; only owner-approved entries are official) ----------
+  r.get('/api/ai/knowledge', owner, () => ({ docs: q.all("SELECT * FROM ai_knowledge WHERE doc_key NOT LIKE 'instructions:%' ORDER BY doc_key, version DESC LIMIT 300") }));
+  r.post('/api/ai/knowledge', owner, asHttp(({ user, body }) => {
+    const b = parse({ title: v.str({ min: 2, max: 120 }), body: v.str({ min: 2, max: 8000 }), scope: v.oneOf(['all', ...EMPLOYEE_KEYS.map((k) => `employee:${k}`)], { optional: true }), docKey: v.str({ max: 80, optional: true }) }, body);
+    const docKey = b.docKey && /^kb:[a-z0-9-]+$/.test(b.docKey) ? b.docKey : `kb:${Date.now().toString(36)}`;
+    const ver = (q.get('SELECT MAX(version) AS v FROM ai_knowledge WHERE doc_key = ?', docKey).v || 0) + 1;
+    q.run("UPDATE ai_knowledge SET status = 'archived' WHERE doc_key = ? AND status = 'approved'", docKey);
+    const id = Number(q.run("INSERT INTO ai_knowledge(scope, title, body, version, doc_key, status, proposed_by, approved_by, approved_at) VALUES (?,?,?,?,?, 'approved', 'owner', ?, datetime('now'))", b.scope || 'all', b.title, b.body, ver, docKey, user.id).lastInsertRowid);
+    audit(user, 'ai.knowledge_saved', 'ai_knowledge', id, { docKey, version: ver });
+    return { id, docKey, version: ver };
+  }));
+  r.post('/api/ai/knowledge/:id/restore', owner, asHttp(({ user, params }) => {
+    const k = q.get('SELECT * FROM ai_knowledge WHERE id = ?', Number(params.id));
+    if (!k) throw notFound('غير موجود');
+    q.run("UPDATE ai_knowledge SET status = 'archived' WHERE doc_key = ? AND status = 'approved'", k.doc_key);
+    q.run("UPDATE ai_knowledge SET status = 'approved', approved_by = ?, approved_at = datetime('now') WHERE id = ?", user.id, k.id);
+    if (k.doc_key.startsWith('instructions:')) q.run('UPDATE ai_employees SET instructions = ?, instructions_version = ? WHERE key = ?', k.body, k.version, k.doc_key.slice(13));
+    audit(user, 'ai.knowledge_restored', 'ai_knowledge', k.id, { docKey: k.doc_key, version: k.version });
+    return { ok: true };
+  }));
+
+  // ---------- Controls & emergency ----------
+  r.get('/api/ai/controls', owner, () => ({ controls: controls(), llm: llmUsage() }));
+  r.put('/api/ai/controls', owner, requireFreshAuth, asHttp(({ user, body }) => {
+    const b = parse({ readOnly: v.bool({ optional: true }), writesSuspended: v.bool({ optional: true }), financeSuspended: v.bool({ optional: true }), automation: v.bool({ optional: true }),
+      rules: v.obj({ courier_review: v.bool({ optional: true }), store_review: v.bool({ optional: true }), complaint_triage: v.bool({ optional: true }), finance_scan: v.bool({ optional: true }), daily_report: v.bool({ optional: true }) }, { optional: true }) }, body);
+    const patch = Object.fromEntries(Object.entries(b).filter(([, x]) => x !== null && x !== undefined));
+    if (patch.rules) patch.rules = Object.fromEntries(Object.entries(patch.rules).filter(([, x]) => x !== null && x !== undefined));
+    return { controls: setControls(patch, user) };
+  }));
+  // Emergency stop is deliberately one tap without re-authentication: stopping must never be slower than acting.
+  r.post('/api/ai/emergency', owner, asHttp(({ user, body }) => {
+    const b = parse({ action: v.oneOf(['readonly', 'stop_finance', 'cancel_pending']) }, body);
+    if (b.action === 'readonly') return { controls: setControls({ readOnly: true, automation: false }, user) };
+    if (b.action === 'stop_finance') return { controls: setControls({ financeSuspended: true }, user) };
+    return { cancelled: cancelOpenTasks(user), controls: controls() };
+  }));
+  r.post('/api/ai/llm', owner, requireFreshAuth, asHttp(({ user, body }) => {
+    const b = parse({ enabled: v.bool() }, body);
+    setLlmEnabled(b.enabled);
+    audit(user, b.enabled ? 'ai.llm_enabled' : 'ai.llm_disabled', 'ai', null, {});
+    return { llm: llmUsage() };
+  }));
+}

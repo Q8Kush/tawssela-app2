@@ -13,6 +13,8 @@ import { registerCustomer } from './routes/customer.js';
 import { registerMerchant } from './routes/merchant.js';
 import { registerCourier } from './routes/courier.js';
 import { registerAdmin } from './routes/admin.js';
+import { registerComplaints } from './routes/complaints.js';
+import { registerAi } from './routes/ai.js';
 
 const WEB = path.join(ROOT, 'web');
 
@@ -26,6 +28,8 @@ export function buildRouter() {
   registerMerchant(r);
   registerCourier(r);
   registerAdmin(r);
+  registerComplaints(r);
+  registerAi(r);
   return r;
 }
 
