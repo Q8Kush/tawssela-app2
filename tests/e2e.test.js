@@ -35,6 +35,8 @@ let admin, customer, courier, merchant, pharmacy, burger, addressId;
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  // Mirrors the owner approving the demo staff for the admin portal (unapproved staff are refused).
+  q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE role = 'staff'");
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;

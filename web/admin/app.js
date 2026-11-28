@@ -838,12 +838,12 @@ async function pageStaff() {
   const c = shell('staff', 'الموظفون والمشرفون والصلاحيات', isGM() ? html`<button class="btn btn-primary" id="adds">+ موظف / مشرف</button>` : '');
   if (!isGM()) return denied(c);
   const d = await api.get('/api/admin/staff');
-  mount(c, html`<div class="alert info" style="margin-bottom:1rem">🛡️ صلاحية <b>staff.manage</b> محصورة بالمدير العام فقط ولا يمكن منحها لأي موظف. كل الصلاحيات تُفرض في الواجهة والخادم معاً، وكل إجراء يُسجل في سجل النشاط.</div>
+  mount(c, html`<div class="alert info" style="margin-bottom:1rem">🛡️ لوحة الإدارة لك وحدك: لا يدخلها أي موظف أو مشرف إلا إذا أنشأته أنت أو اعتمدته بنفسك (يتطلب تأكيد هويتك). سحب الاعتماد يُخرجه فوراً من كل الأجهزة. صلاحية <b>staff.manage</b> للمدير العام فقط، وكل إجراء يُسجل في سجل النشاط.</div>
     <div class="table-wrap"><table class="table"><thead><tr><th>الاسم</th><th>الدور</th><th>المدن</th><th>الصلاحيات</th><th>الحالة</th><th></th></tr></thead><tbody>
     ${d.staff.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}${u.email ? ` · ${u.email}` : ''}</div></td><td>${u.role === 'super_admin' ? html`<span class="badge solid">المدير العام</span>` : html`<span class="badge dark">موظف</span>`}</td>
       <td class="small">${u.role === 'super_admin' || !u.cityIds.length ? 'كل المدن (29)' : u.cityIds.map(cityName).join('، ')}</td>
       <td>${u.role === 'super_admin' ? html`<span class="badge orange">كل الصلاحيات</span>` : html`<div class="row wrap gap-xs">${u.permissions.map((p) => html`<span class="badge">${PERM_AR[p] || p}</span>`)}</div>`}</td>
-      <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}</td>
+      <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}${u.role === 'staff' ? (u.owner_approved_at ? html` <span class="badge blue">معتمد للدخول</span>` : html` <span class="badge red">غير معتمد — لا يدخل</span>`) : ''}</td>
       <td>${u.role === 'staff' ? html`<div class="row"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${u.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="del" data-id="${u.id}" aria-label="حذف">🗑</button></div>` : ''}</td></tr>`)}</tbody></table></div>`);
   bind(c, {
     edit: (el) => staffForm(d, d.staff.find((u) => u.id === Number(el.dataset.id))),
@@ -861,7 +861,8 @@ function staffForm(d, u = null) {
       <div class="field"><label>رقم الهاتف (اسم الدخول)</label><input class="input" name="phone" dir="ltr" required pattern="\\+?[0-9]{9,14}" value="${v.phone}"></div>
       <div class="field"><label>البريد الإلكتروني</label><input class="input" name="email" type="email" dir="ltr" value="${v.email || ''}"></div>
       <div class="field"><label>${u ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء)' : 'كلمة المرور (8 أحرف على الأقل)'}</label><input class="input" name="password" type="password" minlength="8" ${u ? '' : 'required'}></div>
-      ${u ? html`<div class="field"><label>الحالة</label><select class="input" name="status"><option value="active" ${v.status === 'active' ? 'selected' : ''}>نشط</option><option value="suspended" ${v.status === 'suspended' ? 'selected' : ''}>موقوف</option></select></div>` : ''}</div>
+      ${u ? html`<div class="field"><label>الحالة</label><select class="input" name="status"><option value="active" ${v.status === 'active' ? 'selected' : ''}>نشط</option><option value="suspended" ${v.status === 'suspended' ? 'selected' : ''}>موقوف</option></select></div>
+        <div class="field"><label>اعتماد الدخول للوحة الإدارة</label><select class="input" name="ownerApproved"><option value="1" ${v.owner_approved_at ? 'selected' : ''}>معتمد مني — يُسمح بالدخول</option><option value="0" ${!v.owner_approved_at ? 'selected' : ''}>غير معتمد — ممنوع من الدخول</option></select></div>` : ''}</div>
       <hr><div class="row between"><h4>مصفوفة الصلاحيات</h4><div class="chips">${Object.keys(d.templates).map((k) => html`<button type="button" class="chip" data-tpl="${k}">${{ supervisor: 'مشرف عام', finance: 'المالية', onboarding: 'الاعتمادات', operations: 'العمليات', content: 'المحتوى' }[k]}</button>`)}</div></div>
       <table class="matrix" style="margin-top:.5rem"><thead><tr><th>القسم</th><th>عرض</th><th>إدارة / تنفيذ</th></tr></thead><tbody>
         ${groups.map(([g, [view, manage]]) => html`<tr><td><b>${g}</b></td><td><label class="check" style="justify-content:center" title="${view}"><input type="checkbox" name="permissions" data-multi="1" value="${view}" ${v.permissions.includes(view) ? 'checked' : ''}> <span class="tiny muted">${PERM_AR[view]}</span></label></td>
@@ -879,7 +880,7 @@ function staffForm(d, u = null) {
   m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (!f.reportValidity()) return;
     const b = formData(f);
-    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []) };
+    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, ownerApproved: u ? b.ownerApproved === '1' : undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []) };
     if (!body.permissions.length) throw new Error('يرجى اختيار صلاحية واحدة على الأقل');
     if (!m.el.querySelector('#allc').checked && !body.cityIds.length) throw new Error('اختر مدينة واحدة على الأقل أو "كل المدن"');
     if (u) await api.put(`/api/admin/staff/${u.id}`, body); else await api.post('/api/admin/staff', body);

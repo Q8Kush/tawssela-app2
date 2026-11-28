@@ -34,6 +34,7 @@ let admin, customer, merchant, c1, c2, c3, burger, pharmacy, market, addressId, 
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE role = 'staff'"); // owner-approved demo staff
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;

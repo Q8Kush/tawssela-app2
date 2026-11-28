@@ -67,6 +67,11 @@ export function registerAuth(r) {
     if (u.status !== 'active') throw err(403, 'تم إيقاف هذا الحساب، تواصل مع الإدارة', 'This account is suspended. Please contact support.');
     if (needsRehash(u.password_hash)) q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), u.id);
     if (u.role === 'staff') {
+      // Only staff personally created or approved by the owner may enter the admin portal.
+      if (!u.owner_approved_at || !q.get('SELECT 1 FROM owner_auth LIMIT 1')) {
+        logAuth(u.id, 'login_blocked_unapproved', { ip, ua });
+        throw err(403, 'هذا الحساب غير معتمد من المدير العام للدخول إلى لوحة الإدارة', 'This account is not approved by the owner for the admin portal.');
+      }
       const token = createSession(u, { ip, ua });
       logAuth(u.id, 'login_success', { ip, ua });
       return { token, user: publicUser(loadUser(token)), session: { idleMin: sessionPolicy().idleMin } };

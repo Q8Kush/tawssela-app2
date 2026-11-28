@@ -397,9 +397,10 @@ async function pageCheckout() {
   mount(view, html`
     <div class="section"><div class="section-head"><h3>📍 عنوان التوصيل</h3><button class="btn btn-sm btn-outline" data-act="addaddr">+ عنوان جديد</button></div><div id="addr"></div></div>
     <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع</h3>
-      <div class="card flat" style="border-color:var(--orange)"><div class="row"><span style="font-size:1.4rem">🏪</span><div class="grow"><b>تدفع المبلغ كاملاً للمتجر مباشرة</b><div class="tiny muted">توصيلة لا تحصّل أي مبلغ منك، والمندوب لا يستلم نقوداً</div></div></div>
-        ${storeInfo.paymentInfo ? html`<div class="alert info small" style="margin-top:.6rem">طريقة الدفع للمتجر: ${storeInfo.paymentInfo}</div>` : html`<p class="small muted" style="margin-top:.6rem">سيتواصل معك المتجر بطريقة الدفع بعد قبول الطلب.</p>`}
-        <input class="input" id="payref" dir="ltr" placeholder="رقم عملية التحويل (إن دفعت مسبقاً — اختياري)" maxlength="40" style="margin-top:.6rem"></div></div>
+      <div class="card flat" style="border-color:var(--orange)"><div class="row"><span style="font-size:1.4rem">🏦</span><div class="grow"><b>تحويل بنكي للمتجر</b><div class="tiny muted">تحوّل المبلغ كاملاً (شامل التوصيل) لحساب المتجر، وبعد الطلب ترفع صورة الإيصال من صفحة الطلب. المتجر يؤكد الاستلام قبل التحضير. توصيلة والمندوب لا يستلمون أي مبلغ.</div></div></div>
+        <p class="tiny muted" style="margin-top:.4rem">الدفع عند الاستلام غير متاح حالياً.</p>
+        ${storeInfo.paymentInfo ? html`<div class="alert info small" style="margin-top:.6rem">حساب المتجر للتحويل: ${storeInfo.paymentInfo}</div>` : html`<p class="small muted" style="margin-top:.6rem">سيرسل لك المتجر بيانات الحساب للتحويل بعد قبول الطلب.</p>`}
+        <input class="input" id="payref" dir="ltr" placeholder="رقم عملية التحويل (إن حوّلت مسبقاً — اختياري)" maxlength="40" style="margin-top:.6rem"></div></div>
     ${vertical === 'pharmacy' ? html`<div class="section"><h3 style="margin-bottom:.5rem">℞ الوصفة الطبية</h3><div class="card flat col"><p class="small muted" id="rx-hint">إرفاق الوصفة اختياري إلا إذا كانت السلة تحتوي على أدوية تتطلب وصفة.</p>
       <label class="btn btn-outline"><input type="file" accept="image/*" id="rxfile" class="sr-only">📷 إرفاق صورة الوصفة</label><div id="rxprev"></div>
       <textarea class="input" id="pnote" placeholder="ملاحظة للصيدلي (اختياري): الحساسية، البديل المقبول..." maxlength="300"></textarea></div></div>` : ''}
@@ -528,7 +529,7 @@ async function pageOrder({ params }) {
         <textarea class="input" id="rcomment" placeholder="اكتب رأيك (اختياري)" style="margin-top:.6rem" maxlength="300"></textarea>
         <button class="btn btn-primary btn-block" style="margin-top:.6rem" data-act="rate">إرسال التقييم</button></div>` : ''}
       <div class="section card"><div class="row between"><h3>${o.store.name}</h3><span class="small muted">${PAYMENT_AR[o.payment_method]}</span></div>
-        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">ادفع للمتجر مباشرة — بانتظار تأكيده</span>`}</div>
+        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">حوّل المبلغ للمتجر — بانتظار تأكيده</span>`}</div>
           ${o.payment_status !== 'confirmed' && !failed ? html`<div class="row between small" style="margin:.3rem 0;gap:.5rem"><span class="muted">${o.payment_receipt ? '✓ رفعت إيصال التحويل — بانتظار تأكيد المتجر' : 'حوّلت المبلغ؟ ارفع صورة الإيصال ليراها المتجر'}</span>
             <label class="btn btn-sm btn-outline" style="cursor:pointer">${o.payment_receipt ? 'تغيير الإيصال' : '📎 رفع الإيصال'}<input type="file" accept="image/*,application/pdf" id="rcpt" hidden></label></div>` : ''}` : ''}
         ${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}${i.exclusions ? html` <span class="red">— ${i.exclusions}</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}

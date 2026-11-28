@@ -56,7 +56,7 @@ function orderCard(o) {
   return html`<div class="ocard ${cls}" id="o-${o.id}">
     <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
     <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
-    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">💳 العميل يدفع لكم مباشرة: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}${o.payment_receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-file="${o.payment_receipt}">🧾 عرض إيصال العميل</button>` : ''}` : ''}
+    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">🏦 العميل يحوّل لكم بنكياً: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}${o.payment_receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-file="${o.payment_receipt}">🧾 عرض إيصال العميل</button>` : ''}` : ''}
     ${itemsHtml(o)}
     ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
     ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}
@@ -282,7 +282,7 @@ async function pageStore() {
         <p class="hint" style="margin-top:-.5rem;margin-bottom:.6rem">اجعل وقت الفتح = وقت الإغلاق للعمل 24 ساعة</p>
         <div class="grid grid-2"><div class="field"><label>وقت التحضير الافتراضي (دقيقة)</label><input class="input" type="number" min="5" max="120" name="prep_minutes" data-type="number" value="${s.prep_minutes}"></div>
           <div class="field"><label>الحد الأدنى للطلب (ج.س)</label><input class="input" type="number" min="0" name="min_order" data-type="number" value="${s.min_order}"></div></div>
-        <div class="field"><label>طريقة الدفع للعميل (تظهر عند إتمام الطلب)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: بنكك حساب رقم 1234567 باسم المتجر">${s.payment_info}</textarea><span class="hint">العميل يدفع لكم المبلغ كاملاً مباشرة. توصيلة لا تحصّل أي مبلغ.</span></div>
+        <div class="field"><label>طريقة الدفع للعميل (تظهر عند إتمام الطلب)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: بنكك حساب رقم 1234567 باسم المتجر">${s.payment_info}</textarea><span class="hint">العميل يحوّل لكم المبلغ كاملاً بنكياً (شامل التوصيل). توصيلة لا تحصّل أي مبلغ.</span></div>
         <div class="field"><label>نص العرض الترويجي</label><input class="input" name="promo_text" maxlength="60" value="${s.promo_text}" placeholder="مثال: خصم 15%"></div>
         <label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني للعملاء (يتحمل المتجر رسوم المندوب)</label>
       </div>

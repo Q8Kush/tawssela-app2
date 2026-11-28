@@ -39,6 +39,8 @@ const wa = (p) => `249${p.slice(1)}`;
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  // Mirrors the owner approving the demo staff for the admin portal (unapproved staff are refused).
+  q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE role = 'staff'");
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -388,4 +390,21 @@ test('OTP inbound mode: user sends the code from WhatsApp; only a signed message
   } finally {
     delete process.env.WHATSAPP_OTP_MODE; delete process.env.WHATSAPP_BUSINESS_NUMBER;
   }
+});
+
+test('admin portal: staff not approved by the owner cannot sign in, and withdrawing approval ends their sessions', async () => {
+  S.resetLimits();
+  const phone = '0911000002';
+  const before = q.get('SELECT owner_approved_at FROM users WHERE phone = ?', phone).owner_approved_at;
+  q.run('UPDATE users SET owner_approved_at = NULL WHERE phone = ?', phone);
+  const r = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin' } });
+  assert.equal(r.status, 403);
+  assert.match(r.data.error, /غير معتمد من المدير العام/);
+  q.run('UPDATE users SET owner_approved_at = ? WHERE phone = ?', before || new Date().toISOString(), phone);
+  const ok1 = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin' } });
+  assert.equal(ok1.status, 200);
+  assert.equal((await api('GET', '/api/me', { token: ok1.data.token })).status, 200);
+  q.run('UPDATE users SET owner_approved_at = NULL WHERE phone = ?', phone);
+  assert.equal((await api('GET', '/api/me', { token: ok1.data.token })).status, 401, 'session dies once approval is withdrawn');
+  q.run('UPDATE users SET owner_approved_at = ? WHERE phone = ?', before || new Date().toISOString(), phone);
 });

@@ -726,6 +726,7 @@ const MIGRATIONS = [
   ['phone_otps', 'ref_hash', 'TEXT'],
   ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'payment_receipt', 'TEXT'],
+  ['users', 'owner_approved_at', 'TEXT'],
   ['orders', 'payment_receipt_at', 'TEXT'],
 ];
 

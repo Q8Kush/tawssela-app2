@@ -498,7 +498,7 @@ export function registerAdmin(r) {
 
   // ---------- Staff & RBAC (General Manager only) ----------
   r.get('/api/admin/staff', superOnly, () => ({
-    staff: q.all("SELECT id, name, phone, email, status, role, created_at FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
+    staff: q.all("SELECT id, name, phone, email, status, role, created_at, owner_approved_at FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
       ...u, phone: u.role === 'super_admin' ? '' : u.phone,
       permissions: u.role === 'super_admin' ? ['*'] : q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((x) => x.permission),
       cityIds: q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((x) => x.city_id),
@@ -531,7 +531,7 @@ export function registerAdmin(r) {
     if (q.get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('رقم الهاتف مسجل مسبقاً');
     if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw conflict('البريد الإلكتروني مسجل مسبقاً');
     const id = tx(() => {
-      const nid = Number(q.run("INSERT INTO users(role, name, phone, email, password_hash) VALUES ('staff',?,?,?,?)", b.name, b.phone, b.email || null, hashPassword(b.password)).lastInsertRowid);
+      const nid = Number(q.run("INSERT INTO users(role, name, phone, email, password_hash, owner_approved_at) VALUES ('staff',?,?,?,?, datetime('now'))", b.name, b.phone, b.email || null, hashPassword(b.password)).lastInsertRowid);
       writeStaffAccess(nid, b);
       return nid;
     });
@@ -546,6 +546,8 @@ export function registerAdmin(r) {
     if (q.get('SELECT 1 FROM users WHERE phone = ? AND id != ?', b.phone, id)) throw conflict('رقم الهاتف مسجل مسبقاً');
     tx(() => {
       q.run('UPDATE users SET name = ?, phone = ?, email = ?, status = COALESCE(?, status) WHERE id = ?', b.name, b.phone, b.email || null, b.status, id);
+      if (b.ownerApproved === true) q.run("UPDATE users SET owner_approved_at = COALESCE(owner_approved_at, datetime('now')) WHERE id = ?", id);
+      if (b.ownerApproved === false) { q.run('UPDATE users SET owner_approved_at = NULL WHERE id = ?', id); revokeSessions(id); }
       if (b.password) q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), id);
       writeStaffAccess(id, b);
     });
