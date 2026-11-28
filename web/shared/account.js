@@ -42,13 +42,35 @@ export async function enforcePasswordChange(api) {
   if (api.user?.mustChangePassword) await changePasswordDialog(api, { force: true });
 }
 
-export function forgotPasswordDialog(supportPhone, who = 'الدعم الفني') {
+/**
+ * Forgot password: the user writes "نسيت كلمة المرور" from their registered WhatsApp number to Tawseela's business
+ * number; Sarah (customer service) replies there with a one-time link to choose a new password.
+ * Falls back to calling support when WhatsApp recovery is not configured.
+ */
+export async function forgotPasswordDialog(supportPhone, who = 'الدعم الفني') {
+  let help = { whatsapp: '', text: 'نسيت كلمة المرور' };
+  try { const r = await fetch('/api/auth/password-help'); if (r.ok) help = await r.json(); } catch { /* offline: show support only */ }
+  const sup = html`<div class="card flat row between" style="margin-top:.8rem"><span>☎️ رقم الدعم</span><b class="num" style="font-size:1.05rem">${supportPhone}</b></div>`;
+  if (!help.whatsapp) {
+    modal({
+      title: 'نسيت كلمة المرور؟',
+      body: html`<p style="margin-bottom:.4rem">تواصل مع ${who} وسيتم تعيين كلمة مرور مؤقتة لحسابك بعد التحقق من هويتك.</p>${sup}`,
+      foot: html`<a class="btn btn-primary" href="tel:${supportPhone}">اتصال</a><button class="btn btn-ghost" data-close>إغلاق</button>`,
+    });
+    return;
+  }
+  const link = `https://wa.me/${help.whatsapp}?text=${encodeURIComponent(help.text)}`;
   modal({
     title: 'نسيت كلمة المرور؟',
-    body: html`<p style="margin-bottom:.8rem">تواصل مع ${who} وسيتم تعيين كلمة مرور مؤقتة لحسابك بعد التحقق من هويتك. عند الدخول بها سيُطلب منك اختيار كلمة مرور جديدة.</p>
-      <div class="card flat row between"><span>☎️ رقم الدعم</span><b class="num" style="font-size:1.1rem">${supportPhone}</b></div>
-`,
-    foot: html`<a class="btn btn-primary" href="tel:${supportPhone}">اتصال</a><a class="btn btn-outline" href="https://wa.me/249${String(supportPhone).replace(/^0/, '')}" target="_blank" rel="noopener">واتساب</a><button class="btn btn-ghost" data-close>إغلاق</button>`,
+    body: html`<div class="row" style="gap:.6rem;align-items:flex-start;margin-bottom:.7rem"><span style="font-size:1.8rem">🎧</span>
+        <p style="margin:0">سارة من خدمة العملاء حتساعدك ترجع حسابك عن طريق واتساب، بنفس الرقم اللي سجلت بيه.</p></div>
+      <ol style="padding-right:1.2rem;line-height:1.9;margin:0 0 .6rem">
+        <li>اضغط «استرجاع عبر واتساب» تحت.</li>
+        <li>أرسل الرسالة الجاهزة من <b>رقمك المسجّل</b> في توصيلة.</li>
+        <li>بيوصلك رابط، افتحه واكتب كلمة مرور جديدة.</li>
+      </ol>
+      <div class="alert info small">الرابط بيتبعت بس لرقم الواتساب المسجل في الحساب، وصالح 15 دقيقة ولمرة واحدة.</div>`,
+    foot: html`<a class="btn btn-primary" href="${link}" target="_blank" rel="noopener">استرجاع عبر واتساب</a><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }
 

@@ -10,6 +10,8 @@ import { logAuth } from '../lib/authlog.js';
 import { saveDataUrl, privatePath } from '../lib/files.js';
 import { subscribe, publish, notify } from '../lib/events.js';
 import { vapidKeys } from '../lib/push.js';
+import { findReset, resetPublicInfo, recordResetDone, RESET_POLICY } from '../lib/pwreset.js';
+import { sendText, toWhatsAppNumber, businessNumber, waConfigured } from '../lib/whatsapp.js';
 
 // The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
 const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff'] };
@@ -177,6 +179,41 @@ export function registerAuth(r) {
     if (b.cityId) activeCity(b.cityId);
     q.run('UPDATE users SET name = ?, city_id = COALESCE(?, city_id) WHERE id = ?', b.name, b.cityId, user.id);
     return { user: publicUser({ ...user, name: b.name, city_id: b.cityId || user.city_id }) };
+  });
+
+  // ---- Forgot password: recovery through WhatsApp (Sarah, customer service). ----
+  r.get('/api/auth/password-help', () => ({ whatsapp: waConfigured() ? businessNumber() : '', text: 'نسيت كلمة المرور' }));
+  // POST (not GET) so the one-time token never appears in request logs.
+  r.post('/api/auth/password-reset/check', ({ body, ip }) => {
+    limit(`pwreset-check:${ip}`, 30, 15 * 60e3);
+    const r0 = findReset(body?.token);
+    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب توصيلة.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
+    return resetPublicInfo(r0);
+  });
+  r.post('/api/auth/password-reset', ({ body, ip, ua }) => {
+    limit(`pwreset:${ip}`, 10, 15 * 60e3);
+    const b = parse({ token: v.str({ min: 20, max: 100 }), password }, body);
+    const r0 = findReset(b.token);
+    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب توصيلة.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
+    const digits = b.password.replace(/\D/g, '');
+    if (digits.length >= 8 && String(r0.phone).replace(/\D/g, '').includes(digits)) {
+      q.run('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?', r0.id);
+      throw bad('لا تستخدم رقم هاتفك ككلمة مرور');
+    }
+    // Single use even under concurrent requests.
+    const used = q.run("UPDATE password_resets SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL AND invalidated_at IS NULL", r0.id).changes === 1;
+    if (!used) throw err(400, 'تم استخدام هذا الرابط مسبقاً', 'This link has already been used.', { code: 'RESET_USED' });
+    tx(() => {
+      q.run('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?', hashPassword(b.password), r0.user_id);
+      q.run("UPDATE password_resets SET invalidated_at = datetime('now') WHERE user_id = ? AND used_at IS NULL AND invalidated_at IS NULL", r0.user_id);
+    });
+    revokeSessions(r0.user_id, 'password_reset_whatsapp');
+    logAuth(r0.user_id, 'password_reset_whatsapp', { ip, ua });
+    audit({ id: r0.user_id, name: r0.name }, 'user.password_reset_self', 'user', r0.user_id, { via: 'whatsapp' });
+    recordResetDone(r0);
+    const wa = toWhatsAppNumber(r0.phone);
+    if (wa) sendText(wa, '✅ تم تغيير كلمة مرور حسابك في توصيلة، واتسجّل خروجك من كل الأجهزة.\nلو ما عملت ده إنت، اكتب لينا هنا فوراً: نسيت كلمة المرور').catch(() => {});
+    return { ok: true, portal: r0.role, ttlMin: RESET_POLICY.ttlMin };
   });
 
   r.post('/api/me/password', requireAuth, ({ user, body }) => {

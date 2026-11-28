@@ -408,3 +408,68 @@ test('admin portal: staff not approved by the owner cannot sign in, and withdraw
   assert.equal((await api('GET', '/api/me', { token: ok1.data.token })).status, 401, 'session dies once approval is withdrawn');
   q.run('UPDATE users SET owner_approved_at = ? WHERE phone = ?', before || new Date().toISOString(), phone);
 });
+
+test('forgot password via WhatsApp: Sarah sends a one-time link only to the account\'s own number', async () => {
+  S.resetLimits();
+  const hook = async (from, text) => {
+    const payload = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id: `wamid.PW${Math.random()}`, from, type: 'text', text: { body: text } }] } }] }] });
+    const sig = `sha256=${crypto.createHmac('sha256', process.env.WHATSAPP_APP_SECRET).update(payload).digest('hex')}`;
+    const r = await fetch(`${base}/api/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: payload });
+    assert.equal(r.status, 200);
+    await new Promise((res) => setTimeout(res, 30));
+    return [...H.sent].reverse().find((p) => p.to === from && p.type === 'text')?.text.body || '';
+  };
+  const phoneNo = '0912777001'; // registered in the inbound-OTP test with this password
+  const oldPw = 'Inbound#2026pass';
+  const login = (password) => api('POST', '/api/auth/login', { body: { phone: phoneNo, password, portal: 'customer' } });
+  const session = (await ok(login(oldPw))).token;
+
+  // Unknown number: no link, polite guidance.
+  const unknown = await hook('249912345670', 'نسيت كلمة المرور');
+  assert.match(unknown, /ما مسجّل/); assert.ok(!unknown.includes('/reset/'));
+  // Admin staff accounts are never reset from WhatsApp.
+  const staffReply = await hook(wa('0911000002'), 'نسيت كلمة السر');
+  assert.match(staffReply, /المدير العام/); assert.ok(!staffReply.includes('/reset/'));
+  // Other free text gets a short guide once.
+  assert.match(await hook('249912345671', 'السلام عليكم'), /نسيت كلمة المرور/);
+
+  const reply = await hook(wa(phoneNo), 'نسيت كلمة المرور');
+  assert.match(reply, /سارة/);
+  const token = /\/reset\/#([A-Za-z0-9_-]+)/.exec(reply)?.[1];
+  assert.ok(token, 'reset link sent');
+  assert.ok(reply.startsWith('أهلاً'));
+  // Only a hash is stored.
+  assert.ok(!q.get('SELECT 1 FROM password_resets WHERE token_hash = ?', token));
+  // Recorded as Sarah's completed task in the AI office.
+  const task = q.get("SELECT * FROM ai_tasks WHERE assignee = 'sarah' AND refs LIKE '%password_reset%' ORDER BY id DESC LIMIT 1");
+  assert.equal(task.status, 'completed');
+
+  const info = await ok(api('POST', '/api/auth/password-reset/check', { body: { token } }));
+  assert.equal(info.portal, 'customer'); assert.ok(!info.phone.includes('777'), 'phone masked');
+  assert.equal((await api('POST', '/api/auth/password-reset/check', { body: { token: 'x'.repeat(40) } })).status, 400);
+  assert.equal((await api('POST', '/api/auth/password-reset', { body: { token, password: 'short' } })).status, 400);
+
+  // A second request cancels the first link.
+  const reply2 = await hook(wa(phoneNo), 'نسيت الباسورد');
+  const token2 = /\/reset\/#([A-Za-z0-9_-]+)/.exec(reply2)?.[1];
+  assert.ok(token2 && token2 !== token);
+  assert.equal((await api('POST', '/api/auth/password-reset', { body: { token, password: 'NewPass#2026x' } })).status, 400, 'old link cancelled');
+
+  const newPw = 'NewPass#2026x';
+  const done = await ok(api('POST', '/api/auth/password-reset', { body: { token: token2, password: newPw } }));
+  assert.equal(done.portal, 'customer');
+  assert.equal((await api('POST', '/api/auth/password-reset', { body: { token: token2, password: 'Another#2026x' } })).status, 400, 'single use');
+  assert.equal((await api('GET', '/api/me', { token: session })).status, 401, 'old sessions signed out');
+  assert.equal((await login(oldPw)).status, 401);
+  assert.ok((await ok(login(newPw))).token);
+  await new Promise((res) => setTimeout(res, 30));
+  assert.ok(H.sent.some((p) => p.to === wa(phoneNo) && p.type === 'text' && /تم تغيير كلمة مرور/.test(p.text.body)), 'confirmation on WhatsApp');
+
+  // At most 3 links per number per hour.
+  await hook(wa(phoneNo), 'نسيت كلمة المرور');
+  assert.match(await hook(wa(phoneNo), 'نسيت كلمة المرور'), /روابط كتيرة/);
+
+  // The public helper exposes the business number for the app's WhatsApp button.
+  const help = await ok(api('GET', '/api/auth/password-help'));
+  assert.equal(help.text, 'نسيت كلمة المرور');
+});

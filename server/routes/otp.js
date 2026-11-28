@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { v, parse, phone } from '../lib/validate.js';
 import { err, hmac, randomToken, sha256, limit, safeEqual } from '../lib/security.js';
+import { isResetRequest, handleResetRequest, helpReplyFor } from '../lib/pwreset.js';
 import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig, otpMode, businessNumber, sendText, noteReplyStatus } from '../lib/whatsapp.js';
 
 export const OTP_POLICY = {
@@ -163,7 +164,13 @@ export function registerOtp(r) {
           const from = String(m.from || '').replace(/\D/g, '');
           const found = /(\d{6})/.exec(m.text?.body || m.button?.text || '');
           console.log(`[whatsapp] inbound message from …${from.slice(-4)} (${found ? 'has code' : 'no code'})`);
-          if (!from || !found) continue;
+          if (!from) continue;
+          if (!found) {
+            // Not a verification code: password help goes to Sarah (customer service); anything else gets a short guide.
+            const reply = isResetRequest(m.text?.body || m.button?.text || '') ? handleResetRequest(from) : helpReplyFor(from);
+            if (reply) replies.push([from, reply]);
+            continue;
+          }
           const code = found[1];
           const pending = q.all("SELECT * FROM phone_otps WHERE method = 'inbound' AND verified_at IS NULL AND invalidated_at IS NULL AND julianday(expires_at) > julianday('now') AND julianday(created_at) > julianday('now', '-15 minutes')");
           const match = pending.find((o) => safeEqual(codeHash(o.phone, code, o.code_hash.split(':')[0]), o.code_hash));

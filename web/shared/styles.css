@@ -217,3 +217,10 @@ td .media .emoji { font-size: 1.4rem; }
 .sum-row > span:first-child { min-width: 0; }
 .sum-row { gap: .75rem; }
 #imgprev .media, #coverprev .media { height: 100%; }
+
+/* Show / hide password */
+.pw-wrap { position: relative; display: block; width: 100%; }
+.pw-wrap > .input { padding-left: 2.9rem; }
+.pw-eye { position: absolute; left: .35rem; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: grid; place-items: center; border: 0; background: transparent; color: var(--gray-500, #868E96); border-radius: 10px; cursor: pointer; padding: 0; }
+.pw-eye:hover, .pw-eye[aria-pressed=true] { color: var(--orange); }
+.pw-eye:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }

@@ -260,3 +260,44 @@ export function beep(times = 3) {
 
 export const stars = (n) => html`<span class="orange" aria-label="${n} من 5">${'★'.repeat(Math.round(n || 0))}<span style="color:var(--gray-200)">${'★'.repeat(5 - Math.round(n || 0))}</span></span>`;
 export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}"><span class="logo">🛵</span><span>توصيلة</span></div>`;
+
+// ---------- Show / hide password (eye button) ----------
+// Every password field in every portal gets a small eye button automatically, including fields added later.
+const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.9 8.3 2 12 2 12s3.6 7 10 7a10.6 10.6 0 0 0 5.4-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+export function addPasswordToggle(input) {
+  if (!input || input.dataset.pwToggle) return;
+  input.dataset.pwToggle = '1';
+  const wrap = document.createElement('span');
+  wrap.className = 'pw-wrap';
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pw-eye';
+  btn.setAttribute('aria-label', 'إظهار كلمة المرور');
+  btn.title = 'إظهار كلمة المرور';
+  btn.innerHTML = EYE;
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the keyboard open on phones
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? EYE_OFF : EYE;
+    const label = show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور';
+    btn.setAttribute('aria-label', label); btn.title = label;
+    btn.setAttribute('aria-pressed', String(show));
+  });
+  wrap.appendChild(btn);
+}
+function scanPasswords(root) {
+  if (root.matches?.('input[type=password]')) addPasswordToggle(root);
+  root.querySelectorAll?.('input[type=password]:not([data-pw-toggle])').forEach(addPasswordToggle);
+}
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  const start = () => {
+    scanPasswords(document.body);
+    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) scanPasswords(n); })
+      .observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
+}

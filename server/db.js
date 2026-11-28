@@ -516,6 +516,21 @@ CREATE TABLE IF NOT EXISTS phone_otps (
 );
 CREATE INDEX IF NOT EXISTS idx_phone_otps_phone ON phone_otps(phone, id);
 
+-- Self-service password resets proven by a WhatsApp message from the account's own number. Links are stored as hashes only.
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  wa_phone TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used_at TEXT,
+  invalidated_at TEXT,
+  ai_task_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id, id);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
