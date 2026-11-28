@@ -25,6 +25,7 @@ async function api(method, url, { token, body } = {}) {
   return { status: res.status, data: await res.json() };
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal } }))).token;
 const uid = (phone) => q.get('SELECT id FROM users WHERE phone = ?', phone).id;
 const freshGps = (id) => q.run("UPDATE courier_profiles SET location_at = datetime('now') WHERE user_id = ?", id);
@@ -57,7 +58,7 @@ const burgerItem = () => {
   const p = q.get("SELECT * FROM products WHERE store_id = ? AND name = 'كلاسيك برجر'", burger.id);
   return { productId: p.id, qty: 2, optionIds: [q.get("SELECT o.id FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id WHERE g.product_id = ? AND o.name = 'ساندوتش فقط'", p.id).id] };
 };
-const place = async (body = {}) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', ...body } }))).order;
+const place = async (body = {}) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG, ...body } }))).order;
 const offersOf = async (t) => (await ok(api('GET', '/api/courier/offers', { token: t }))).offers;
 
 test('payment: customer pays the store directly; legacy cod/bankak are refused for new orders', async () => {
@@ -70,14 +71,41 @@ test('payment: customer pays the store directly; legacy cod/bankak are refused f
   await ok(api('POST', `/api/customer/orders/${o.id}/cancel`, { token: customer, body: { reason: 'تجربة' } }));
 });
 
+test('bank transfer checkout: store account required, transfer number and receipt arrive with the order', async () => {
+  assert.equal((await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', receiptDataUrl: PNG } })).status, 400, 'transfer number required');
+  assert.equal((await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX1234' } })).status, 400, 'receipt required');
+  const pub = await ok(api('GET', `/api/stores/${burger.id}`));
+  assert.equal(pub.store.bank.accountNo, '1234567');
+  // Changing the account needs the password, and the order keeps what the customer was shown.
+  assert.equal((await api('POST', '/api/merchant/store/bank', { token: merchant, body: { bankName: 'بنكك', accountNo: '7654321', accountName: 'مطعم برجر الخرطوم', password: 'wrong' } })).status, 400);
+  const o = await place({ paymentRef: 'TRX998877' });
+  const row = q.get('SELECT payment_ref, payment_receipt, pay_account_no FROM orders WHERE id = ?', o.id);
+  assert.equal(row.payment_ref, 'TRX998877'); assert.ok(row.payment_receipt); assert.equal(row.pay_account_no, '1234567');
+  await ok(api('POST', '/api/merchant/store/bank', { token: merchant, body: { bankName: 'بنكك', accountNo: '765 4321', accountName: 'مطعم برجر الخرطوم', password: 'Demo@1234' } }));
+  assert.equal(q.get('SELECT bank_account_no FROM stores WHERE id = ?', burger.id).bank_account_no, '7654321');
+  assert.equal(q.get('SELECT pay_account_no FROM orders WHERE id = ?', o.id).pay_account_no, '1234567');
+  // The store sees the receipt, and the customer can view their own.
+  const mo = (await ok(api('GET', '/api/merchant/orders?scope=active', { token: merchant }))).orders.find((x) => x.id === o.id);
+  assert.equal(mo.payment_ref, 'TRX998877'); assert.ok(mo.payment_receipt);
+  await ok(api('POST', `/api/merchant/orders/${o.id}/reject`, { token: merchant, body: { reason: 'المبلغ لم يصل للحساب' } }));
+  // A store without a bank account cannot take orders.
+  q.run("UPDATE stores SET bank_account_no = '' WHERE id = ?", burger.id);
+  const r = await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX1234', receiptDataUrl: PNG } });
+  assert.equal(r.status, 400); assert.match(r.data.error, /حسابه البنكي/);
+  q.run("UPDATE stores SET bank_account_no = '1234567', bank_account_name = 'حساب تجريبي للمتجر' WHERE id = ?", burger.id);
+});
+
 test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 40/60 split, store ledger, courier records', async () => {
   for (const id of [uid('0933000001'), uid('0933000002'), uid('0933000004')]) freshGps(id);
   // 1-4: place, accept, prepare, ready
   const o = await place({ tip: 1000, promoCode: 'WELCOME' });
-  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 15 } }));
-  assert.equal((await offersOf(c1)).length + (await offersOf(c2)).length, 0, 'no offers before the order is ready');
-  await ok(api('POST', `/api/merchant/orders/${o.id}/ready`, { token: merchant }));
-  // 5-6: exactly one eligible Khartoum courier gets the offer; the Port Sudan courier never does
+  // The store must confirm the transfer before it can accept.
+  const noPay = await api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 15 } });
+  assert.equal(noPay.status, 409); assert.match(noPay.data.error, /إيصال التحويل/);
+  assert.equal((await offersOf(c1)).length + (await offersOf(c2)).length, 0, 'no offers before the store confirmed payment and accepted');
+  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 15, paymentConfirmed: true } }));
+  assert.equal(q.get('SELECT payment_status FROM orders WHERE id = ?', o.id).payment_status, 'confirmed');
+  // 5-6: as soon as the store accepts a paid order the nearest courier is offered it (they reach the store while it prepares): exactly one eligible Khartoum courier gets the offer; the Port Sudan courier never does
   const o1 = await offersOf(c1), o2 = await offersOf(c2);
   assert.equal(o1.length + o2.length, 1, 'one courier at a time');
   assert.equal((await offersOf(c3)).length, 0, 'courier in another city gets nothing');
@@ -91,6 +119,8 @@ test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 40/60 split,
   await ok(api('POST', `/api/courier/offers/${next[0].id}/accept`, { token: otherTok }));
   assert.equal((await api('POST', '/api/courier/shift/close', { token: otherTok })).status, 409, 'cannot close shift during an active delivery');
   await ok(api('POST', `/api/courier/orders/${o.id}/arrived`, { token: otherTok }));
+  assert.equal((await api('POST', `/api/courier/orders/${o.id}/pickup`, { token: otherTok })).status, 409, 'pickup only once the store marks it ready');
+  await ok(api('POST', `/api/merchant/orders/${o.id}/ready`, { token: merchant }));
   await ok(api('POST', `/api/courier/orders/${o.id}/pickup`, { token: otherTok }));
   await ok(api('POST', `/api/courier/orders/${o.id}/depart`, { token: otherTok }));
   const track = await ok(api('GET', `/api/customer/orders/${o.id}`, { token: customer }));
@@ -119,7 +149,7 @@ test('eligibility: stale GPS, closed shift, suspension and pending offers exclud
   const id1 = uid('0933000001'), id2 = uid('0933000002');
   freshGps(id1); q.run("UPDATE courier_profiles SET location_at = datetime('now', '-1 hour') WHERE user_id = ?", id2);
   const o = await place();
-  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
+  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 10, paymentConfirmed: true } }));
   await ok(api('POST', `/api/merchant/orders/${o.id}/ready`, { token: merchant }));
   assert.equal((await offersOf(c2)).length, 0, 'stale GPS → no offer');
   const off = await offersOf(c1);
@@ -152,7 +182,7 @@ test('eligibility: stale GPS, closed shift, suspension and pending offers exclud
 
 test('18-19: cancellations are recorded by stage, not counted as sales, and flagged for review; failed delivery too', async () => {
   const o = await place();
-  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
+  await ok(api('POST', `/api/merchant/orders/${o.id}/accept`, { token: merchant, body: { prepMinutes: 10, paymentConfirmed: true } }));
   await ok(api('POST', `/api/admin/orders/${o.id}/cancel`, { token: admin, body: { reason: 'العميل طلب الإلغاء عبر الدعم' } }));
   const c = q.get('SELECT * FROM orders WHERE id = ?', o.id);
   assert.deepEqual([c.status, c.cancel_stage, c.needs_review], ['CANCELLED', 'after_acceptance', 1]);
@@ -160,7 +190,7 @@ test('18-19: cancellations are recorded by stage, not counted as sales, and flag
   // failed delivery
   freshGps(uid('0933000001')); freshGps(uid('0933000002'));
   const f = await place();
-  await ok(api('POST', `/api/merchant/orders/${f.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
+  await ok(api('POST', `/api/merchant/orders/${f.id}/accept`, { token: merchant, body: { prepMinutes: 10, paymentConfirmed: true } }));
   await ok(api('POST', `/api/merchant/orders/${f.id}/ready`, { token: merchant }));
   const tok = (await offersOf(c1)).length ? c1 : c2;
   const off = (await offersOf(tok))[0];
@@ -242,7 +272,7 @@ test('17: courier earnings statement and verified payout', async () => {
 
 test('20: pharmacy and supermarket orders stay in their own ledgers and statements', async () => {
   const pr = q.get("SELECT id FROM products WHERE store_id = ? AND name = 'بنادول 500 مجم'", pharmacy.id);
-  const po = (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pharmacy.id, addressId, items: [{ productId: pr.id, qty: 2 }], paymentMethod: 'direct_store' } }))).order;
+  const po = (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pharmacy.id, addressId, items: [{ productId: pr.id, qty: 2 }], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG } }))).order;
   assert.equal(po.vertical, 'pharmacy');
   const sum = await ok(api('GET', `/api/admin/finance/summary?from=${encodeURIComponent('2000-01-01T00:00:00Z')}`, { token: admin }));
   assert.ok(sum.segments.restaurant.orders > 0 && 'pharmacy' in sum.segments && 'supermarket' in sum.segments);

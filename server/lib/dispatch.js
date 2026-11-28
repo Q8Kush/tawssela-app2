@@ -44,11 +44,14 @@ export function eligibleCouriers(order) {
     .sort((a, b) => a.km - b.km);
 }
 
-/** Offer a ready order to the next eligible courier. Returns the offer, or null if nobody is eligible. */
+/** An order can be offered to couriers once the store accepted it and confirmed the payment (or when it is ready). */
+export const dispatchable = (o) => o.status === 'READY_FOR_PICKUP' || (o.status === 'PREPARING' && (o.payment_method !== 'direct_store' || o.payment_status === 'confirmed'));
+
+/** Offer an accepted, paid order to the nearest eligible courier. Returns the offer, or null if nobody is eligible. */
 export function dispatchOrder(orderId) {
   return tx(() => {
     const order = q.get('SELECT * FROM orders WHERE id = ?', orderId);
-    if (!order || order.status !== 'READY_FOR_PICKUP' || order.courier_id) return null;
+    if (!order || !dispatchable(order) || order.courier_id) return null;
     const open = q.get("SELECT * FROM delivery_offers WHERE order_id = ? AND status = 'offered'", orderId);
     if (open) return open;
     const [c] = eligibleCouriers(order);
@@ -102,7 +105,7 @@ export function respondOffer(offerId, courier, accept) {
     const elig = courierEligibility(courier.id, order.city_id);
     const blocking = elig.reasons.filter((r) => r !== 'موقع GPS قديم');
     if (blocking.length) throw forbidden(`لا يمكنك قبول العرض: ${blocking.join('، ')}`);
-    const r = q.run("UPDATE orders SET courier_id = ?, courier_status = 'COURIER_ACCEPTED', updated_at = datetime('now') WHERE id = ? AND courier_id IS NULL AND status = 'READY_FOR_PICKUP'", courier.id, order.id);
+    const r = q.run("UPDATE orders SET courier_id = ?, courier_status = 'COURIER_ACCEPTED', updated_at = datetime('now') WHERE id = ? AND courier_id IS NULL AND status IN ('PREPARING','READY_FOR_PICKUP')", courier.id, order.id);
     if (!r.changes) {
       q.run("UPDATE delivery_offers SET status = 'withdrawn', responded_at = datetime('now') WHERE id = ?", offer.id);
       throw conflict('لم يعد الطلب متاحاً');
@@ -126,7 +129,7 @@ export function runDispatch() {
     q.run("UPDATE orders SET courier_status = NULL WHERE id = ? AND courier_id IS NULL", o.order_id);
     publish(`user:${o.courier_id}`, 'offer', { id: o.id, orderId: o.order_id, expired: true });
   }
-  const waiting = q.all("SELECT id FROM orders WHERE status = 'READY_FOR_PICKUP' AND courier_id IS NULL");
+  const waiting = q.all("SELECT id FROM orders WHERE courier_id IS NULL AND (status = 'READY_FOR_PICKUP' OR (status = 'PREPARING' AND (payment_method <> 'direct_store' OR payment_status = 'confirmed')))");
   let sent = 0;
   for (const w of waiting) if (dispatchOrder(w.id)) sent++;
   return { expired: overdue.length, sent };

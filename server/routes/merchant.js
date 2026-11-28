@@ -2,7 +2,8 @@
 import { q, tx } from '../db.js';
 import { bad, notFound, forbidden } from '../lib/http.js';
 import { v, parse, parsePartial } from '../lib/validate.js';
-import { requireRole, audit } from '../lib/auth.js';
+import { requireRole, audit, verifyPassword } from '../lib/auth.js';
+import { limit } from '../lib/security.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
 import { getStatement, statementLines, partyConfirm, partyDispute } from '../lib/statements.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
@@ -114,6 +115,28 @@ export function registerMerchant(r) {
     return { store: q.get('SELECT * FROM stores WHERE id = ?', s.id) };
   });
 
+  // Bank account customers transfer to (shown at checkout). Changing it needs the account password and alerts the
+  // administration, because a hijacked account changing it would divert customers' money.
+  r.post('/api/merchant/store/bank', guard, ({ user, body }) => {
+    const s = myStore(user);
+    limit(`store-bank:${user.id}`, 5, 3600e3);
+    const b = parse({
+      bankName: v.str({ min: 2, max: 40 }),
+      accountNo: v.str({ min: 4, max: 30, pattern: /^[0-9 -]+$/ }),
+      accountName: v.str({ min: 5, max: 80 }),
+      password: v.str({ min: 1, max: 72, trim: false }),
+    }, body);
+    const row = q.get('SELECT password_hash FROM users WHERE id = ?', user.id);
+    if (!verifyPassword(b.password, row.password_hash)) throw bad('كلمة المرور غير صحيحة');
+    if (b.accountName.trim().split(/\s+/).length < 2) throw bad('اكتب اسم صاحب الحساب كاملاً كما يظهر في البنك');
+    const accountNo = b.accountNo.replace(/[\s-]/g, '');
+    const before = { bank: s.bank_name, no: s.bank_account_no, name: s.bank_account_name };
+    q.run('UPDATE stores SET bank_name = ?, bank_account_no = ?, bank_account_name = ? WHERE id = ?', b.bankName.trim(), accountNo, b.accountName.trim(), s.id);
+    audit(user, 'store.bank_changed', 'store', s.id, { before: { ...before, no: before.no ? `…${before.no.slice(-4)}` : '' }, after: { bank: b.bankName, no: `…${accountNo.slice(-4)}`, name: b.accountName } });
+    notifyAdmins(before.no ? 'متجر غيّر حساب استلام الدفع' : 'متجر أضاف حساب استلام الدفع', `${s.name}: ${b.bankName} …${accountNo.slice(-4)} باسم ${b.accountName}`, '#/merchants');
+    return { store: q.get('SELECT * FROM stores WHERE id = ?', s.id) };
+  });
+
   r.post('/api/merchant/documents', guard, ({ user, body }) => {
     const s = myStore(user);
     if (!['pending', 'rejected'].includes(s.approval_status)) throw bad('لا يمكن تعديل المستندات بعد اعتماد المتجر، تواصل مع الإدارة');
@@ -143,8 +166,8 @@ export function registerMerchant(r) {
   });
   r.post('/api/merchant/orders/:id/accept', guard, ({ user, params, body }) => {
     const s = approvedStore(user);
-    const b = parse({ prepMinutes: v.int({ min: 5, max: 120 }) }, body);
-    return { order: merchantAccept(myOrder(s, params.id), user, b.prepMinutes) };
+    const b = parse({ prepMinutes: v.int({ min: 5, max: 120 }), paymentConfirmed: v.bool({ optional: true }) }, body);
+    return { order: merchantAccept(myOrder(s, params.id), user, b.prepMinutes, { paymentConfirmed: !!b.paymentConfirmed }) };
   });
   r.post('/api/merchant/orders/:id/reject', guard, ({ user, params, body }) => {
     const s = approvedStore(user);

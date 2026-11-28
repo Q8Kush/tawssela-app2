@@ -16,7 +16,7 @@ const itemShape = v.obj({
 const cartShape = {
   storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
-  paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }),
+  paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
   notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
 const addressShape = {
@@ -79,7 +79,16 @@ export function registerCustomer(r) {
     if (b.rxFile && !q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%"${b.rxFile}"%`)) {
       throw bad('ملف الوصفة غير صالح');
     }
-    const order = placeOrder({ user, input: b, address: a, rxFile: b.rxFile });
+    // Bank transfer to the store: the order arrives with the transfer number and the receipt photo.
+    const ref = String(b.paymentRef || '').trim();
+    if (ref.length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
+    if (!b.receiptDataUrl) throw bad('أرفق صورة إيصال التحويل');
+    const store = q.get('SELECT bank_account_no FROM stores WHERE id = ?', b.storeId);
+    if (!store?.bank_account_no) throw bad('هذا المتجر لم يضف حسابه البنكي بعد، فلا يمكن الدفع له حالياً');
+    const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
+    const order = placeOrder({ user, input: { ...b, paymentRef: ref }, address: a, rxFile: b.rxFile });
+    q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);
+    audit(user, 'order.receipt_uploaded', 'order', order.id, { code: order.code, at: 'checkout' });
     return { order: orderDetail(order.id) };
   });
 

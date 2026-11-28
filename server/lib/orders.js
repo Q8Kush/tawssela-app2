@@ -148,6 +148,8 @@ export function placeOrder({ user, input, address, rxFile }) {
     qt.subtotal, qt.deliveryFee, qt.courierFee, qt.serviceFee, qt.discount, qt.tip, qt.total, qt.commissionPct, qt.commission, qt.promoCode, qt.distanceKm,
     input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
     const orderId = Number(r.lastInsertRowid);
+    // Keep the account the customer was shown, even if the store changes its bank details later.
+    q.run('UPDATE orders SET pay_bank_name = ?, pay_account_no = ?, pay_account_name = ? WHERE id = ?', qt.store.bank_name || null, qt.store.bank_account_no || null, qt.store.bank_account_name || null, orderId);
     for (const l of qt.lines) {
       q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, exclusions, note, line_total) VALUES (?,?,?,?,?,?,?,?,?)',
         orderId, l.productId, l.name, l.unitPrice, l.qty, JSON.stringify(l.modifiers), l.exclusions, l.note, l.lineTotal);
@@ -211,10 +213,20 @@ function releaseOrder(order) {
 
 const refundNote = (o) => (o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة' : '');
 
-export function merchantAccept(order, user, prepMinutes) {
+export function merchantAccept(order, user, prepMinutes, { paymentConfirmed = false } = {}) {
+  return tx(() => acceptInTx(order, user, prepMinutes, paymentConfirmed));
+}
+function acceptInTx(order, user, prepMinutes, paymentConfirmed) {
+  // The store starts preparing only after it checked that the customer's transfer really arrived.
+  if (order.payment_method === 'direct_store' && order.payment_status !== 'confirmed') {
+    if (!paymentConfirmed) throw conflict('راجع إيصال التحويل وأكّد وصول المبلغ لحسابك قبل قبول الطلب');
+    if (order.status !== STATUS.PLACED) throw conflict('لا يمكن قبول الطلب في حالته الحالية');
+    merchantConfirmPayment(order, user);
+  }
   const o = transition({ orderId: order.id, from: [STATUS.PLACED], to: STATUS.PREPARING, actor: { id: user.id, role: 'merchant' }, note: `وقت التحضير ${prepMinutes} دقيقة`, set: { prep_minutes: prepMinutes, accepted_at: new Date().toISOString() } });
-  notify(o.customer_id, 'تم قبول طلبك', `المتجر يحضّر طلبك ${o.code} — حوالي ${prepMinutes} دقيقة`, `#/order/${o.id}`);
-  return o;
+  notify(o.customer_id, 'تم قبول طلبك', `المتجر أكّد وصول المبلغ ويحضّر طلبك ${o.code} — حوالي ${prepMinutes} دقيقة`, `#/order/${o.id}`);
+  dispatchOrder(o.id); // offer to the nearest eligible courier so they reach the store while it prepares
+  return getOrder(o.id);
 }
 
 export function merchantReject(order, user, reason) {

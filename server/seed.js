@@ -416,6 +416,6 @@ export function seed({ demo = true } = {}) {
       q.run('UPDATE courier_profiles SET shift_id = ? WHERE user_id = ?', sid, c.user_id);
     }
     // Example store payment instructions (editable by each store).
-    q.run("UPDATE stores SET payment_info = 'بنكك: حساب المتجر رقم 1234567 (اكتب رقم الطلب في الملاحظات)'");
+    q.run("UPDATE stores SET payment_info = 'اكتب رقم الطلب في ملاحظة التحويل', bank_name = 'بنكك', bank_account_no = '1234567', bank_account_name = 'حساب تجريبي للمتجر'");
   });
 }

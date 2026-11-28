@@ -80,7 +80,7 @@ test('required modifier group is enforced', async () => {
 
 test('invalid & expired promo codes are rejected at checkout', async () => {
   for (const code of ['NOPE', 'EXPIRED']) {
-    const r = await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', promoCode: code } });
+    const r = await api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG, promoCode: code } });
     assert.equal(r.status, 400, code);
   }
   const qt = await ok(api('POST', '/api/customer/quote', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], promoCode: 'NOPE' } }));
@@ -96,7 +96,7 @@ test('out-of-stock product is blocked', async () => {
 
 test('prescription required for Rx medicines', async () => {
   const amox = q.get("SELECT id FROM products WHERE name = 'أموكسيسيلين 500 مجم'");
-  const body = { storeId: pharmacy.id, addressId, items: [{ productId: amox.id, qty: 1 }], paymentMethod: 'direct_store' };
+  const body = { storeId: pharmacy.id, addressId, items: [{ productId: amox.id, qty: 1 }], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG };
   assert.equal((await api('POST', '/api/customer/orders', { token: customer, body })).status, 400);
   const { fileName } = await ok(api('POST', '/api/customer/prescriptions', { token: customer, body: { dataUrl: PNG } }));
   const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { ...body, rxFile: fileName } }));
@@ -109,7 +109,7 @@ test('prescription required for Rx medicines', async () => {
 });
 
 test('merchant rejection voids the order and restores promo usage', async () => {
-  const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', promoCode: 'WELCOME' } }));
+  const d = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG, promoCode: 'WELCOME' } }));
   assert.ok(d.order.discount > 0);
   assert.equal(q.get("SELECT used_count FROM promo_codes WHERE code='WELCOME'").used_count, 1);
   await ok(api('POST', `/api/merchant/orders/${d.order.id}/reject`, { token: merchant, body: { reason: 'المكونات غير متوفرة' } }));
@@ -225,14 +225,14 @@ test('staff password reset forces a change on next login', async () => {
 
 test('background jobs: unaccepted orders auto-cancel, unassigned orders alert staff once', async () => {
   const { expireUnacceptedOrders, alertUnassignedOrders } = await import('../server/lib/jobs.js');
-  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store' } }));
+  const placed = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG } }));
   q.run("UPDATE orders SET created_at = datetime('now', '-30 minutes') WHERE id = ?", placed.order.id);
   assert.ok(expireUnacceptedOrders() >= 1);
   const o = q.get('SELECT status, cancelled_by FROM orders WHERE id = ?', placed.order.id);
   assert.deepEqual([o.status, o.cancelled_by], ['CANCELLED', 'system']);
 
-  const p2 = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store' } }));
-  await ok(api('POST', `/api/merchant/orders/${p2.order.id}/accept`, { token: merchant, body: { prepMinutes: 10 } }));
+  const p2 = await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG } }));
+  await ok(api('POST', `/api/merchant/orders/${p2.order.id}/accept`, { token: merchant, body: { prepMinutes: 10, paymentConfirmed: true } }));
   await ok(api('POST', `/api/merchant/orders/${p2.order.id}/ready`, { token: merchant }));
   q.run("UPDATE orders SET ready_at = datetime('now', '-30 minutes') WHERE id = ?", p2.order.id);
   const gm = q.get('SELECT user_id FROM owner_auth').user_id;

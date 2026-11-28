@@ -12,7 +12,7 @@ const st = { store: null, docs: [], meta: null, soundOn: localStorage.getItem('t
 let routeCtl = new AbortController();
 const bind = (el, acts) => bindActions(el, acts, { signal: routeCtl.signal });
 const REQUIRED = { restaurant: ['commercial_registration', 'health_license'], supermarket: ['commercial_registration', 'health_license'], pharmacy: ['commercial_registration', 'health_license', 'pharmacy_permit'] };
-const REJECT_REASONS = ['المكونات غير متوفرة', 'المتجر مزدحم جداً', 'المتجر على وشك الإغلاق', 'المنتج غير متوفر في المخزون', 'عنوان التوصيل بعيد'];
+const REJECT_REASONS = ['المبلغ لم يصل لحسابنا', 'رقم العملية لا يطابق الإيصال', 'الإيصال غير واضح', 'المكونات غير متوفرة', 'المتجر مزدحم جداً', 'المتجر على وشك الإغلاق', 'المنتج غير متوفر في المخزون', 'عنوان التوصيل بعيد'];
 
 // ---------------- Shell ----------------
 function shell(active, content, title) {
@@ -50,24 +50,37 @@ function itemsHtml(o) {
   return html`<div class="items">${o.items.map((i) => html`<div><b class="num">${i.qty}×</b> ${i.name}${i.modifiers.length ? html` <span class="muted small">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}
     ${i.exclusions ? html`<div class="small red">🚫 ${i.exclusions}</div>` : ''}${i.note ? html`<div class="small muted">📝 ${i.note}</div>` : ''}</div>`)}</div>`;
 }
+// Bank transfer check, at the bottom of the order: amount, transfer number, the receipt photo.
+function paymentBlock(o) {
+  const ok = o.payment_status === 'confirmed';
+  return html`<div class="pay-check ${ok ? 'ok' : ''}" style="margin-top:.6rem;padding:.6rem;border-radius:12px;border:1.5px dashed ${ok ? 'var(--green)' : 'var(--amber)'}">
+    <div class="row between small"><b>🏦 الدفع بالتحويل</b>${ok ? html`<span class="badge green">✓ المبلغ وصل</span>` : html`<span class="badge amber">راجع قبل القبول</span>`}</div>
+    <div class="row between small" style="margin-top:.3rem"><span>المبلغ المطلوب</span><b>${money(o.total)}</b></div>
+    <div class="row between small"><span>رقم العملية</span><b class="num" dir="ltr">${o.payment_ref || '—'}</b></div>
+    ${o.pay_account_no ? html`<div class="tiny muted">حُوّل إلى: ${o.pay_bank_name || ''} <span class="num" dir="ltr">${o.pay_account_no}</span></div>` : ''}
+    ${o.payment_receipt ? html`<button type="button" class="rcpt-thumb" data-act="rcpt" data-file="${o.payment_receipt}" style="display:block;width:100%;margin-top:.4rem;padding:0;border:0;background:none;cursor:zoom-in">
+      ${/\.pdf$/.test(o.payment_receipt) ? html`<span class="btn btn-sm btn-outline btn-block">🧾 فتح الإيصال (PDF)</span>` : html`<img data-rcpt="${o.payment_receipt}" alt="إيصال التحويل" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:#f1f3f5;min-height:60px">`}</button>`
+      : html`<div class="small red" style="margin-top:.3rem">لا يوجد إيصال مرفق</div>`}
+  </div>`;
+}
 function orderCard(o) {
   const cls = o.status === 'PLACED' ? 'new' : o.status === 'PREPARING' ? 'prep' : 'ready';
   const prepLeft = o.status === 'PREPARING' && o.accepted_at ? Math.round((new Date(o.accepted_at).getTime() + o.prep_minutes * 60e3 - Date.now()) / 60e3) : null;
   return html`<div class="ocard ${cls}" id="o-${o.id}">
     <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
     <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
-    ${o.payment_method === 'direct_store' ? html`<div class="row between small" style="margin-top:.3rem">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ تم استلام الدفع</span>` : html`<span class="badge amber">🏦 العميل يحوّل لكم بنكياً: ${money(o.total)}</span><button class="btn btn-sm btn-outline" data-act="paid" data-id="${o.id}">تأكيد الاستلام</button>`}</div>${o.payment_ref ? html`<div class="tiny muted">مرجع التحويل: <span class="num">${o.payment_ref}</span></div>` : ''}${o.payment_receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-file="${o.payment_receipt}">🧾 عرض إيصال العميل</button>` : ''}` : ''}
     ${itemsHtml(o)}
     ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
     ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}
     ${o.pharmacist_note ? html`<div class="small" style="margin-bottom:.4rem">👩‍⚕️ ${o.pharmacist_note}</div>` : ''}
-    <div class="row between"><span class="small">الإجمالي للمتجر</span><b>${money(o.subtotal)}</b></div>
+    <div class="row between"><span class="small">قيمة الأصناف</span><b>${money(o.subtotal)}</b></div>
+    ${o.payment_method === 'direct_store' ? paymentBlock(o) : ''}
     ${prepLeft !== null ? html`<div class="small ${prepLeft < 0 ? 'red' : 'orange'} bold" style="margin-top:.3rem">⏱️ ${prepLeft >= 0 ? `متبقي ${prepLeft} دقيقة` : `متأخر ${-prepLeft} دقيقة`}</div>` : ''}
     ${o.courier_name ? html`<div class="small" style="margin-top:.3rem">🛵 ${o.courier_name} ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">وصل المتجر</span>` : html`<span class="badge">في الطريق للمتجر</span>`}</div>`
       : o.status === 'READY_FOR_PICKUP' ? html`<div class="small muted" style="margin-top:.3rem">🔎 ${o.courier_status === 'COURIER_OFFERED' ? 'تم إرسال العرض لمندوب — بانتظار رده' : 'بانتظار مندوب متاح'}</div>`
-      : o.status === 'PREPARING' ? html`<div class="small muted" style="margin-top:.3rem">سيُطلب المندوب بعد الضغط على "جاهز للاستلام"</div>` : ''}
+      : o.status === 'PREPARING' ? html`<div class="small muted" style="margin-top:.3rem">🔎 ${o.courier_status === 'COURIER_OFFERED' ? 'تم إرسال الطلب لأقرب مندوب — بانتظار رده' : 'جاري البحث عن أقرب مندوب'}</div>` : ''}
     <div class="row wrap" style="margin-top:.7rem">
-      ${o.status === 'PLACED' ? html`<button class="btn btn-primary grow" data-act="accept" data-id="${o.id}">✓ قبول</button><button class="btn btn-danger" data-act="reject" data-id="${o.id}">رفض</button>` : ''}
+      ${o.status === 'PLACED' ? html`<button class="btn btn-primary grow" data-act="accept" data-id="${o.id}">✓ المبلغ وصل — قبول</button><button class="btn btn-danger" data-act="reject" data-id="${o.id}">رفض</button>` : ''}
       ${o.status === 'PREPARING' ? html`<button class="btn btn-success grow" data-act="ready" data-id="${o.id}">جاهز للاستلام</button>` : ''}
       ${['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) ? statusBadge(o.status) : ''}
       <button class="btn btn-sm btn-ghost" data-act="print" data-id="${o.id}">🖨️</button>
@@ -78,6 +91,7 @@ async function pageOrders() {
   if (st.store.approval_status !== 'approved') return pageDocuments();
   const c = shell('orders', html`<div class="center"><div class="spinner"></div></div>`, 'الطلبات المباشرة');
   let orders = [];
+  const rcptUrls = new Map();
   const render = () => {
     const cols = [['PLACED', '🆕 طلبات جديدة'], ['PREPARING', '👨‍🍳 قيد التحضير'], ['READY', '✅ جاهزة / مع المندوب']];
     const pick = (k) => orders.filter((o) => (k === 'READY' ? ['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) : o.status === k));
@@ -89,6 +103,11 @@ async function pageOrders() {
       ${st.soundOn && !window.__audioUnlocked ? html`<div class="alert info" style="margin-bottom:1rem">🔔 اضغط في أي مكان على الصفحة لتفعيل التنبيه الصوتي للطلبات الجديدة.</div>` : ''}
       <div class="kanban">${cols.map(([k, t]) => html`<div><div class="colh"><span>${t}</span><span class="badge ${k === 'PLACED' && pick(k).length ? 'solid' : ''} num">${pick(k).length}</span></div>
         ${pick(k).length ? pick(k).map(orderCard) : html`<div class="card flat empty small">لا توجد طلبات</div>`}</div>`)}</div>`);
+    // Receipt photos are private files: load them with the merchant's session (cached for this page).
+    c.querySelectorAll('img[data-rcpt]').forEach(async (img) => {
+      const f = img.dataset.rcpt;
+      try { if (!rcptUrls.has(f)) rcptUrls.set(f, await api.fileUrl(f)); img.src = rcptUrls.get(f); } catch { img.alt = 'تعذّر تحميل الإيصال'; }
+    });
   };
   const load = async () => { orders = (await api.get('/api/merchant/orders?scope=active')).orders; render(); };
   await load();
@@ -99,15 +118,21 @@ async function pageOrders() {
       const o = orders.find((x) => x.id === Number(el.dataset.id));
       const m = modal({
         title: `قبول الطلب #${o.code}`,
-        body: html`<p class="muted small" style="margin-bottom:.6rem">كم دقيقة يحتاج الطلب للتحضير؟</p><div class="chips" style="flex-wrap:wrap">${[5, 10, 15, 20, 30, 45, 60].map((n) => html`<button class="chip orange ${n === st.store.prep_minutes ? 'active' : ''}" data-min="${n}"><span class="num">${n}</span> دقيقة</button>`)}</div>`,
+        body: html`${o.payment_status !== 'confirmed' ? html`<label class="check" style="align-items:flex-start;margin-bottom:.8rem"><input type="checkbox" id="paidok"><span class="small"><b>راجعت حسابي:</b> المبلغ <b>${money(o.total)}</b> وصل برقم العملية <b class="num" dir="ltr">${o.payment_ref || '—'}</b></span></label>` : ''}
+          <p class="muted small" style="margin-bottom:.6rem">كم دقيقة يحتاج الطلب للتحضير؟</p><div class="chips" style="flex-wrap:wrap">${[5, 10, 15, 20, 30, 45, 60].map((n) => html`<button class="chip orange ${n === st.store.prep_minutes ? 'active' : ''}" data-min="${n}"><span class="num">${n}</span> دقيقة</button>`)}</div>`,
         foot: html`<button class="btn btn-primary" id="ok">قبول وبدء التحضير</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
       });
       let mins = [5, 10, 15, 20, 30, 45, 60].includes(st.store.prep_minutes) ? st.store.prep_minutes : 15;
       m.el.querySelectorAll('[data-min]').forEach((b) => b.addEventListener('click', () => { mins = Number(b.dataset.min); m.el.querySelectorAll('[data-min]').forEach((x) => x.classList.toggle('active', x === b)); }));
-      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api.post(`/api/merchant/orders/${o.id}/accept`, { prepMinutes: mins }); m.close(); toast('تم قبول الطلب', 'success'); load(); }));
+      m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+        const box = m.el.querySelector('#paidok');
+        if (box && !box.checked) throw new Error('راجع الإيصال وتأكد إن المبلغ وصل حسابكم، وبعدها علّم المربع');
+        await api.post(`/api/merchant/orders/${o.id}/accept`, { prepMinutes: mins, paymentConfirmed: !!box?.checked });
+        m.close(); toast('تم قبول الطلب — جاري إرسال الطلب لأقرب مندوب', 'success'); load();
+      }));
     },
     reject: async (el) => {
-      const reason = await confirmDialog({ title: 'رفض الطلب', message: 'سيتم إبلاغ العميل وإلغاء الطلب واسترداد المبلغ تلقائياً.', confirmText: 'رفض الطلب', danger: true, choices: REJECT_REASONS, input: { label: 'سبب الرفض (يظهر للعميل)', required: true } });
+      const reason = await confirmDialog({ title: 'رفض الطلب', message: 'سيتم إبلاغ العميل بالسبب وإلغاء الطلب. لو المبلغ وصلكم فعلاً، أرجعوه للعميل.', confirmText: 'رفض الطلب', danger: true, choices: REJECT_REASONS, input: { label: 'سبب الرفض (يظهر للعميل)', required: true } });
       if (reason) { try { await api.post(`/api/merchant/orders/${el.dataset.id}/reject`, { reason }); toast('تم رفض الطلب'); load(); } catch (e) { errorToast(e); } }
     },
     ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('الطلب جاهز — جارٍ إرسال العرض لأقرب مندوب', 'success'); await load(); }),
@@ -282,10 +307,15 @@ async function pageStore() {
         <p class="hint" style="margin-top:-.5rem;margin-bottom:.6rem">اجعل وقت الفتح = وقت الإغلاق للعمل 24 ساعة</p>
         <div class="grid grid-2"><div class="field"><label>وقت التحضير الافتراضي (دقيقة)</label><input class="input" type="number" min="5" max="120" name="prep_minutes" data-type="number" value="${s.prep_minutes}"></div>
           <div class="field"><label>الحد الأدنى للطلب (ج.س)</label><input class="input" type="number" min="0" name="min_order" data-type="number" value="${s.min_order}"></div></div>
-        <div class="field"><label>طريقة الدفع للعميل (تظهر عند إتمام الطلب)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: بنكك حساب رقم 1234567 باسم المتجر">${s.payment_info}</textarea><span class="hint">العميل يحوّل لكم المبلغ كاملاً بنكياً (شامل التوصيل). توصيلة لا تحصّل أي مبلغ.</span></div>
+        <div class="field"><label>ملاحظة للعميل عند التحويل (اختياري)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: اكتب رقم الطلب في ملاحظة التحويل">${s.payment_info}</textarea></div>
         <div class="field"><label>نص العرض الترويجي</label><input class="input" name="promo_text" maxlength="60" value="${s.promo_text}" placeholder="مثال: خصم 15%"></div>
         <label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني للعملاء (يتحمل المتجر رسوم المندوب)</label>
       </div>
+      <div class="card" id="bankcard"><h3 style="margin-bottom:.4rem">🏦 حساب استلام الدفع</h3>
+        <p class="hint" style="margin-bottom:.7rem">العميل يشوف الحساب ده عند الدفع ويحوّل ليكم المبلغ كاملاً (شامل التوصيل)، ويرفق صورة الإيصال ورقم العملية. توصيلة والمندوب ما بيستلموا أي مبلغ.</p>
+        ${s.bank_account_no ? html`<div class="card flat" style="margin-bottom:.7rem"><dl class="kv"><dt>البنك</dt><dd>${s.bank_name}</dd><dt>رقم الحساب</dt><dd class="num" dir="ltr">${s.bank_account_no}</dd><dt>اسم صاحب الحساب</dt><dd>${s.bank_account_name}</dd></dl></div>`
+          : html`<div class="alert warn small" style="margin-bottom:.7rem">⚠️ ما أضفتو حساب لسه — العملاء ما بيقدروا يطلبوا منكم لحدي ما تضيفوه.</div>`}
+        <button type="button" class="btn btn-outline btn-sm" id="editbank">${s.bank_account_no ? 'تغيير الحساب' : '+ إضافة الحساب'}</button></div>
       <div class="card"><h3 style="margin-bottom:.8rem">الهوية البصرية</h3>
         <div class="row"><div id="logoprev" style="width:64px;height:64px"></div><div class="grow"><label class="btn btn-sm btn-outline"><input type="file" accept="image/*" class="sr-only" id="logofile">رفع شعار</label> <input class="input" id="logoemoji" style="width:90px;display:inline-block" maxlength="8" placeholder="🍔" value="${isEmoji(s.logo) ? s.logo : ''}"></div></div>
         <div id="coverprev" style="height:120px;border-radius:14px;overflow:hidden;margin-top:.8rem"></div>
@@ -301,6 +331,20 @@ async function pageStore() {
   showC(); prevs();
   wirePushToggle(c, api, 'merchant');
   $('#pick').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = r; showC(); } });
+  $('#editbank').addEventListener('click', () => {
+    const m = modal({ title: 'حساب استلام الدفع', body: html`<form id="bkf">
+      <div class="field"><label>البنك / التطبيق</label><select class="input" name="bankName">${['بنكك (بنك الخرطوم)', 'فوري (بنك فيصل الإسلامي)', 'أوكاش (بنك أم درمان الوطني)', 'ماي كاشي (البنك الزراعي)', 'بنك آخر'].map((n) => html`<option ${s.bank_name === n ? 'selected' : ''}>${n}</option>`)}</select></div>
+      <div class="field"><label>رقم الحساب</label><input class="input num" name="accountNo" dir="ltr" inputmode="numeric" required minlength="4" maxlength="30" pattern="[0-9 -]+" value="${s.bank_account_no}"></div>
+      <div class="field"><label>اسم صاحب الحساب كاملاً (كما يظهر في البنك)</label><input class="input" name="accountName" required minlength="5" maxlength="80" value="${s.bank_account_name}"><span class="hint">العميل بيقارن الاسم ده بالاسم اللي بيظهر ليه وقت التحويل.</span></div>
+      <div class="field"><label>كلمة مرور حسابك (للتأكيد)</label><input class="input" type="password" name="password" required autocomplete="current-password"></div>
+      <div class="alert info small">لحمايتكم، أي تغيير في الحساب بيوصل تنبيه لإدارة توصيلة.</div></form>`,
+      foot: html`<button class="btn btn-primary" id="bkok">حفظ الحساب</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+    m.el.querySelector('#bkok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const f = m.el.querySelector('#bkf'); if (!f.reportValidity()) return;
+      const r = await api.post('/api/merchant/store/bank', formData(f));
+      st.store = r.store; m.close(); toast('تم حفظ حساب استلام الدفع', 'success'); router.run();
+    }));
+  });
   const up = async (file) => (await api.post('/api/uploads', { dataUrl: await fileToDataUrl(file, { maxDim: 1200 }) })).url;
   $('#logofile').addEventListener('change', async (e) => { try { logoVal = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
   $('#coverfile').addEventListener('change', async (e) => { try { cover = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });

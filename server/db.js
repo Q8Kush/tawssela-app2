@@ -743,6 +743,13 @@ const MIGRATIONS = [
   ['orders', 'payment_receipt', 'TEXT'],
   ['users', 'owner_approved_at', 'TEXT'],
   ['orders', 'payment_receipt_at', 'TEXT'],
+  // Where the customer transfers the money (the store's own bank account), and what the order showed at the time.
+  ['stores', 'bank_name', "TEXT NOT NULL DEFAULT ''"],
+  ['stores', 'bank_account_no', "TEXT NOT NULL DEFAULT ''"],
+  ['stores', 'bank_account_name', "TEXT NOT NULL DEFAULT ''"],
+  ['orders', 'pay_bank_name', 'TEXT'],
+  ['orders', 'pay_account_no', 'TEXT'],
+  ['orders', 'pay_account_name', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

@@ -386,7 +386,7 @@ async function pageCheckout() {
   if (!requireLogin()) return;
   if (!cart.data.items.length) { location.hash = '#/cart'; return; }
   await loadAddresses();
-  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null };
+  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null, receipt: null };
   const items = () => cart.data.items.map((i) => ({ productId: i.productId, qty: i.qty, optionIds: i.optionIds, exclusions: i.exclusions, note: i.note }));
   const vertical = cart.data.vertical;
   const storeInfo = await api.get(`/api/stores/${cart.data.storeId}`).then((d) => d.store).catch(() => ({ cityId: state.cityId, paymentInfo: '' }));
@@ -396,11 +396,19 @@ async function pageCheckout() {
 
   mount(view, html`
     <div class="section"><div class="section-head"><h3>📍 عنوان التوصيل</h3><button class="btn btn-sm btn-outline" data-act="addaddr">+ عنوان جديد</button></div><div id="addr"></div></div>
-    <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع</h3>
-      <div class="card flat" style="border-color:var(--orange)"><div class="row"><span style="font-size:1.4rem">🏦</span><div class="grow"><b>تحويل بنكي للمتجر</b><div class="tiny muted">تحوّل المبلغ كاملاً (شامل التوصيل) لحساب المتجر، وبعد الطلب ترفع صورة الإيصال من صفحة الطلب. المتجر يؤكد الاستلام قبل التحضير. توصيلة والمندوب لا يستلمون أي مبلغ.</div></div></div>
-        <p class="tiny muted" style="margin-top:.4rem">الدفع عند الاستلام غير متاح حالياً.</p>
-        ${storeInfo.paymentInfo ? html`<div class="alert info small" style="margin-top:.6rem">حساب المتجر للتحويل: ${storeInfo.paymentInfo}</div>` : html`<p class="small muted" style="margin-top:.6rem">سيرسل لك المتجر بيانات الحساب للتحويل بعد قبول الطلب.</p>`}
-        <input class="input" id="payref" dir="ltr" placeholder="رقم عملية التحويل (إن حوّلت مسبقاً — اختياري)" maxlength="40" style="margin-top:.6rem"></div></div>
+    <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع — تحويل بنكي للمتجر</h3>
+      ${storeInfo.bank ? html`<div class="card flat" style="border-color:var(--orange)">
+        <p class="small" style="margin-bottom:.6rem"><b>1.</b> حوّل <b class="orange" id="payamt">المبلغ الإجمالي</b> للحساب ده:</p>
+        <dl class="kv"><dt>البنك</dt><dd>${storeInfo.bank.name}</dd>
+          <dt>رقم الحساب</dt><dd><span class="row" style="gap:.4rem;justify-content:flex-start"><b class="num" dir="ltr" style="font-size:1.1rem">${storeInfo.bank.accountNo}</b><button type="button" class="btn btn-sm btn-ghost" data-act="copyacc">📋 نسخ</button></span></dd>
+          <dt>اسم المستلم</dt><dd><b>${storeInfo.bank.accountName}</b></dd></dl>
+        <p class="tiny muted" style="margin:.3rem 0 .7rem">تأكد إن الاسم الظاهر ليك في التطبيق البنكي وقت التحويل هو نفس الاسم ده.${storeInfo.paymentInfo ? ` ${storeInfo.paymentInfo}` : ''}</p>
+        <p class="small" style="margin-bottom:.4rem"><b>2.</b> اكتب رقم العملية من الإيصال:</p>
+        <input class="input num" id="payref" dir="ltr" inputmode="numeric" placeholder="رقم العملية" maxlength="40" required>
+        <p class="small" style="margin:.7rem 0 .4rem"><b>3.</b> أرفق صورة الإيصال (لقطة شاشة من التطبيق البنكي):</p>
+        <label class="btn btn-outline btn-block"><input type="file" accept="image/*,application/pdf" id="rcptfile" class="sr-only">📷 إرفاق صورة الإيصال</label><div id="rcptprev" style="margin-top:.5rem"></div>
+        <p class="tiny muted" style="margin-top:.6rem">المتجر بيراجع وصول المبلغ لحسابه، وبعدها يبدأ التحضير ويطلب المندوب. توصيلة والمندوب ما بيستلموا أي مبلغ. الدفع عند الاستلام غير متاح حالياً.</p>
+      </div>` : html`<div class="alert warn">هذا المتجر لم يضف حساب استلام الدفع بعد، فلا يمكن الطلب منه حالياً. جرّب متجراً آخر.</div>`}</div>
     ${vertical === 'pharmacy' ? html`<div class="section"><h3 style="margin-bottom:.5rem">℞ الوصفة الطبية</h3><div class="card flat col"><p class="small muted" id="rx-hint">إرفاق الوصفة اختياري إلا إذا كانت السلة تحتوي على أدوية تتطلب وصفة.</p>
       <label class="btn btn-outline"><input type="file" accept="image/*" id="rxfile" class="sr-only">📷 إرفاق صورة الوصفة</label><div id="rxprev"></div>
       <textarea class="input" id="pnote" placeholder="ملاحظة للصيدلي (اختياري): الحساسية، البديل المقبول..." maxlength="300"></textarea></div></div>` : ''}
@@ -434,8 +442,9 @@ async function pageCheckout() {
     const pm = $('#promo-msg');
     if (st.promo) pm.innerHTML = q.promoError ? `<span class="red">✗ ${q.promoError}</span>` : q.promoCode ? `<span class="green">✓ تم تطبيق الكود — وفّرت ${moneyText(q.discount)}</span>` : '';
     if (q.requiresRx) { const h = $('#rx-hint'); if (h) { h.textContent = '⚠️ السلة تحتوي على أدوية تتطلب وصفة طبية — إرفاق الوصفة إلزامي.'; h.className = 'small red bold'; } }
-    $('#place').disabled = false;
-    $('#place').innerHTML = String(html`تأكيد الطلب · ${money(q.total)}`);
+    if ($('#payamt')) mount($('#payamt'), money(q.total));
+    $('#place').disabled = !storeInfo.bank;
+    $('#place').innerHTML = String(html`حوّلت المبلغ — تأكيد الطلب · ${money(q.total)}`);
   };
   const refresh = debounce(async () => {
     st.quote = null; st.error = null; renderSummary();
@@ -450,6 +459,14 @@ async function pageCheckout() {
   }, 200);
   renderAddr(); refresh();
 
+  $('#rcptfile')?.addEventListener('change', async (e) => {
+    try {
+      const f = e.target.files[0]; if (!f) return;
+      st.receipt = await fileToDataUrl(f, { allowPdf: true });
+      mount($('#rcptprev'), /^data:application\/pdf/.test(st.receipt) ? html`<span class="green small bold">✓ تم إرفاق الإيصال (PDF)</span>`
+        : html`<div class="row"><img src="${st.receipt}" alt="الإيصال" style="width:70px;height:70px;object-fit:cover;border-radius:10px"><span class="green small bold">✓ تم إرفاق الإيصال</span></div>`);
+    } catch (err) { st.receipt = null; $('#rcptprev').innerHTML = ''; errorToast(err); }
+  });
   $('#rxfile')?.addEventListener('change', async (e) => {
     try {
       const dataUrl = await fileToDataUrl(e.target.files[0]);
@@ -460,14 +477,18 @@ async function pageCheckout() {
   });
   bind(view, {
     addaddr: async () => { const a = await addressForm(); if (a) { await loadAddresses(); state.addressId = a.id; localStorage.setItem('tw_addr', a.id); renderAddr(); refresh(); } },
+    copyacc: async () => { try { await navigator.clipboard.writeText(storeInfo.bank.accountNo); toast('تم نسخ رقم الحساب', 'success'); } catch { toast('انسخ الرقم يدوياً'); } },
     promo: () => { st.promo = $('#promo').value.trim().toUpperCase(); sessionStorage.setItem('tw_promo', st.promo); refresh(); },
     tip: (el) => { st.tip = Number(el.dataset.v); view.querySelectorAll('[data-act=tip]').forEach((b) => b.classList.toggle('active', b === el)); refresh(); },
   });
   $('#place').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (st.quote?.requiresRx && !st.rx) throw new Error('يرجى إرفاق صورة الوصفة الطبية');
+    const ref = $('#payref')?.value.trim() || '';
+    if (ref.length < 4) { $('#payref')?.focus(); throw new Error('اكتب رقم عملية التحويل من الإيصال'); }
+    if (!st.receipt) throw new Error('أرفق صورة إيصال التحويل');
     const d = await api.post('/api/customer/orders', {
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay,
-      paymentRef: $('#payref').value.trim() || null, notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
+      paymentRef: ref, receiptDataUrl: st.receipt, notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
     });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');
@@ -492,7 +513,7 @@ async function pageOrders() {
 }
 
 const TRACK_STEPS = [
-  ['PLACED', 'تم استلام طلبك', 'بانتظار تأكيد المتجر'], ['PREPARING', 'المتجر يجهّز طلبك', ''], ['READY_FOR_PICKUP', 'الطلب جاهز', 'بانتظار استلام المندوب'],
+  ['PLACED', 'تم استلام طلبك', 'المتجر بيراجع وصول التحويل'], ['PREPARING', 'المتجر يجهّز طلبك', ''], ['READY_FOR_PICKUP', 'الطلب جاهز', 'بانتظار استلام المندوب'],
   ['PICKED_UP', 'المندوب استلم الطلب', ''], ['ON_THE_WAY', 'في الطريق إليك', ''], ['DELIVERED', 'تم التوصيل', 'بالهناء والشفاء!'],
 ];
 
@@ -529,7 +550,7 @@ async function pageOrder({ params }) {
         <textarea class="input" id="rcomment" placeholder="اكتب رأيك (اختياري)" style="margin-top:.6rem" maxlength="300"></textarea>
         <button class="btn btn-primary btn-block" style="margin-top:.6rem" data-act="rate">إرسال التقييم</button></div>` : ''}
       <div class="section card"><div class="row between"><h3>${o.store.name}</h3><span class="small muted">${PAYMENT_AR[o.payment_method]}</span></div>
-        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">حوّل المبلغ للمتجر — بانتظار تأكيده</span>`}</div>
+        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">المتجر بيراجع وصول تحويلك</span>`}${o.payment_ref ? html` <span class="tiny muted">رقم العملية: <span class="num" dir="ltr">${o.payment_ref}</span></span>` : ''}</div>
           ${o.payment_status !== 'confirmed' && !failed ? html`<div class="row between small" style="margin:.3rem 0;gap:.5rem"><span class="muted">${o.payment_receipt ? '✓ رفعت إيصال التحويل — بانتظار تأكيد المتجر' : 'حوّلت المبلغ؟ ارفع صورة الإيصال ليراها المتجر'}</span>
             <label class="btn btn-sm btn-outline" style="cursor:pointer">${o.payment_receipt ? 'تغيير الإيصال' : '📎 رفع الإيصال'}<input type="file" accept="image/*,application/pdf" id="rcpt" hidden></label></div>` : ''}` : ''}
         ${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}${i.exclusions ? html` <span class="red">— ${i.exclusions}</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
