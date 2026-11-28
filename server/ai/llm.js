@@ -27,8 +27,8 @@ export function setLlmEnabled(on) {
 }
 
 // ---------- health state per provider (in memory) ----------
-const state = new Map(); // id -> { model, coolUntil, fails, lastError, lastOkAt }
-const st = (id) => { if (!state.has(id)) state.set(id, { model: null, coolUntil: 0, fails: 0, lastError: null, lastOkAt: null }); return state.get(id); };
+const state = new Map(); // id -> { models, coolUntil, fails, lastError, lastOkAt }
+const st = (id) => { if (!state.has(id)) state.set(id, { models: null, coolUntil: 0, fails: 0, lastError: null, lastOkAt: null }); return state.get(id); };
 
 export function usage() {
   const day = q.get("SELECT COALESCE(SUM(prompt_tokens + completion_tokens),0) AS t, COUNT(*) AS calls, SUM(ok = 0) AS failed FROM ai_usage WHERE date(created_at) = date('now')");
@@ -37,8 +37,8 @@ export function usage() {
   const c = caps();
   return {
     configured: llmConfigured(), enabled: llmEnabled(), cost: 'free tiers only — no paid service is enabled',
-    providers: providers().map((p) => { const s = st(p.id); return { id: p.id, name: p.name, model: p.model || s.model, cooling: s.coolUntil > Date.now(), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
-    provider: providers()[0]?.name || null, model: providers()[0] ? (providers()[0].model || st(providers()[0].id).model) : null,
+    providers: providers().map((p) => { const s = st(p.id); return { id: p.id, name: p.name, model: p.model || s.models?.[0] || null, cooling: s.coolUntil > Date.now(), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
+    provider: providers()[0]?.name || null, model: providers()[0] ? (providers()[0].model || st(providers()[0].id).models?.[0] || null) : null,
     today: { tokens: day.t, calls: day.calls, failed: day.failed || 0, cap: c.daily }, month: { tokens: month.t, calls: month.calls, cap: c.monthly }, byModel: byProvider,
   };
 }
@@ -58,22 +58,21 @@ async function http(p, path, body) {
   return JSON.parse(text);
 }
 
-/** Pick the best available chat model of a provider from its live model list (models change over time). */
-async function modelFor(p) {
-  if (p.model) return p.model;
+/** Candidate chat models of a provider, best first, from its live model list (models change over time). */
+async function modelsFor(p) {
+  if (p.model) return [p.model];
   const s = st(p.id);
-  if (s.model) return s.model;
+  if (s.models?.length) return s.models;
   const res = await http(p, '/models');
   const ids = (res.data || []).map((m) => String(m.id).replace(/^models\//, '')).filter((id) => !BAD.test(id));
-  const prefs = PREFS[p.id] || [];
-  for (const re of prefs) {
-    const hits = ids.filter((id) => re.test(id)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-    if (hits.length) { s.model = hits[0]; return s.model; }
-  }
-  if (!ids.length) throw new Error(`${p.id}: no models available`);
-  s.model = ids[0];
-  return s.model;
+  const out = [];
+  for (const re of PREFS[p.id] || []) for (const id of ids.filter((x) => re.test(x)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) if (!out.includes(id)) out.push(id);
+  if (!out.length && ids.length) out.push(ids[0]);
+  if (!out.length) throw new Error(`${p.id}: no models available`);
+  s.models = out.slice(0, 4);
+  return s.models;
 }
+async function modelFor(p) { return (await modelsFor(p))[0]; }
 
 /**
  * One chat completion with tool support. Tries providers in order; a provider that errors or rate-limits is cooled
@@ -90,12 +89,22 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
     const t0 = Date.now();
     let model = null;
     try {
-      model = await modelFor(p);
-      const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
-      let res;
-      try { res = await http(p, '/chat/completions', p.id === 'gemini' ? { ...body, reasoning_effort: 'low' } : body); } catch (e) {
-        if (p.id === 'gemini' && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body); else throw e;
+      let res, lastErr;
+      for (const candidate of await modelsFor(p)) {
+        model = candidate;
+        const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
+        try {
+          try { res = await http(p, '/chat/completions', p.id === 'gemini' ? { ...body, reasoning_effort: 'low' } : body); } catch (e) {
+            if (p.id === 'gemini' && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body); else throw e;
+          }
+          if (s.models && s.models[0] !== model) s.models = [model, ...s.models.filter((m) => m !== model)]; // remember what works
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (![429, 500, 503, 404].includes(e.httpStatus)) throw e; // overloaded / retired model: try the next model
+        }
       }
+      if (!res) throw lastErr || new Error(`${p.id}: no model answered`);
       const message = res.choices?.[0]?.message;
       if (!message) throw new Error(`${p.id}: empty response`);
       q.run('INSERT INTO ai_usage(employee, task_id, model, prompt_tokens, completion_tokens, ok, ms) VALUES (?,?,?,?,?,1,?)', employee, taskId, `${p.id}:${model}`, res.usage?.prompt_tokens || 0, res.usage?.completion_tokens || 0, Date.now() - t0);
@@ -105,7 +114,7 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
       s.fails += 1;
       s.lastError = String(e.message).slice(0, 200);
       const rate = e.httpStatus === 429;
-      if (e.httpStatus === 404 && s.model) s.model = null; // model retired: rediscover next time
+      if (e.httpStatus === 404) s.models = null; // model list changed: rediscover next time
       s.coolUntil = Date.now() + Math.min(15 * 60_000, (rate ? 60_000 : 20_000) * 2 ** Math.min(4, s.fails - 1));
       q.run('INSERT INTO ai_usage(employee, task_id, model, ok, error, ms) VALUES (?,?,?,0,?,?)', employee, taskId, `${p.id}:${model || '?'}`, s.lastError, Date.now() - t0);
       errors.push(`${p.id}: ${s.lastError}`);
@@ -117,13 +126,20 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
 /** Startup check (logs only): one tiny request per configured provider so the owner can confirm keys work. */
 export async function selfTest() {
   for (const p of providers()) {
+    let lastErr = null, ok = false;
     try {
-      const model = await modelFor(p);
-      const r = await http(p, '/chat/completions', { model, messages: [{ role: 'user', content: 'رد بكلمة واحدة: تمام' }], max_tokens: 20 });
-      st(p.id).lastOkAt = new Date().toISOString();
-      console.log(`[ai] provider ${p.id} OK — model ${model} — reply: ${String(r.choices?.[0]?.message?.content || '').slice(0, 30)}`);
-    } catch (e) {
-      console.log(`[ai] provider ${p.id} FAILED — ${String(e.message).slice(0, 160)}`);
-    }
+      const list = await modelsFor(p);
+      console.log(`[ai] provider ${p.id}: candidate models ${list.join(', ')}`);
+      for (const model of list) {
+        try {
+          const r = await http(p, '/chat/completions', { model, messages: [{ role: 'user', content: 'رد بكلمة واحدة: تمام' }], max_tokens: 20 });
+          st(p.id).lastOkAt = new Date().toISOString();
+          st(p.id).models = [model, ...list.filter((m) => m !== model)];
+          console.log(`[ai] provider ${p.id} OK — model ${model} — reply: ${String(r.choices?.[0]?.message?.content || '').slice(0, 30)}`);
+          ok = true; break;
+        } catch (e) { lastErr = e; console.log(`[ai] provider ${p.id} model ${model} unavailable (${e.httpStatus || ''})`); }
+      }
+    } catch (e) { lastErr = e; }
+    if (!ok) console.log(`[ai] provider ${p.id} FAILED — ${String(lastErr?.message || '').slice(0, 160)}`);
   }
 }
