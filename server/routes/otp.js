@@ -85,9 +85,11 @@ export function registerOtp(r) {
     const o = q.get("SELECT * FROM phone_otps WHERE ref_hash = ? AND method = 'inbound'", sha256(params.ref));
     if (!o) throw err(404, 'غير موجود', 'Not found');
     if (o.verified_at) {
-      if (o.ticket_hash) return { status: 'used' };
+      // A ticket that was handed out but never used (lost response, page refresh) may be reissued to the
+      // holder of the private ref; once registration consumes it, the ref is spent.
+      if (o.ticket_used_at) return { status: 'used' };
       const ticket = randomToken(24);
-      const r2 = q.run('UPDATE phone_otps SET ticket_hash = ?, ticket_expires_at = ? WHERE id = ? AND ticket_hash IS NULL', sha256(ticket), sqlNow(OTP_POLICY.ticketMin * 60e3), o.id);
+      const r2 = q.run('UPDATE phone_otps SET ticket_hash = ?, ticket_expires_at = ? WHERE id = ? AND ticket_used_at IS NULL', sha256(ticket), sqlNow(OTP_POLICY.ticketMin * 60e3), o.id);
       if (r2.changes !== 1) return { status: 'used' };
       return { status: 'verified', verificationToken: ticket, expiresIn: OTP_POLICY.ticketMin * 60 };
     }

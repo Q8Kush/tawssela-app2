@@ -373,11 +373,15 @@ test('OTP inbound mode: user sends the code from WhatsApp; only a signed message
     await hook('249912777001', `رمز تفعيل حسابي في توصيلة: ${r.code}`);
     const s = await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`));
     assert.equal(s.status, 'verified'); assert.ok(s.verificationToken);
-    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'used', 'ticket handed out once');
+    // A repeat check (burst of polls) reissues the ticket and invalidates the previous one.
+    const s2 = await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`));
+    assert.equal(s2.status, 'verified'); assert.notEqual(s2.verificationToken, s.verificationToken);
+    s.verificationToken = s2.verificationToken;
     await new Promise((res) => setTimeout(res, 50));
     assert.ok(H.sent.some((p) => p.to === '249912777001' && p.type === 'text'), 'confirmation reply sent');
     const reg = await ok(api('POST', '/api/auth/register', { body: { name: 'عكسي', phone: '0912777001', password: 'Inbound#2026pass', cityId: 1, acceptTerms: true, phoneVerification: s.verificationToken } }));
     assert.ok(reg.token);
+    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'used', 'spent after registration');
     // Replaying the same WhatsApp message cannot verify anything again.
     await hook('249912777001', r.code);
     assert.equal((await api('GET', '/api/auth/otp/inbound/not-a-ref')).status, 404);

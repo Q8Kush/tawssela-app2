@@ -97,11 +97,17 @@ export function wirePhoneOtp(root, api, role) {
     countdown(r.resendIn);
     const until = Date.now() + r.expiresIn * 1000;
     clearInterval(poll);
-    poll = setInterval(async () => {
+    let busy = false;
+    const myPoll = poll = setInterval(async () => {
+      // Phones throttle timers in the background and fire them in a burst on return: never overlap checks,
+      // and ignore late answers once this attempt is verified or replaced.
+      if (busy || token || poll !== myPoll) return;
+      busy = true;
       const sec = Math.max(0, Math.round((until - Date.now()) / 1000));
       waitHint.textContent = `⏳ بانتظار رسالتك على واتساب… (${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}) · Waiting for your WhatsApp message`;
       try {
         const s = await api.get(`/api/auth/otp/inbound/${encodeURIComponent(r.ref)}`);
+        if (token || poll !== myPoll) return;
         if (s.status === 'verified') { verified(s.verificationToken); return; }
         if (s.status === 'mismatch') show(`${s.error}\n${s.errorEn}`, 'danger');
         if (s.status === 'expired' || s.status === 'used') {
@@ -109,7 +115,7 @@ export function wirePhoneOtp(root, api, role) {
           sendBtn.disabled = false; sendBtn.textContent = 'طلب رمز جديد';
           show(s.error ? `${s.error}\n${s.errorEn}` : 'اطلب رمزاً جديداً · Request a new code', 'danger');
         }
-      } catch { /* keep polling */ }
+      } catch { /* keep polling */ } finally { busy = false; }
     }, 3000);
   };
 
