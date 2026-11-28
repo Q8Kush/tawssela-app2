@@ -13,7 +13,7 @@ const PRIO_AR = { low: 'منخفضة', normal: 'عادية', high: 'عالية',
 const APPR_CLS = { pending: 'amber', executed: 'green', manual: 'blue', rejected: 'red', failed: 'red', expired: '', approved: 'green' };
 const APPR_AR = { pending: 'بانتظار قرارك', executed: 'نُفّذ', manual: 'يتطلب تنفيذاً يدوياً', rejected: 'مرفوض', failed: 'فشل التنفيذ', expired: 'منتهي', approved: 'موافق' };
 const SENDER = (s, emps) => (s === 'owner' ? { name: 'المدير العام', avatar: '👑' } : s === 'system' ? { name: 'النظام', avatar: '⚙️' } : emps[s] || { name: s, avatar: '🤖' });
-const voiceBar = () => html`${canListen() ? html`<button type="button" class="btn btn-outline" data-mic title="اضغط وتكلم">🎤</button>` : ''}${canSpeak() ? html`<button type="button" class="btn btn-ghost" data-spk title="قراءة الردود بصوت">${autoSpeak.get() ? '🔊' : '🔇'}</button>` : ''}`;
+const voiceBar = () => html`${canListen() ? html`<button type="button" class="btn btn-outline" data-mic title="اضغط وتكلم">🎤</button>` : ''}${canSpeak() ? html`<button type="button" class="btn btn-ghost" data-spk title="قراءة كل الردود بصوت (حتى المكتوبة). لما تتكلم بالمايك الرد بيكون صوتي تلقائياً">${autoSpeak.get() ? '🔊' : '🔇'}</button>` : ''}`;
 /** Mic: transcribe into the input; send automatically unless recognition confidence is low (then the owner reviews it). */
 function wireVoice(form, send) {
   const input = form.querySelector('input[name=text]');
@@ -127,7 +127,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
             const last = x?.messages.at(-1);
             if (x && x.messages.length > before && last.sender !== 'owner' && last.sender !== 'system' && last.kind !== 'plan') {
               clearInterval(poll); render();
-              if (autoSpeak.get()) speak(last.body, last.sender);
+              if (voice || autoSpeak.get()) speak(last.body, last.sender); // asked by voice → answered by voice
             } else if (x && x.messages.length > before) render();
           }, 2000);
         } catch (er) { errorToast(er); form.querySelector('button.btn-primary').disabled = false; }
@@ -155,7 +155,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     });
   }
   async function meetingRoom(el, id) {
-    let count = -1, lastSpoken = null;
+    let count = -1, lastSpoken = null, voiceMode = false;
     const render = async () => {
       if (!location.hash.startsWith('#/ai/meetings')) return false;
       const d = await api.get(`/api/ai/meetings/${id}`);
@@ -170,11 +170,11 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       const log = $('#mlog'); log.scrollTop = log.scrollHeight;
       // Read aloud only messages that arrived after the room was opened.
       if (lastSpoken === null) lastSpoken = d.messages.at(-1)?.id || 0;
-      else if (autoSpeak.get()) for (const x of d.messages.filter((y) => y.id > lastSpoken && !['owner', 'system'].includes(y.sender))) speak(x.body, x.sender);
+      else if (autoSpeak.get() || voiceMode) for (const x of d.messages.filter((y) => y.id > lastSpoken && !['owner', 'system'].includes(y.sender))) speak(x.body, x.sender);
       lastSpoken = d.messages.at(-1)?.id || lastSpoken;
       const mf = $('#mmf');
       if (mf) {
-        const send = async (text, voice = false) => { mf.querySelector('button.btn-primary').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text, voice }); count = -1; await render(); } catch (er) { errorToast(er); } };
+        const send = async (text, voice = false) => { voiceMode = voice; mf.querySelector('button.btn-primary').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text, voice }); count = -1; await render(); } catch (er) { errorToast(er); } };
         mf.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
         wireVoice(mf, send);
       }
