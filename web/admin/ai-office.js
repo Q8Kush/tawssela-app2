@@ -124,8 +124,10 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
           await render();
           $('#chatlog')?.insertAdjacentHTML('beforeend', String(html`<div class="tiny muted" id="typing" style="align-self:flex-end">${emps[to]?.avatar} ${emps[to]?.name} بيكتب…</div>`));
           let n = 0;
+          const myHash = location.hash;
           const poll = setInterval(async () => {
-            if (!location.hash.startsWith('#/ai/chat') || ++n > 60) { clearInterval(poll); return; }
+            // Stop when the owner moved to another page or another employee's chat (never draw into the wrong screen).
+            if (location.hash !== myHash || !el.isConnected || ++n > 60) { clearInterval(poll); $('#typing')?.remove(); return; }
             const x = await api.get(`/api/ai/chat?to=${to}`).catch(() => null);
             const last = x?.messages.at(-1);
             if (x && x.messages.length > before && last.sender !== 'owner' && last.sender !== 'system' && last.kind !== 'plan') {
@@ -158,9 +160,15 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     });
   }
   async function meetingRoom(el, id) {
-    let count = -1, lastSpoken = null, voiceMode = false;
+    let count = -1, lastSpoken = null, voiceMode = false, rendering = false;
+    const here = () => el.isConnected && location.hash.startsWith('#/ai/meetings') && Number(new URLSearchParams(location.hash.split('?')[1] || '').get('id')) === id;
     const render = async () => {
-      if (!location.hash.startsWith('#/ai/meetings')) return false;
+      if (!here()) return false; // left this meeting: stop refreshing it
+      if (rendering) return true; // a refresh is already running
+      rendering = true;
+      try { return await renderNow(); } finally { rendering = false; }
+    };
+    const renderNow = async () => {
       const d = await api.get(`/api/ai/meetings/${id}`);
       if (d.messages.length === count) return true;
       count = d.messages.length;
@@ -181,7 +189,13 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         mf.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
         wireVoice(mf, send);
       }
-      bind(el, { close: async () => { if (await confirmDialog({ title: 'إنهاء الاجتماع', message: 'أحمد حيكتب المحضر ويقفل الاجتماع.' })) { await api.post(`/api/ai/meetings/${id}/close`); count = -1; render(); } } });
+      bind(el, { close: async () => {
+        if (!(await confirmDialog({ title: 'إنهاء الاجتماع', message: 'أحمد حيكتب المحضر ويقفل الاجتماع.' }))) return;
+        toast('أحمد بيكتب المحضر… لحظات', 'info');
+        await api.post(`/api/ai/meetings/${id}/close`);
+        toast('تم إنهاء الاجتماع وكتابة المحضر', 'success');
+        count = -1; await render();
+      } });
       return true;
     };
     await render();

@@ -234,13 +234,34 @@ export function createRouter(routes, { onRoute, before } = {}) {
 export const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 /** Delegated click actions: <button data-act="name" data-id="1"> → actions.name(el, event). */
+/**
+ * Buttons with data-act="name" call actions[name](el, event).
+ * Safe to call again on every re-render of the same container (pages that refresh themselves): the click listener is
+ * attached ONCE per container and only the action table is swapped — otherwise each refresh would add one more
+ * listener and a single tap would run the action many times (e.g. a stack of identical dialogs that seems "stuck").
+ * While an action is running its button ignores further taps, and a failure is shown instead of silently freezing.
+ */
 export function bindActions(root, actions, { signal } = {}) {
-  root.addEventListener('click', (e) => {
+  if (root.__twBound && !root.__twBound.signal.aborted) {
+    // Same container, same page: newer closures replace older ones of the same name; other actions are kept.
+    root.__twActions = { ...root.__twActions, ...actions };
+    return;
+  }
+  root.__twActions = { ...actions };
+  const ctl = new AbortController();
+  root.__twBound = { signal: ctl.signal };
+  signal?.addEventListener('abort', () => { ctl.abort(); if (root.__twBound?.signal === ctl.signal) { root.__twBound = null; root.__twActions = null; } }, { once: true });
+  root.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el || !root.contains(el)) return;
-    const fn = actions[el.dataset.act];
-    if (fn) { e.preventDefault(); fn(el, e); }
-  }, { signal });
+    const fn = root.__twActions?.[el.dataset.act];
+    if (!fn) return;
+    e.preventDefault();
+    if (el.__twRunning) return; // ignore double taps while the first one is still working
+    el.__twRunning = true;
+    el.setAttribute('aria-busy', 'true');
+    try { await fn(el, e); } catch (err) { console.error(err); errorToast(err); } finally { el.__twRunning = false; el.removeAttribute('aria-busy'); }
+  }, { signal: ctl.signal });
 }
 
 /** Short alert tone for incoming orders (WebAudio; no asset needed). */
