@@ -51,7 +51,7 @@ async function http(p, path, body) {
   if (transport) return transport(p, body, path);
   const r = await fetch(`${p.baseUrl}${path}`, {
     method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(p.apiKey ? { Authorization: `Bearer ${p.apiKey}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(body ? 45_000 : 15_000),
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(body ? 25_000 : 15_000),
   });
   const text = await r.text();
   if (!r.ok) throw Object.assign(new Error(`${p.id} ${r.status}: ${text.slice(0, 200)}`), { httpStatus: r.status });
@@ -65,11 +65,12 @@ async function modelsFor(p) {
   if (s.models?.length) return s.models;
   const res = await http(p, '/models');
   const ids = (res.data || []).map((m) => String(m.id).replace(/^models\//, '')).filter((id) => !BAD.test(id));
+  // Up to two models from each preference group (e.g. newest Flash, newest Flash-Lite, …), interleaved by group order.
   const out = [];
-  for (const re of PREFS[p.id] || []) for (const id of ids.filter((x) => re.test(x)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) if (!out.includes(id)) out.push(id);
+  for (const re of PREFS[p.id] || []) for (const id of ids.filter((x) => re.test(x)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).slice(0, 2)) if (!out.includes(id)) out.push(id);
   if (!out.length && ids.length) out.push(ids[0]);
   if (!out.length) throw new Error(`${p.id}: no models available`);
-  s.models = out.slice(0, 4);
+  s.models = out.slice(0, 6);
   return s.models;
 }
 async function modelFor(p) { return (await modelsFor(p))[0]; }
@@ -101,7 +102,7 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
           break;
         } catch (e) {
           lastErr = e;
-          if (![429, 500, 503, 404].includes(e.httpStatus)) throw e; // overloaded / retired model: try the next model
+          if (e.httpStatus && ![429, 500, 503, 404].includes(e.httpStatus)) throw e; // overloaded / retired / timed-out model: try the next one
         }
       }
       if (!res) throw lastErr || new Error(`${p.id}: no model answered`);
