@@ -160,6 +160,7 @@ export function registerOtp(r) {
         for (const m of ch.value?.messages || []) {
           const from = String(m.from || '').replace(/\D/g, '');
           const found = /(\d{6})/.exec(m.text?.body || m.button?.text || '');
+          console.log(`[whatsapp] inbound message from …${from.slice(-4)} (${found ? 'has code' : 'no code'})`);
           if (!from || !found) continue;
           const code = found[1];
           const pending = q.all("SELECT * FROM phone_otps WHERE method = 'inbound' AND verified_at IS NULL AND invalidated_at IS NULL AND julianday(expires_at) > julianday('now') AND julianday(created_at) > julianday('now', '-15 minutes')");

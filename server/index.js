@@ -5,6 +5,7 @@ import { seed } from './seed.js';
 import { createServer } from './app.js';
 import { startJobs } from './lib/jobs.js';
 import { getSetting, setSetting } from './db.js';
+import { ensureWabaSubscription } from './lib/whatsapp.js';
 
 openDb();
 if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
@@ -22,6 +23,7 @@ server.listen(config.port, config.host, () => {
   console.log(`  Merchant  → http://localhost:${config.port}/merchant/`);
   console.log(`  Courier   → http://localhost:${config.port}/courier/`);
   console.log(`  Admin     → http://localhost:${config.port}/admin/\n`);
+  ensureWabaSubscription();
 });
 
 const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };

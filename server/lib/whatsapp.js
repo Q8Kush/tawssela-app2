@@ -101,3 +101,26 @@ export function verifyWebhookSignature(raw, header) {
   const a = Buffer.from(header), b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+/**
+ * Make sure our app receives this WhatsApp account's webhooks (incoming messages for reverse verification).
+ * Idempotent; runs once at startup when WHATSAPP_WABA_ID is set. Logs the outcome, never throws.
+ */
+export async function ensureWabaSubscription() {
+  const c = waConfig();
+  const waba = String(process.env.WHATSAPP_WABA_ID || '').replace(/\D/g, '');
+  if (!waba || !c.token || testTransport) return null;
+  try {
+    const url = `https://graph.facebook.com/${c.apiVersion}/${waba}/subscribed_apps`;
+    const post = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(15000) });
+    const pj = await post.json().catch(() => ({}));
+    const get = await fetch(url, { headers: { Authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(15000) });
+    const gj = await get.json().catch(() => ({}));
+    const apps = (gj.data || []).map((a) => a.whatsapp_business_api_data?.name || a.whatsapp_business_api_data?.id || '?');
+    console.log(`[whatsapp] WABA ${waba} subscribe: ${post.status} ${JSON.stringify(pj).slice(0, 200)}; subscribed apps: ${JSON.stringify(apps)}`);
+    return post.ok;
+  } catch (e) {
+    console.error('[whatsapp] WABA subscribe failed', e.message);
+    return false;
+  }
+}
