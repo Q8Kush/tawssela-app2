@@ -53,7 +53,15 @@ export function speak(text, who = 'ahmed') {
   u.lang = v?.lang || 'ar-SA';
   const [pitch, rate] = IDENTITY[who] || [1, 1];
   u.pitch = pitch; u.rate = rate;
+  speechSynthesis.cancel(); // drop anything stuck in the queue (Safari)
   speechSynthesis.speak(u);
+  speechSynthesis.resume?.();
+}
+// iOS/Safari only allow speech that starts from a user tap: speak a silent utterance inside the tap to unlock audio.
+let primed = false;
+export function primeSpeech() {
+  if (!canSpeak() || primed) return;
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.resume?.(); primed = true; } catch { /* ignore */ }
 }
 export const stopSpeaking = () => { if (canSpeak()) speechSynthesis.cancel(); };
 

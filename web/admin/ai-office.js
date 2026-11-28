@@ -1,6 +1,6 @@
 // AI Office – المكتب الإلكتروني (owner only). Every number shown comes from recorded activity in the API.
 import { html, mount, $, fmtDateTime, timeAgo, toast, errorToast, modal, drawer, confirmDialog } from '/shared/ui.js';
-import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable } from './voice.js';
+import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable, primeSpeech } from './voice.js';
 
 const TABS = [
   ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '👥', 'الموظفون'], ['tasks', '🗂️', 'المهام'],
@@ -19,7 +19,10 @@ function wireVoice(form, send) {
   const input = form.querySelector('input[name=text]');
   const mic = form.querySelector('[data-mic]');
   const spk = form.querySelector('[data-spk]');
-  spk?.addEventListener('click', () => { const on = !autoSpeak.get(); autoSpeak.set(on); spk.textContent = on ? '🔊' : '🔇'; if (!on) stopSpeaking(); toast(on ? (arabicVoiceAvailable() ? 'الردود حتُقرأ بصوت' : 'الردود حتُقرأ بصوت (لا يوجد صوت عربي مثبت في جهازك، سيُستخدم الصوت الافتراضي)') : 'أوقفت القراءة الصوتية'); });
+  // Any tap on the form unlocks audio for later spoken replies (required by iPhone/Safari).
+  form.addEventListener('pointerdown', primeSpeech, { capture: true });
+  form.addEventListener('submit', primeSpeech, { capture: true });
+  spk?.addEventListener('click', () => { if (!autoSpeak.get()) speak('تمام يا مدير، الردود حتكون بالصوت', 'ahmed'); const on = !autoSpeak.get(); autoSpeak.set(on); spk.textContent = on ? '🔊' : '🔇'; if (!on) stopSpeaking(); toast(on ? (arabicVoiceAvailable() ? 'الردود حتُقرأ بصوت' : 'الردود حتُقرأ بصوت (لا يوجد صوت عربي مثبت في جهازك، سيُستخدم الصوت الافتراضي)') : 'أوقفت القراءة الصوتية'); });
   let stop = null;
   mic?.addEventListener('click', () => {
     if (stop) { stop(); return; }
