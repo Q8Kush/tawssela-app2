@@ -95,8 +95,9 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
         model = candidate;
         const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
         try {
-          try { res = await http(p, '/chat/completions', p.id === 'gemini' ? { ...body, reasoning_effort: 'low' } : body); } catch (e) {
-            if (p.id === 'gemini' && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body); else throw e;
+          const reasoning = p.id === 'gemini' || /gpt-oss/.test(model);
+          try { res = await http(p, '/chat/completions', reasoning ? { ...body, reasoning_effort: 'low' } : body); } catch (e) {
+            if (reasoning && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body); else throw e;
           }
           if (s.models && s.models[0] !== model) s.models = [model, ...s.models.filter((m) => m !== model)]; // remember what works
           break;
@@ -133,7 +134,7 @@ export async function selfTest() {
       console.log(`[ai] provider ${p.id}: candidate models ${list.join(', ')}`);
       for (const model of list) {
         try {
-          const r = await http(p, '/chat/completions', { model, messages: [{ role: 'user', content: 'رد بكلمة واحدة: تمام' }], max_tokens: 20 });
+          const r = await http(p, '/chat/completions', { model, messages: [{ role: 'user', content: 'رد بكلمة واحدة: تمام' }], max_tokens: 200 });
           st(p.id).lastOkAt = new Date().toISOString();
           st(p.id).models = [model, ...list.filter((m) => m !== model)];
           console.log(`[ai] provider ${p.id} OK — model ${model} — reply: ${String(r.choices?.[0]?.message?.content || '').slice(0, 30)}`);
