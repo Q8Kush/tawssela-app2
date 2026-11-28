@@ -338,3 +338,50 @@ test('HTTP hardening: CSP and anti-framing headers, cross-origin writes refused,
   const files = fs.readdirSync(path.resolve('web'), { recursive: true }).filter((f) => /\.(js|html)$/.test(f));
   for (const f of files) assert.ok(!/\son(click|error|load|change)=/.test(fs.readFileSync(path.join('web', f), 'utf8')), `inline handler in ${f}`);
 });
+
+test('OTP inbound mode: user sends the code from WhatsApp; only a signed message from the same number verifies it', async () => {
+  S.resetLimits();
+  process.env.WHATSAPP_OTP_MODE = 'inbound';
+  process.env.WHATSAPP_BUSINESS_NUMBER = '+966 56 359 6323';
+  try {
+    const cfg = await ok(api('GET', '/api/auth/otp/config'));
+    assert.equal(cfg.mode, 'inbound'); assert.equal(cfg.enabled, true);
+    const before = H.sent.length;
+    const r = await ok(otpSend('0912777001'));
+    assert.equal(r.mode, 'inbound'); assert.match(r.code, /^\d{6}$/);
+    assert.ok(r.waLink.startsWith('https://wa.me/966563596323?text='));
+    assert.ok(decodeURIComponent(r.waLink).includes(r.code));
+    assert.equal(H.sent.length, before, 'no outbound template in inbound mode');
+    // The on-screen code can never be typed into the template verify endpoint.
+    const typed = await api('POST', '/api/auth/otp/verify', { body: { phone: '0912777001', role: 'customer', code: r.code } });
+    assert.equal(typed.status, 400);
+    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'waiting');
+    const hook = async (from, text, sign = true) => {
+      const payload = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id: `wamid.IN${Math.random()}`, from, type: 'text', text: { body: text } }] } }] }] });
+      const headers = { 'content-type': 'application/json' };
+      if (sign) headers['x-hub-signature-256'] = `sha256=${crypto.createHmac('sha256', process.env.WHATSAPP_APP_SECRET).update(payload).digest('hex')}`;
+      return fetch(`${base}/api/webhooks/whatsapp`, { method: 'POST', headers, body: payload });
+    };
+    assert.equal((await hook('249912777001', `رمز ${r.code}`, false)).status, 401);
+    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'waiting');
+    // Right code from a different number -> mismatch, not verified.
+    assert.equal((await hook('249912999999', `رمز ${r.code}`)).status, 200);
+    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'mismatch');
+    // Wrong code from the right number -> still not verified.
+    await hook('249912777001', 'رمز 000001');
+    assert.notEqual((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'verified');
+    await hook('249912777001', `رمز تفعيل حسابي في توصيلة: ${r.code}`);
+    const s = await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`));
+    assert.equal(s.status, 'verified'); assert.ok(s.verificationToken);
+    assert.equal((await ok(api('GET', `/api/auth/otp/inbound/${r.ref}`))).status, 'used', 'ticket handed out once');
+    await new Promise((res) => setTimeout(res, 50));
+    assert.ok(H.sent.some((p) => p.to === '249912777001' && p.type === 'text'), 'confirmation reply sent');
+    const reg = await ok(api('POST', '/api/auth/register', { body: { name: 'عكسي', phone: '0912777001', password: 'Inbound#2026pass', cityId: 1, acceptTerms: true, phoneVerification: s.verificationToken } }));
+    assert.ok(reg.token);
+    // Replaying the same WhatsApp message cannot verify anything again.
+    await hook('249912777001', r.code);
+    assert.equal((await api('GET', '/api/auth/otp/inbound/not-a-ref')).status, 404);
+  } finally {
+    delete process.env.WHATSAPP_OTP_MODE; delete process.env.WHATSAPP_BUSINESS_NUMBER;
+  }
+});

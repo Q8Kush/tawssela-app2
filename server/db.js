@@ -546,6 +546,8 @@ const MIGRATIONS = [
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'terms_accepted_at', 'TEXT'],
   ['users', 'phone_verified_at', 'TEXT'],
+  ['phone_otps', 'method', "TEXT NOT NULL DEFAULT 'template'"],
+  ['phone_otps', 'ref_hash', 'TEXT'],
   ['users', 'token_version', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 

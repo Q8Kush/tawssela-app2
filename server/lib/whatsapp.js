@@ -13,7 +13,18 @@ export const waConfig = () => ({
   // Authentication templates have a "copy code" button that also takes the code (Meta requirement). Set to 0 if your template has no button.
   button: process.env.WHATSAPP_TEMPLATE_HAS_BUTTON !== '0',
 });
-export const waConfigured = () => { const c = waConfig(); return !!(c.token && c.phoneNumberId && c.template); };
+// OTP modes:
+//  - 'template': we send the code with an approved authentication template (outbound).
+//  - 'inbound' : the user sends a one-time code from their WhatsApp to our business number (reverse verification).
+//                User-initiated messages need no template; the sender number is authenticated by WhatsApp and
+//                reaches us through the signed webhook.
+export const otpMode = () => (process.env.WHATSAPP_OTP_MODE === 'inbound' ? 'inbound' : 'template');
+export const businessNumber = () => String(process.env.WHATSAPP_BUSINESS_NUMBER || '').replace(/\D/g, '');
+export const waConfigured = () => {
+  const c = waConfig();
+  if (otpMode() === 'inbound') return !!(c.token && c.phoneNumberId && c.appSecret && businessNumber());
+  return !!(c.token && c.phoneNumberId && c.template);
+};
 
 /** Convert a local Sudanese number (09xxxxxxxx / 01xxxxxxxx) or an international one to WhatsApp format (digits, country code, no +). */
 export function toWhatsAppNumber(phone) {
@@ -66,6 +77,20 @@ export async function sendOtpMessage(waNumber, code) {
     console.error('[whatsapp] network error', e.message);
     return { ok: false, ar: 'تعذّر الاتصال بخدمة واتساب، حاول مرة أخرى', en: 'Could not reach WhatsApp, please try again.', raw: e.message };
   }
+}
+
+/** Free-form text reply (allowed only inside the 24h window the user opened by messaging us). Best effort. */
+export async function sendText(waNumber, text) {
+  const c = waConfig();
+  const payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: waNumber, type: 'text', text: { body: text, preview_url: false } };
+  if (testTransport) return testTransport(payload);
+  try {
+    const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}/messages`, {
+      method: 'POST', headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) console.error('[whatsapp] reply failed', res.status, (await res.text()).slice(0, 200));
+    return { ok: res.ok };
+  } catch (e) { console.error('[whatsapp] reply error', e.message); return { ok: false }; }
 }
 
 /** Verify Meta's X-Hub-Signature-256 header over the raw request body. */

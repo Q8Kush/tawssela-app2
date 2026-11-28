@@ -22,7 +22,7 @@ export async function installSinks() {
   });
   setTestMailSink((m) => mails.push(m));
 }
-export const lastCodeFor = (waNumber) => [...sent].reverse().find((p) => p.to === waNumber)?.template.components[0].parameters[0].text;
+export const lastCodeFor = (waNumber) => [...sent].reverse().find((p) => p.to === waNumber)?.template?.components[0].parameters[0].text;
 
 /** Provision the owner through the real setup flow; returns { token, secret, recoveryCodes }. */
 export async function provisionOwner(api) {

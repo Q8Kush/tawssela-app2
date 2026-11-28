@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { v, parse, phone } from '../lib/validate.js';
 import { err, hmac, randomToken, sha256, limit, safeEqual } from '../lib/security.js';
-import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig } from '../lib/whatsapp.js';
+import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig, otpMode, businessNumber, sendText } from '../lib/whatsapp.js';
 
 export const OTP_POLICY = {
   ttlSec: 300, // code valid for 5 minutes
@@ -28,7 +28,7 @@ export function consumePhoneTicket(phoneNo, role, token) {
 }
 
 export function registerOtp(r) {
-  r.get('/api/auth/otp/config', () => ({ enabled: waConfigured(), ttlSec: OTP_POLICY.ttlSec, resendSec: OTP_POLICY.resendSec, channel: 'whatsapp' }));
+  r.get('/api/auth/otp/config', () => ({ enabled: waConfigured(), mode: otpMode(), ttlSec: OTP_POLICY.ttlSec, resendSec: OTP_POLICY.resendSec, channel: 'whatsapp' }));
 
   r.post('/api/auth/otp/send', async ({ body, ip }) => {
     const b = parse({ phone, role: v.oneOf(ROLES), website: v.str({ max: 200, optional: true }) }, body);
@@ -57,6 +57,17 @@ export function registerOtp(r) {
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
     const nonce = randomToken(9);
     q.run("UPDATE phone_otps SET invalidated_at = datetime('now') WHERE phone = ? AND invalidated_at IS NULL AND verified_at IS NULL", b.phone);
+    if (otpMode() === 'inbound') {
+      // Reverse verification: the user sends this code from their own WhatsApp to our business number.
+      const ref = randomToken(24);
+      q.run("INSERT INTO phone_otps(phone, wa_phone, role, code_hash, ip, expires_at, created_at, method, ref_hash, delivery_status) VALUES (?,?,?,?,?,?,?, 'inbound', ?, 'awaiting_user')",
+        b.phone, wa, b.role, codeHash(b.phone, code, nonce), ip, sqlNow(OTP_POLICY.ttlSec * 1000), sqlNow(), sha256(ref));
+      const text = `رمز تفعيل حسابي في توصيلة: ${code}`;
+      return {
+        mode: 'inbound', ref, code, to: mask(b.phone), expiresIn: OTP_POLICY.ttlSec, resendIn: OTP_POLICY.resendSec,
+        businessNumber: `+${businessNumber()}`, waLink: `https://wa.me/${businessNumber()}?text=${encodeURIComponent(text)}`,
+      };
+    }
     const id = Number(q.run('INSERT INTO phone_otps(phone, wa_phone, role, code_hash, ip, expires_at, created_at) VALUES (?,?,?,?,?,?,?)',
       b.phone, wa, b.role, codeHash(b.phone, code, nonce), ip, sqlNow(OTP_POLICY.ttlSec * 1000), sqlNow()).lastInsertRowid);
     const sent = await sendOtpMessage(wa, code);
@@ -66,6 +77,25 @@ export function registerOtp(r) {
     }
     q.run("UPDATE phone_otps SET wa_message_id = ?, delivery_status = 'sent' WHERE id = ?", sent.messageId, id);
     return { otpId: id, to: mask(b.phone), expiresIn: OTP_POLICY.ttlSec, resendIn: OTP_POLICY.resendSec };
+  });
+
+  // Inbound mode: the browser polls with its private ref until WhatsApp reports the user's message.
+  r.get('/api/auth/otp/inbound/:ref', ({ params, ip }) => {
+    limit(`otp-poll:${ip}`, 120, 60e3);
+    const o = q.get("SELECT * FROM phone_otps WHERE ref_hash = ? AND method = 'inbound'", sha256(params.ref));
+    if (!o) throw err(404, 'غير موجود', 'Not found');
+    if (o.verified_at) {
+      if (o.ticket_hash) return { status: 'used' };
+      const ticket = randomToken(24);
+      const r2 = q.run('UPDATE phone_otps SET ticket_hash = ?, ticket_expires_at = ? WHERE id = ? AND ticket_hash IS NULL', sha256(ticket), sqlNow(OTP_POLICY.ticketMin * 60e3), o.id);
+      if (r2.changes !== 1) return { status: 'used' };
+      return { status: 'verified', verificationToken: ticket, expiresIn: OTP_POLICY.ticketMin * 60 };
+    }
+    if (o.delivery_status === 'mismatch') {
+      return { status: 'mismatch', error: 'وصلتنا الرسالة من رقم واتساب مختلف عن الرقم الذي أدخلته. أرسلها من نفس الرقم.', errorEn: 'The message came from a different WhatsApp number than the one you entered. Send it from the same number.' };
+    }
+    if (o.invalidated_at || ts(o.expires_at) <= Date.now()) return { status: 'expired', error: 'انتهت مهلة التحقق (5 دقائق)، اطلب رمزاً جديداً', errorEn: 'Verification timed out (5 minutes). Request a new code.' };
+    return { status: 'waiting' };
   });
 
   // Delivery status from Meta's webhook, so the app can tell the user when WhatsApp could not deliver.
@@ -82,7 +112,8 @@ export function registerOtp(r) {
     const b = parse({ phone, code: v.str({ min: 4, max: 10 }), role: v.oneOf(ROLES) }, body);
     limit(`otpv-ip:${ip}`, 20, 600e3);
     limit(`otpv-phone:${b.phone}`, 10, 600e3);
-    const o = q.get('SELECT * FROM phone_otps WHERE phone = ? AND role = ? AND invalidated_at IS NULL AND verified_at IS NULL ORDER BY id DESC LIMIT 1', b.phone, b.role);
+    // Inbound codes are shown on screen, so they can only be proven by a real WhatsApp message, never typed here.
+    const o = q.get("SELECT * FROM phone_otps WHERE phone = ? AND role = ? AND method <> 'inbound' AND invalidated_at IS NULL AND verified_at IS NULL ORDER BY id DESC LIMIT 1", b.phone, b.role);
     if (!o) throw err(400, 'لا يوجد رمز فعّال لهذا الرقم، اطلب رمزاً جديداً', 'No active code for this number. Please request a new one.', { code: 'OTP_NONE' });
     if (ts(o.expires_at) <= Date.now()) {
       q.run("UPDATE phone_otps SET invalidated_at = datetime('now') WHERE id = ?", o.id);
@@ -122,8 +153,26 @@ export function registerOtp(r) {
   });
   r.post('/api/webhooks/whatsapp', ({ body, req }) => {
     if (!verifyWebhookSignature(body.__raw, req.headers['x-hub-signature-256'])) throw err(401, 'توقيع غير صالح', 'Invalid signature');
+    const replies = [];
     for (const entry of body.entry || []) {
       for (const ch of entry.changes || []) {
+        // Inbound verification messages from users (reverse OTP).
+        for (const m of ch.value?.messages || []) {
+          const from = String(m.from || '').replace(/\D/g, '');
+          const found = /(\d{6})/.exec(m.text?.body || m.button?.text || '');
+          if (!from || !found) continue;
+          const code = found[1];
+          const pending = q.all("SELECT * FROM phone_otps WHERE method = 'inbound' AND verified_at IS NULL AND invalidated_at IS NULL AND julianday(expires_at) > julianday('now') AND julianday(created_at) > julianday('now', '-15 minutes')");
+          const match = pending.find((o) => safeEqual(codeHash(o.phone, code, o.code_hash.split(':')[0]), o.code_hash));
+          if (!match) { replies.push([from, 'لم نتعرف على هذا الرمز أو انتهت صلاحيته. اطلب رمزاً جديداً من التطبيق.\nCode not recognised or expired — request a new one in the app.']); continue; }
+          if (match.wa_phone !== from) {
+            q.run("UPDATE phone_otps SET delivery_status = 'mismatch', attempts = attempts + 1 WHERE id = ?", match.id);
+            replies.push([from, 'هذا الرمز لرقم آخر. أرسله من نفس رقم الواتساب الذي أدخلته في التطبيق.\nThis code belongs to another number — send it from the WhatsApp number you entered.']);
+            continue;
+          }
+          const ok = q.run("UPDATE phone_otps SET verified_at = datetime('now'), delivery_status = 'verified', wa_message_id = ? WHERE id = ? AND verified_at IS NULL", String(m.id || ''), match.id).changes === 1;
+          if (ok) replies.push([from, '✅ تم تأكيد رقمك في توصيلة. ارجع للتطبيق لإكمال التسجيل.\nYour number is verified — return to the app to finish signing up.']);
+        }
         for (const st of ch.value?.statuses || []) {
           if (!st.id || !['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;
           const e = st.errors?.[0];
@@ -133,6 +182,8 @@ export function registerOtp(r) {
         }
       }
     }
+    // Replies are free inside the 24h window the user just opened; never block the webhook on them.
+    for (const [to, text] of replies) sendText(to, text).catch(() => {});
     return { ok: true };
   });
 }

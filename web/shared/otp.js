@@ -12,6 +12,11 @@ export const phoneOtpField = () => html`<div class="otp-box" data-otp>
     <div class="row" style="gap:.5rem"><input class="input grow num" dir="ltr" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••" data-otp-code style="letter-spacing:.4em;text-align:center;font-size:1.2rem">
       <button type="button" class="btn btn-primary" data-otp-verify>تأكيد</button></div>
     <span class="hint" data-otp-hint></span></div>
+  <div class="field hidden" data-otp-inbound style="text-align:center">
+    <label>أرسل هذا الرمز من واتساب على نفس الرقم · Send this code from WhatsApp on the same number</label>
+    <div class="num" dir="ltr" data-otp-show style="font-size:1.8rem;letter-spacing:.35em;font-weight:800;margin:.4rem 0"></div>
+    <a class="btn btn-primary btn-block" data-otp-wa target="_blank" rel="noopener" href="#">افتح واتساب وأرسل الرسالة · Open WhatsApp</a>
+    <span class="hint" data-otp-wait style="display:block;margin-top:.5rem"></span></div>
   <div class="alert hidden small" data-otp-msg style="margin-bottom:.8rem"></div>
 </div>`;
 
@@ -23,7 +28,8 @@ export function wirePhoneOtp(root, api, role) {
   const box = root.querySelector('[data-otp]');
   const $ = (s) => box.querySelector(s);
   const phoneEl = $('[data-otp-phone]'), sendBtn = $('[data-otp-send]'), step = $('[data-otp-step]'), codeEl = $('[data-otp-code]'), verifyBtn = $('[data-otp-verify]'), hint = $('[data-otp-hint]'), msg = $('[data-otp-msg]');
-  let token = null, verifiedPhone = null, otpId = null, timer = null, poll = null, left = 0, lastTried = '';
+  const inbound = $('[data-otp-inbound]'), showCode = $('[data-otp-show]'), waBtn = $('[data-otp-wa]'), waitHint = $('[data-otp-wait]');
+  let token = null, verifiedPhone = null, otpId = null, timer = null, poll = null, left = 0, lastTried = '', mode = 'template';
 
   const show = (text, type = 'info') => { msg.className = `alert ${type} small`; msg.textContent = text; msg.style.whiteSpace = 'pre-line'; };
   const hideMsg = () => { msg.className = 'alert hidden small'; };
@@ -38,9 +44,11 @@ export function wirePhoneOtp(root, api, role) {
     };
     tick(); timer = setInterval(tick, 1000);
   };
-  const reset = () => { token = null; verifiedPhone = null; phoneEl.readOnly = false; sendBtn.classList.remove('hidden'); step.classList.add('hidden'); hideMsg(); stopTimers(); sendBtn.disabled = false; sendBtn.textContent = 'إرسال الرمز'; };
+  const reset = () => { token = null; verifiedPhone = null; phoneEl.readOnly = false; sendBtn.classList.remove('hidden'); step.classList.add('hidden'); inbound.classList.add('hidden'); hideMsg(); stopTimers(); sendBtn.disabled = false; sendBtn.textContent = 'إرسال الرمز'; };
 
   api.get('/api/auth/otp/config').then((c) => {
+    mode = c.mode || 'template';
+    if (mode === 'inbound') { sendBtn.textContent = 'تحقق عبر واتساب'; box.querySelector('.hint').textContent = 'ستُرسل رمزاً من واتساب على هذا الرقم إلى رقم توصيلة · You will send a code from this WhatsApp number to Tawseela'; }
     if (!c.enabled) { sendBtn.disabled = true; show('التسجيل متوقف مؤقتاً: خدمة التحقق عبر واتساب لم تُفعَّل بعد.\nRegistration is temporarily unavailable: WhatsApp verification is not configured yet.', 'warn'); }
   }).catch(() => {});
 
@@ -51,6 +59,7 @@ export function wirePhoneOtp(root, api, role) {
     sendBtn.disabled = true; hideMsg();
     try {
       const r = await api.post('/api/auth/otp/send', { phone: phoneEl.value.trim(), role, website: box.querySelector('[name=website]').value });
+      if (r.mode === 'inbound') { startInbound(r); return; }
       otpId = r.otpId; lastTried = '';
       step.classList.remove('hidden'); codeEl.value = ''; codeEl.focus();
       show(`أرسلنا رمز التحقق إلى واتساب على الرقم ${r.to}\nWe sent a verification code to WhatsApp ${r.to}`, 'info');
@@ -73,6 +82,37 @@ export function wirePhoneOtp(root, api, role) {
     }
   });
 
+  const verified = (t) => {
+    token = t; verifiedPhone = phoneEl.value.trim();
+    stopTimers(); phoneEl.readOnly = true; step.classList.add('hidden'); inbound.classList.add('hidden'); sendBtn.classList.add('hidden');
+    show('✓ تم تأكيد رقم الهاتف. أكمل بقية البيانات\n✓ Phone verified. Please complete the form.', 'ok');
+  };
+
+  // Reverse verification: the user sends the shown code from their own WhatsApp; we poll until the webhook confirms it.
+  const startInbound = (r) => {
+    phoneEl.readOnly = true;
+    showCode.textContent = r.code; waBtn.href = r.waLink;
+    inbound.classList.remove('hidden');
+    show(`اضغط الزر وأرسل الرسالة كما هي من واتساب الرقم ${r.to} إلى ${r.businessNumber}\nTap the button and send the message as-is from WhatsApp ${r.to} to ${r.businessNumber}`, 'info');
+    countdown(r.resendIn);
+    const until = Date.now() + r.expiresIn * 1000;
+    clearInterval(poll);
+    poll = setInterval(async () => {
+      const sec = Math.max(0, Math.round((until - Date.now()) / 1000));
+      waitHint.textContent = `⏳ بانتظار رسالتك على واتساب… (${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}) · Waiting for your WhatsApp message`;
+      try {
+        const s = await api.get(`/api/auth/otp/inbound/${encodeURIComponent(r.ref)}`);
+        if (s.status === 'verified') { verified(s.verificationToken); return; }
+        if (s.status === 'mismatch') show(`${s.error}\n${s.errorEn}`, 'danger');
+        if (s.status === 'expired' || s.status === 'used') {
+          clearInterval(poll); clearInterval(timer); inbound.classList.add('hidden'); phoneEl.readOnly = false;
+          sendBtn.disabled = false; sendBtn.textContent = 'طلب رمز جديد';
+          show(s.error ? `${s.error}\n${s.errorEn}` : 'اطلب رمزاً جديداً · Request a new code', 'danger');
+        }
+      } catch { /* keep polling */ }
+    }, 3000);
+  };
+
   const verify = async () => {
     const code = codeEl.value.replace(/\D/g, '');
     if (code.length !== 6) { show('أدخل الرمز المكوّن من 6 أرقام\nEnter the 6-digit code', 'warn'); return; }
@@ -81,9 +121,7 @@ export function wirePhoneOtp(root, api, role) {
     verifyBtn.disabled = true;
     try {
       const r = await api.post('/api/auth/otp/verify', { phone: phoneEl.value.trim(), code, role });
-      token = r.verificationToken; verifiedPhone = phoneEl.value.trim();
-      stopTimers(); phoneEl.readOnly = true; step.classList.add('hidden'); sendBtn.classList.add('hidden');
-      show('✓ تم تأكيد رقم الهاتف. أكمل بقية البيانات\n✓ Phone verified. Please complete the form.', 'ok');
+      verified(r.verificationToken);
     } catch (e) {
       fail(e);
       if (e.details?.code !== 'OTP_WRONG') lastTried = '';
