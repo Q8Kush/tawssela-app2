@@ -974,7 +974,7 @@ function pageLogin({ query } = {}) {
   if (tab === 'staff') {
     mount(box, html`<form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required autocomplete="username"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required autocomplete="current-password"></div><button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
       <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
-      ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem;display:block">حسابات موظفين تجريبية: مشرفة الخرطوم <span class="num">0911000001</span> · المالية <span class="num">0911000002</span> / <span class="num">Demo@1234</span></div>` : ''}`);
+`);
     $('#forgot').addEventListener('click', (e) => { e.preventDefault(); modal({ title: 'نسيت كلمة المرور؟', body: html`<p>تواصل مع مالك المنصة ليصدر لك كلمة مرور مؤقتة من صفحة «الموظفون والصلاحيات».</p>` }); });
     $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
     return;
@@ -1098,7 +1098,7 @@ async function pageSecurity() {
       <div class="stat"><span class="k">بريد الاسترداد والتنبيهات</span><span class="v" style="font-size:1rem">${flag(cfg.email, 'مفعّل', 'بانتظار مفتاح البريد')}</span></div>
       <div class="stat"><span class="k">تشفير كلمات المرور</span><span class="v" style="font-size:1rem">${cfg.passwordAlgorithm === 'argon2id' ? html`<span class="badge green">Argon2id</span>` : html`<span class="badge">scrypt</span>`}</span></div>
       <div class="stat"><span class="k">انتهاء الجلسة</span><span class="v" style="font-size:.95rem">${cfg.idleMin} د خمول · ${cfg.absoluteHours} س حد أقصى</span></div></div>
-    <div class="grid grid-2" style="margin-top:1rem">
+    <div class="grid grid-2 stack-sm" style="margin-top:1rem">
       <div class="card"><h4>حساب المالك</h4><p class="small muted" dir="ltr" style="text-align:right">${d.email}</p><hr>
         <p class="small">التحقق بخطوتين: <span class="badge green">مفعّل دائماً</span></p>
         <p class="small" style="margin:.4rem 0">رموز الاسترداد المتبقية: <b class="num ${d.recoveryCodesLeft <= 3 ? 'red' : ''}">${d.recoveryCodesLeft}</b> من 10</p>

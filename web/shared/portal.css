@@ -16,7 +16,8 @@
 .me-box { margin-top: auto; background: rgba(255,255,255,.05); border-radius: 14px; padding: .75rem; font-size: .82rem; }
 .main { min-width: 0; background: var(--canvas-2); }
 .topbar { position: sticky; top: 0; z-index: 60; background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gray-100); padding: .7rem 1.25rem; display: flex; align-items: center; gap: .75rem; min-height: 64px; }
-.topbar h1 { font-size: 1.15rem; }
+.topbar h1 { font-size: 1.15rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 400px) { .topbar { padding: .55rem .7rem; gap: .4rem; } .topbar h1 { font-size: 1rem; } }
 .content { padding: 1.25rem; max-width: 1400px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .page-head p { color: var(--gray-500); font-size: .88rem; }

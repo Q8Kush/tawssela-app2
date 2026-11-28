@@ -27,7 +27,8 @@ p { margin: 0; }
 .col { display: flex; flex-direction: column; gap: .5rem; } .grow { flex: 1; min-width: 0; } .gap-lg { gap: 1rem; } .gap-xs { gap: .25rem; }
 .grid { display: grid; gap: 1rem; } .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 900px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .grid-2.stack-sm { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .grid-2.stack-sm { grid-template-columns: 1fr; } .btn { white-space: normal; } }
+.card, .stat { min-width: 0; overflow-wrap: anywhere; }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hidden { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
