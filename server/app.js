@@ -42,7 +42,7 @@ export function createServer({ quiet = false } = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(self)');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     const ip = clientIp(req);

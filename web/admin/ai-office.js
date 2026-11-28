@@ -1,5 +1,6 @@
 // AI Office – المكتب الإلكتروني (owner only). Every number shown comes from recorded activity in the API.
 import { html, mount, $, fmtDateTime, timeAgo, toast, errorToast, modal, drawer, confirmDialog } from '/shared/ui.js';
+import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable } from './voice.js';
 
 const TABS = [
   ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '👥', 'الموظفون'], ['tasks', '🗂️', 'المهام'],
@@ -12,12 +13,37 @@ const PRIO_AR = { low: 'منخفضة', normal: 'عادية', high: 'عالية',
 const APPR_CLS = { pending: 'amber', executed: 'green', manual: 'blue', rejected: 'red', failed: 'red', expired: '', approved: 'green' };
 const APPR_AR = { pending: 'بانتظار قرارك', executed: 'نُفّذ', manual: 'يتطلب تنفيذاً يدوياً', rejected: 'مرفوض', failed: 'فشل التنفيذ', expired: 'منتهي', approved: 'موافق' };
 const SENDER = (s, emps) => (s === 'owner' ? { name: 'المدير العام', avatar: '👑' } : s === 'system' ? { name: 'النظام', avatar: '⚙️' } : emps[s] || { name: s, avatar: '🤖' });
+const voiceBar = () => html`${canListen() ? html`<button type="button" class="btn btn-outline" data-mic title="اضغط وتكلم">🎤</button>` : ''}${canSpeak() ? html`<button type="button" class="btn btn-ghost" data-spk title="قراءة الردود بصوت">${autoSpeak.get() ? '🔊' : '🔇'}</button>` : ''}`;
+/** Mic: transcribe into the input; send automatically unless recognition confidence is low (then the owner reviews it). */
+function wireVoice(form, send) {
+  const input = form.querySelector('input[name=text]');
+  const mic = form.querySelector('[data-mic]');
+  const spk = form.querySelector('[data-spk]');
+  spk?.addEventListener('click', () => { const on = !autoSpeak.get(); autoSpeak.set(on); spk.textContent = on ? '🔊' : '🔇'; if (!on) stopSpeaking(); toast(on ? (arabicVoiceAvailable() ? 'الردود حتُقرأ بصوت' : 'الردود حتُقرأ بصوت (لا يوجد صوت عربي مثبت في جهازك، سيُستخدم الصوت الافتراضي)') : 'أوقفت القراءة الصوتية'); });
+  let stop = null;
+  mic?.addEventListener('click', () => {
+    if (stop) { stop(); return; }
+    stopSpeaking();
+    mic.classList.add('btn-danger'); mic.textContent = '⏺️';
+    input.placeholder = 'بسمعك… اتكلم';
+    stop = listen({
+      onInterim: (t) => { input.value = t; },
+      onFinal: (t, conf) => {
+        input.value = t;
+        if (conf !== null && conf > 0 && conf < 0.55) { toast('الكلام ما كان واضح تماماً — راجع النص وعدّله ثم اضغط إرسال'); input.focus(); return; }
+        send(t, true);
+      },
+      onError: (err) => { if (err === 'retry-lang') return; toast(err === 'not-allowed' || err === 'service-not-allowed' ? 'اسمح للمتصفح باستخدام المايكروفون (من أيقونة القفل بجانب العنوان)' : err === 'no-speech' ? 'ما سمعت أي كلام، جرّب تاني' : err === 'unsupported' ? 'المتصفح دا ما بيدعم التعرف على الصوت — استخدم Chrome أو Edge' : `تعذّر التعرف على الصوت (${err})`); },
+      onEnd: () => { stop = null; mic.classList.remove('btn-danger'); mic.textContent = '🎤'; input.placeholder = 'اكتب أو اضغط 🎤 وتكلم'; },
+    });
+  });
+}
 const LEVEL_AR = { 1: 'تلقائي', 2: 'يحتاج تحقق', 3: 'موافقة المدير' };
 const pre = 'white-space:pre-line;overflow-wrap:anywhere';
 const modeBadge = (m) => { let meta = {}; try { meta = JSON.parse(m.meta || '{}'); } catch { /* ignore */ } if (m.sender === 'owner' || m.sender === 'system') return ''; return meta.mode === 'ai' ? html`<span class="badge blue">🧠 ذكاء اصطناعي${meta.provider ? ` · ${meta.provider}` : ''}</span>` : html`<span class="badge">⚙️ تنفيذ آلي بقواعد</span>`; };
 const bubble = (m, emps) => { const s = SENDER(m.sender, emps); const mine = m.sender === 'owner'; if (m.sender === 'system') return html`<div class="tiny muted" style="text-align:center">— ${m.body} —</div>`;
   return html`<div style="align-self:${mine ? 'flex-start' : 'flex-end'};max-width:85%;background:${mine ? 'var(--gray-50)' : 'var(--orange-50)'};border-radius:14px;padding:.6rem .8rem">
-  <div class="tiny muted">${s.avatar} ${s.name} · ${fmtDateTime(m.created_at)} ${m.kind === 'plan' ? html`<span class="badge blue">خطة</span>` : ''} ${modeBadge(m)}</div><div class="small" style="${pre};margin-top:.2rem">${m.body}</div></div>`; };
+  <div class="tiny muted">${s.avatar} ${s.name} · ${fmtDateTime(m.created_at)} ${m.kind === 'plan' ? html`<span class="badge blue">خطة</span>` : ''}${m.kind === 'voice' ? html`<span class="badge">🎤 صوتي</span>` : ''} ${modeBadge(m)}</div><div class="small" style="${pre};margin-top:.2rem">${m.body}</div></div>`; };
 const noteFor = (llm) => (llm?.enabled
   ? html`<div class="alert info small" style="margin-bottom:1rem">🧠 الموظفون يعملون بالذكاء الاصطناعي (${(llm.providers || []).map((p) => p.name).join(' ← ')} — باقات مجانية) ويرجعون تلقائياً للتنفيذ بالقواعد لو تعطّل المزوّد. كل إجراء يمر عبر محرك العمليات بصلاحيات كل موظف، والقرارات الحساسة تحتاج موافقتك.</div>`
   : html`<div class="alert warn small" style="margin-bottom:1rem">⚙️ الذكاء الاصطناعي غير مفعّل الآن، فالموظفون يعملون <b>بالتنفيذ الآلي بالقواعد</b>: ينفّذون الأوامر المعروفة والاجتماعات، ويسجّلون أي طلب حر كمهمة متابعة بدل تجاهله. أضف مفتاح Gemini أو Groq لتفعيل الفهم الكامل.</div>`);
@@ -82,27 +108,32 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         <div class="card" style="display:flex;flex-direction:column;gap:.6rem;max-height:60vh;overflow:auto" id="chatlog">
           ${d.messages.length ? d.messages.map((m) => bubble(m, emps)) : html`<p class="muted small" style="${pre}">${d.help}</p>`}
         </div>
-        <form id="chatf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="اكتب لـ ${emps[to]?.name || 'أحمد'} أي طلب… مثال: اعمل اجتماع بيني وبينك وخالد" required><button class="btn btn-primary">إرسال</button></form>
+        <form id="chatf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="اكتب لـ ${emps[to]?.name || 'أحمد'} أو اضغط 🎤 وتكلم… مثال: اعمل اجتماع بيني وبينك وخالد" required>${voiceBar()}<button class="btn btn-primary">إرسال</button></form>
         <details style="margin-top:.6rem"><summary class="small muted">${o.llm.enabled ? 'أوامر القواعد (تُستخدم عند تعطّل الذكاء الاصطناعي)' : 'الأوامر المتاحة'}</summary><p class="small muted" style="${pre}">${d.help}</p></details>
         <p class="tiny muted" style="margin-top:.4rem">المحادثة لا يمكنها الموافقة على أي إجراء حساس — الموافقات من تبويب «الموافقات» فقط.</p>`);
       const log = $('#chatlog'); log.scrollTop = log.scrollHeight;
-      $('#chatf').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const text = e.target.text.value.trim(); if (!text) return;
-        e.target.querySelector('button').disabled = true;
+      const form = $('#chatf');
+      const send = async (text, voice = false) => {
+        form.querySelector('button.btn-primary').disabled = true;
         try {
-          await api.post('/api/ai/chat', { to, text });
+          await api.post('/api/ai/chat', { to, text, voice });
           const before = d.messages.length + 1;
           await render();
           $('#chatlog')?.insertAdjacentHTML('beforeend', String(html`<div class="tiny muted" id="typing" style="align-self:flex-end">${emps[to]?.avatar} ${emps[to]?.name} بيكتب…</div>`));
           let n = 0;
           const poll = setInterval(async () => {
-            if (!location.hash.startsWith('#/ai/chat') || ++n > 45) { clearInterval(poll); return; }
+            if (!location.hash.startsWith('#/ai/chat') || ++n > 60) { clearInterval(poll); return; }
             const x = await api.get(`/api/ai/chat?to=${to}`).catch(() => null);
-            if (x && x.messages.length > before && x.messages.at(-1).sender !== 'owner' && x.messages.at(-1).kind !== 'plan') { clearInterval(poll); render(); } else if (x && x.messages.length > before) render();
+            const last = x?.messages.at(-1);
+            if (x && x.messages.length > before && last.sender !== 'owner' && last.sender !== 'system' && last.kind !== 'plan') {
+              clearInterval(poll); render();
+              if (autoSpeak.get()) speak(last.body, last.sender);
+            } else if (x && x.messages.length > before) render();
           }, 2000);
-        } catch (er) { errorToast(er); e.target.querySelector('button').disabled = false; }
-      });
+        } catch (er) { errorToast(er); form.querySelector('button.btn-primary').disabled = false; }
+      };
+      form.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
+      wireVoice(form, send);
     };
     await render();
   }
@@ -124,7 +155,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     });
   }
   async function meetingRoom(el, id) {
-    let count = -1;
+    let count = -1, lastSpoken = null;
     const render = async () => {
       if (!location.hash.startsWith('#/ai/meetings')) return false;
       const d = await api.get(`/api/ai/meetings/${id}`);
@@ -135,9 +166,18 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         <div class="card" style="margin-top:.6rem"><div class="row between" style="flex-wrap:wrap;gap:.5rem"><div><h3 style="margin:0">🤝 ${m.topic}</h3><div class="tiny muted">المدير العام · أحمد · ${m.participants.map((k) => emps[k]?.name).join(' · ')}</div></div>
           ${m.status === 'open' ? html`<button class="btn btn-sm btn-dark" data-act="close">📝 إنهاء الاجتماع وكتابة المحضر</button>` : badge('', 'مقفول')}</div></div>
         <div class="card" style="display:flex;flex-direction:column;gap:.6rem;max-height:60vh;overflow:auto;margin-top:.6rem" id="mlog">${d.messages.map((x) => bubble(x, emps))}</div>
-        ${m.status === 'open' ? html`<form id="mmf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="تكلم في الاجتماع… اذكر اسم الزميل لو عاوزه يرد" required><button class="btn btn-primary">إرسال</button></form>` : ''}`);
+        ${m.status === 'open' ? html`<form id="mmf" class="row" style="gap:.5rem;margin-top:.6rem"><input class="input grow" name="text" maxlength="2000" placeholder="اكتب أو اضغط 🎤 وتكلم في الاجتماع… اذكر اسم الزميل لو عاوزه يرد" required>${voiceBar()}<button class="btn btn-primary">إرسال</button></form>` : ''}`);
       const log = $('#mlog'); log.scrollTop = log.scrollHeight;
-      $('#mmf')?.addEventListener('submit', async (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (!text) return; e.target.querySelector('button').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text }); count = -1; await render(); } catch (er) { errorToast(er); } });
+      // Read aloud only messages that arrived after the room was opened.
+      if (lastSpoken === null) lastSpoken = d.messages.at(-1)?.id || 0;
+      else if (autoSpeak.get()) for (const x of d.messages.filter((y) => y.id > lastSpoken && !['owner', 'system'].includes(y.sender))) speak(x.body, x.sender);
+      lastSpoken = d.messages.at(-1)?.id || lastSpoken;
+      const mf = $('#mmf');
+      if (mf) {
+        const send = async (text, voice = false) => { mf.querySelector('button.btn-primary').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text, voice }); count = -1; await render(); } catch (er) { errorToast(er); } };
+        mf.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
+        wireVoice(mf, send);
+      }
       bind(el, { close: async () => { if (await confirmDialog({ title: 'إنهاء الاجتماع', message: 'أحمد حيكتب المحضر ويقفل الاجتماع.' })) { await api.post(`/api/ai/meetings/${id}/close`); count = -1; render(); } } });
       return true;
     };

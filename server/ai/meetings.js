@@ -79,10 +79,10 @@ async function summarize(m, final) {
 }
 
 /** The owner speaks in the meeting. Named participants answer; otherwise Ahmed moderates (and may consult others). */
-export function meetingMessage(id, text) {
+export function meetingMessage(id, text, { voice = false } = {}) {
   const m = getMeeting(id);
   if (!m || m.status !== 'open') throw Object.assign(new Error('closed'), { status: 409, ar: 'الاجتماع مقفول' });
-  postMessage({ thread: `meeting:${id}`, sender: 'owner', kind: 'text', body: text });
+  postMessage({ thread: `meeting:${id}`, sender: 'owner', kind: voice ? 'voice' : 'text', body: text });
   const t = arNorm(text);
   const named = m.participants.filter((k) => t.includes(arNorm(EMPLOYEES[k].name)));
   return enqueue(id, async () => {

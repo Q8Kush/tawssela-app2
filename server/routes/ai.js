@@ -185,10 +185,10 @@ export function registerAi(r) {
     return { to, mode: 'rules', help: helpText(to === 'ahmed' ? null : to), messages: q.all('SELECT * FROM ai_messages WHERE thread = ? ORDER BY id DESC LIMIT 100', `chat:${to}`).reverse() };
   });
   r.post('/api/ai/chat', owner, asHttp(async ({ user, body, query }) => {
-    const b = parse({ to: v.oneOf(EMPLOYEE_KEYS), text: v.str({ min: 1, max: 2000 }) }, body);
+    const b = parse({ to: v.oneOf(EMPLOYEE_KEYS), text: v.str({ min: 1, max: 2000 }), voice: v.bool({ optional: true }) }, body);
     const thread = `chat:${b.to}`;
     if (employee(b.to).status !== 'active') throw bad(`${EMPLOYEES[b.to].name} موقوف حالياً — فعّله من صفحة الموظف`);
-    postMessage({ thread, sender: 'owner', recipient: b.to, kind: 'text', body: b.text });
+    postMessage({ thread, sender: 'owner', recipient: b.to, kind: b.voice ? 'voice' : 'text', body: b.text });
     audit(user, 'ai.chat', 'ai', null, { to: b.to, text: b.text.slice(0, 200) });
     const p = chatTurn(b.to, b.text, thread);
     if (query.wait === '1') { const r = await p; return { thread, ...r }; }
@@ -215,8 +215,8 @@ export function registerAi(r) {
     return { meeting: m, messages: q.all('SELECT * FROM ai_messages WHERE thread = ? ORDER BY id LIMIT 500', `meeting:${m.id}`) };
   });
   r.post('/api/ai/meetings/:id/message', owner, asHttp(async ({ params, body, query }) => {
-    const b = parse({ text: v.str({ min: 1, max: 2000 }) }, body);
-    const p = meetingMessage(Number(params.id), b.text);
+    const b = parse({ text: v.str({ min: 1, max: 2000 }), voice: v.bool({ optional: true }) }, body);
+    const p = meetingMessage(Number(params.id), b.text, { voice: !!b.voice });
     if (query.wait === '1') await p;
     return { ok: true };
   }));
