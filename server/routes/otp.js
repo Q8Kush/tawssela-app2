@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { v, parse, phone } from '../lib/validate.js';
 import { err, hmac, randomToken, sha256, limit, safeEqual } from '../lib/security.js';
-import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig, otpMode, businessNumber, sendText } from '../lib/whatsapp.js';
+import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig, otpMode, businessNumber, sendText, noteReplyStatus } from '../lib/whatsapp.js';
 
 export const OTP_POLICY = {
   ttlSec: 300, // code valid for 5 minutes
@@ -178,6 +178,7 @@ export function registerOtp(r) {
         }
         for (const st of ch.value?.statuses || []) {
           if (!st.id || !['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;
+          if (noteReplyStatus(st)) continue;
           const e = st.errors?.[0];
           q.run("UPDATE phone_otps SET delivery_status = ?, delivery_error = COALESCE(?, delivery_error) WHERE wa_message_id = ? AND delivery_status != 'read'",
             st.status, e ? `${e.code}: ${e.title || e.message || ''}`.slice(0, 300) : null, st.id);

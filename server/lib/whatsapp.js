@@ -88,9 +88,33 @@ export async function sendText(waNumber, text) {
     const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}/messages`, {
       method: 'POST', headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) console.error('[whatsapp] reply failed', res.status, (await res.text()).slice(0, 200));
-    return { ok: res.ok };
+    const data = await res.json().catch(() => ({}));
+    const id = data.messages?.[0]?.id;
+    if (res.ok && id) {
+      trackReply(id, waNumber);
+      console.log(`[whatsapp] reply accepted by Meta to …${String(waNumber).slice(-4)} (id …${id.slice(-8)})`);
+      return { ok: true, messageId: id };
+    }
+    console.error('[whatsapp] reply failed', res.status, JSON.stringify(data).slice(0, 300));
+    return { ok: false };
   } catch (e) { console.error('[whatsapp] reply error', e.message); return { ok: false }; }
+}
+
+// Recent confirmation replies (in memory, last 200) so their delivery outcome can be logged from status webhooks.
+const replies = new Map();
+function trackReply(id, to) {
+  replies.set(id, String(to).slice(-4));
+  if (replies.size > 200) replies.delete(replies.keys().next().value);
+}
+/** Log the delivery outcome of a reply we sent (sent / delivered / read / failed). Returns true when it was one of ours. */
+export function noteReplyStatus(st) {
+  const last4 = replies.get(st.id);
+  if (!last4) return false;
+  const e = st.errors?.[0];
+  const line = `[whatsapp] reply to …${last4}: ${st.status}${e ? ` — ${e.code}: ${e.title || e.message || ''} ${e.error_data?.details || ''}` : ''}`;
+  (st.status === 'failed' ? console.error : console.log)(line.slice(0, 400));
+  if (st.status === 'read' || st.status === 'failed') replies.delete(st.id);
+  return true;
 }
 
 /** Verify Meta's X-Hub-Signature-256 header over the raw request body. */
@@ -118,6 +142,13 @@ export async function ensureWabaSubscription() {
     const gj = await get.json().catch(() => ({}));
     const apps = (gj.data || []).map((a) => a.whatsapp_business_api_data?.name || a.whatsapp_business_api_data?.id || '?');
     console.log(`[whatsapp] WABA ${waba} subscribe: ${post.status} ${JSON.stringify(pj).slice(0, 200)}; subscribed apps: ${JSON.stringify(apps)}`);
+    // Read-only health check of the sending number: tells whether Meta currently allows it to send messages.
+    const ph = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}?fields=display_phone_number,verified_name,name_status,quality_rating,platform_type,status,account_mode,messaging_limit_tier,health_status`, { headers: { Authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(15000) });
+    const pjh = await ph.json().catch(() => ({}));
+    const h = pjh.health_status || {};
+    const blocks = (h.entities || []).flatMap((x) => (x.errors || []).map((er) => `${x.entity_type}: ${er.error_code} ${er.error_description || ''} ${er.possible_solution || ''}`));
+    console.log(`[whatsapp] number ${ph.status} ${JSON.stringify({ number: pjh.display_phone_number, name: pjh.verified_name, nameStatus: pjh.name_status, quality: pjh.quality_rating, platform: pjh.platform_type, status: pjh.status, mode: pjh.account_mode, tier: pjh.messaging_limit_tier, canSend: h.can_send_message, error: pjh.error?.message }).slice(0, 400)}`);
+    for (const b of blocks) console.error(`[whatsapp] health: ${b}`.slice(0, 400));
     return post.ok;
   } catch (e) {
     console.error('[whatsapp] WABA subscribe failed', e.message);
