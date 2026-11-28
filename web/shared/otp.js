@@ -1,6 +1,23 @@
 // WhatsApp phone verification widget used by every registration form (customer, merchant, courier).
 import { html } from './ui.js';
 
+// A WhatsApp verification in progress survives the trip to WhatsApp and back: phones often reload or kill the page
+// while the user is in WhatsApp, so the private reference is kept on this device for up to 15 minutes.
+const KEY = (role) => `tw_otp_pending_${role}`;
+const KEEP_MS = 15 * 60e3;
+function loadPending(role) {
+  try {
+    const p = JSON.parse(localStorage.getItem(KEY(role)) || 'null');
+    if (p && p.ref && Date.now() - p.savedAt < KEEP_MS) return p;
+    localStorage.removeItem(KEY(role));
+  } catch { /* storage blocked */ }
+  return null;
+}
+const savePending = (role, p) => { try { localStorage.setItem(KEY(role), JSON.stringify({ ...p, savedAt: p.savedAt || Date.now() })); } catch { /* storage blocked */ } };
+const clearPending = (role) => { try { localStorage.removeItem(KEY(role)); } catch { /* storage blocked */ } };
+/** True when this device has a WhatsApp verification in progress for this role (the app should reopen the sign-up form). */
+export const hasPendingVerification = (role) => !!loadPending(role);
+
 /** Markup for the phone + WhatsApp code block. Place inside the registration <form>. */
 export const phoneOtpField = () => html`<div class="otp-box" data-otp>
   <div class="field"><label>رقم الهاتف (واتساب)</label>
@@ -44,7 +61,7 @@ export function wirePhoneOtp(root, api, role) {
     };
     tick(); timer = setInterval(tick, 1000);
   };
-  const reset = () => { token = null; verifiedPhone = null; phoneEl.readOnly = false; sendBtn.classList.remove('hidden'); step.classList.add('hidden'); inbound.classList.add('hidden'); hideMsg(); stopTimers(); sendBtn.disabled = false; sendBtn.textContent = 'إرسال الرمز'; };
+  const reset = () => { clearPending(role); token = null; verifiedPhone = null; phoneEl.readOnly = false; sendBtn.classList.remove('hidden'); step.classList.add('hidden'); inbound.classList.add('hidden'); hideMsg(); stopTimers(); sendBtn.disabled = false; sendBtn.textContent = 'إرسال الرمز'; };
 
   api.get('/api/auth/otp/config').then((c) => {
     mode = c.mode || 'template';
@@ -89,35 +106,57 @@ export function wirePhoneOtp(root, api, role) {
   };
 
   // Reverse verification: the user sends the shown code from their own WhatsApp; we poll until the webhook confirms it.
-  const startInbound = (r) => {
-    phoneEl.readOnly = true;
-    showCode.textContent = r.code; waBtn.href = r.waLink;
+  // The attempt is saved on the device, checked again the moment the user comes back from WhatsApp, and resumed
+  // automatically if the phone reloaded the page meanwhile.
+  let check = null;
+  const startInbound = (r, { resume = false } = {}) => {
+    const p = resume ? r : {
+      ref: r.ref, code: r.code, waLink: r.waLink, to: r.to, businessNumber: r.businessNumber, phone: phoneEl.value.trim(),
+      until: Date.now() + r.expiresIn * 1000, resendAt: Date.now() + r.resendIn * 1000,
+    };
+    if (!resume) savePending(role, p);
+    phoneEl.value = p.phone; phoneEl.readOnly = true;
+    showCode.textContent = p.code; waBtn.href = p.waLink;
     inbound.classList.remove('hidden');
-    show(`اضغط الزر وأرسل الرسالة كما هي من واتساب الرقم ${r.to} إلى ${r.businessNumber}\nTap the button and send the message as-is from WhatsApp ${r.to} to ${r.businessNumber}`, 'info');
-    countdown(r.resendIn);
-    const until = Date.now() + r.expiresIn * 1000;
+    show(resume
+      ? `رجعت من واتساب؟ بنتأكد من رسالتك هسي…\nBack from WhatsApp? Checking your message now…`
+      : `اضغط الزر وأرسل الرسالة كما هي من واتساب الرقم ${p.to} إلى ${p.businessNumber}\nTap the button and send the message as-is from WhatsApp ${p.to} to ${p.businessNumber}`, 'info');
+    countdown(Math.max(0, Math.round((p.resendAt - Date.now()) / 1000)));
     clearInterval(poll);
     let busy = false;
-    const myPoll = poll = setInterval(async () => {
+    const run = async () => {
       // Phones throttle timers in the background and fire them in a burst on return: never overlap checks,
       // and ignore late answers once this attempt is verified or replaced.
-      if (busy || token || poll !== myPoll) return;
+      if (busy || token || check !== run) return;
       busy = true;
-      const sec = Math.max(0, Math.round((until - Date.now()) / 1000));
+      const sec = Math.max(0, Math.round((p.until - Date.now()) / 1000));
       waitHint.textContent = `⏳ بانتظار رسالتك على واتساب… (${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}) · Waiting for your WhatsApp message`;
       try {
-        const s = await api.get(`/api/auth/otp/inbound/${encodeURIComponent(r.ref)}`);
-        if (token || poll !== myPoll) return;
+        const s = await api.get(`/api/auth/otp/inbound/${encodeURIComponent(p.ref)}`);
+        if (token || check !== run) return;
         if (s.status === 'verified') { verified(s.verificationToken); return; }
         if (s.status === 'mismatch') show(`${s.error}\n${s.errorEn}`, 'danger');
         if (s.status === 'expired' || s.status === 'used') {
+          clearPending(role); check = null;
           clearInterval(poll); clearInterval(timer); inbound.classList.add('hidden'); phoneEl.readOnly = false;
           sendBtn.disabled = false; sendBtn.textContent = 'طلب رمز جديد';
-          show(s.error ? `${s.error}\n${s.errorEn}` : 'اطلب رمزاً جديداً · Request a new code', 'danger');
+          show(s.status === 'used' ? 'الرقم ده اتسجّل بيه حساب خلاص. سجّل الدخول.\nThis number already has an account. Please sign in.' : s.error ? `${s.error}\n${s.errorEn}` : 'اطلب رمزاً جديداً · Request a new code', 'danger');
         }
-      } catch { /* keep polling */ } finally { busy = false; }
-    }, 3000);
+      } catch (e) {
+        if (e.status === 404) { clearPending(role); check = null; clearInterval(poll); reset(); }
+      } finally { busy = false; }
+    };
+    check = run;
+    poll = setInterval(run, 3000);
+    if (resume) run();
   };
+  // Check immediately when the user returns from WhatsApp (instead of waiting for a throttled timer).
+  const onReturn = () => { if (document.visibilityState === 'visible' && check && box.isConnected) check(); };
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('focus', onReturn);
+  window.addEventListener('pageshow', onReturn);
+  const pending = loadPending(role);
+  if (pending) startInbound(pending, { resume: true });
 
   const verify = async () => {
     const code = codeEl.value.replace(/\D/g, '');
@@ -140,6 +179,8 @@ export function wirePhoneOtp(root, api, role) {
 
   return {
     token: () => token,
+    /** Call after the account was created: forget the saved verification on this device. */
+    done() { clearPending(role); check = null; stopTimers(); },
     require() {
       if (!token || phoneEl.value.trim() !== verifiedPhone) {
         phoneEl.scrollIntoView({ block: 'center' });

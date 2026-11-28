@@ -1,4 +1,4 @@
-import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
+import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Courier / Rider app — availability, dispatch requests, step-by-step delivery, wallet & COD settlement view.
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
@@ -264,6 +264,7 @@ function pageRegister() {
     if (!b.idDoc || !b.photo) throw new Error('صورة الهوية والصورة الشخصية مطلوبتان');
     b.acceptTerms = !!b.acceptTerms;
     api.setSession(await api.post('/api/auth/register-courier', b));
+    otp.done();
     toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
   }, () => formData($('#rf')));
 }
@@ -302,6 +303,8 @@ async function boot(fromAuth = false) {
     });
   }
   if (fromAuth) { if (location.hash === '#/') router.run(); else location.hash = '#/'; return; }
+  // Back from WhatsApp after the phone reloaded the app: reopen the sign-up form to finish verification.
+  if (!api.token && hasPendingVerification('courier') && location.hash !== '#/register') { location.hash = '#/register'; return; }
   if (!api.token && !['#/login', '#/register'].includes(location.hash)) { location.hash = '#/login'; return; }
   router.run();
 }

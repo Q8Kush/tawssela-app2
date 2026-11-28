@@ -181,7 +181,7 @@ export function registerOtp(r) {
             continue;
           }
           const ok = q.run("UPDATE phone_otps SET verified_at = datetime('now'), delivery_status = 'verified', wa_message_id = ? WHERE id = ? AND verified_at IS NULL", String(m.id || ''), match.id).changes === 1;
-          if (ok) replies.push([from, '✅ تم تأكيد رقمك في توصيلة. ارجع للتطبيق لإكمال التسجيل.\nYour number is verified — return to the app to finish signing up.']);
+          if (ok) replies.push([from, '✅ تم تأكيد رقمك في توصيلة.\nارجع للتطبيق هسي، اكتب اسمك وكلمة المرور واضغط زر التسجيل عشان يكتمل حسابك.\nYour number is verified — return to the app and tap Create account to finish.']);
         }
         for (const st of ch.value?.statuses || []) {
           if (!st.id || !['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;

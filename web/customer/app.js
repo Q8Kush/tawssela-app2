@@ -3,7 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation, showMap } from '/shared/map.js';
-import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
+import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('customer');
@@ -753,6 +753,7 @@ function authPage(mode) {
         const b = formData(f);
         const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms, phoneVerification: otp.require() }) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
         api.setSession(r);
+        otp?.done();
         await enforcePasswordChange(api);
         syncPush(api, 'customer');
         if (r.user.cityId && !state.cityId) { state.cityId = r.user.cityId; localStorage.setItem('tw_city', state.cityId); }
@@ -788,7 +789,9 @@ async function boot() {
   if (state.cityId && !state.meta.cities.find((c) => c.id === state.cityId)) state.cityId = null;
   await loadAddresses().catch(() => {});
   api.on((ev, d) => { if (ev === 'notification') toast(`🔔 ${d.title}`, 'orange'); });
-  router.run();
+  // Back from WhatsApp after the phone reloaded the app: reopen the sign-up form to finish verification.
+  if (!api.token && hasPendingVerification('customer') && location.hash !== '#/register') location.hash = '#/register'; // hashchange renders it
+  else router.run();
   if (api.token) api.get('/api/me').then((d) => { api.setSession({ token: api.token, user: d.user }); enforcePasswordChange(api); syncPush(api, 'customer'); }).catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
 }

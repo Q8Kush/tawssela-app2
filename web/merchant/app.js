@@ -1,4 +1,4 @@
-import { phoneOtpField, wirePhoneOtp } from '/shared/otp.js';
+import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
@@ -476,7 +476,7 @@ function pageRegister() {
         store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
         documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
       });
-      api.setSession(r); toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
+      api.setSession(r); otp.done(); toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
     });
   });
 }
@@ -494,7 +494,9 @@ let booted = false;
 async function boot(fromAuth = false) {
   st.meta ||= await api.get('/api/meta');
   if (!api.token) {
-    if (!['#/login', '#/register'].includes(location.hash)) location.hash = '#/login';
+    // Back from WhatsApp after the phone reloaded the app: reopen the sign-up form to finish verification.
+    if (hasPendingVerification('merchant')) { if (location.hash !== '#/register') location.hash = '#/register'; }
+    else if (!['#/login', '#/register'].includes(location.hash)) location.hash = '#/login';
     if (!booted) { booted = true; router.run(); }
     return;
   }
