@@ -194,6 +194,11 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .map { width: 100%; height: 260px; border-radius: var(--radius); overflow: hidden; background: var(--gray-50); position: relative; z-index: 0; }
 .map.tall { height: 360px; }
 .map-fallback { display: grid; place-items: center; height: 100%; color: var(--gray-500); text-align: center; padding: 1rem; }
+.map-gl .maplibregl-canvas { outline: none; }
+.tw-marker { width: 38px; height: 38px; border-radius: 50%; background: var(--bg, #0F0F11); border: 3px solid #fff; display: grid; place-items: center; font-size: 1.15rem; box-shadow: 0 4px 12px rgba(0,0,0,.35); cursor: pointer; }
+.tw-ctrl button { font-weight: 800; font-size: .78rem; font-family: inherit; }
+.map .maplibregl-ctrl-attrib { font-size: 10px; }
+.map .maplibregl-popup-content { font-family: inherit; font-weight: 700; padding: .4rem .7rem; border-radius: 10px; }
 .pin-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); z-index: 500; font-size: 2.2rem; pointer-events: none; filter: drop-shadow(0 4px 4px rgba(0,0,0,.3)); }
 
 /* Auth screens */

@@ -269,7 +269,7 @@ async function merchantDrawer(id) {
         ${s.rejection_reason ? html`<div class="alert danger small" style="margin-top:.6rem">السبب: ${s.rejection_reason}</div>` : ''}
         <dl class="kv" style="margin-top:.8rem"><dt>المالك</dt><dd>${d.owner.name}</dd><dt>الهاتف</dt><dd class="num">${d.owner.phone}</dd><dt>تواصل المتجر</dt><dd class="num">${s.owner_contact || '—'}</dd>
           <dt>المدينة</dt><dd>${d.city.name_ar}</dd><dt>العنوان</dt><dd>${s.address}</dd>
-          <dt>الموقع</dt><dd><a class="orange bold" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=17/${s.lat}/${s.lng}">📍 <span class="num">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span></a></dd>
+          <dt>الموقع</dt><dd><a class="orange bold" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}">📍 <span class="num">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span></a></dd>
           <dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? d.city.commission_pct}</span>% ${s.commission_pct === null ? html`<span class="tiny muted">(افتراضي المدينة)</span>` : html`<span class="tiny orange">(مخصصة)</span>`}</dd>
           <dt>الطلبات</dt><dd><span class="num">${d.stats.orders}</span> · ${money(d.stats.gmv)}</dd><dt>مستحقات التاجر</dt><dd>${money(d.payable)}</dd><dt>تاريخ التسجيل</dt><dd>${fmtDateTime(s.created_at)}</dd></dl></div>
       ${f && f.status !== 'not_required' ? html`<h3 style="margin:1rem 0 .6rem">💳 رسوم التسجيل</h3><div class="card">
