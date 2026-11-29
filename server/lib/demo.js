@@ -13,7 +13,7 @@ import { createBackup } from './backup.js';
 const DEMO_PHONE = /^(0911000\d{3}|09220000\d{2}|0922100\d{3}|0912000\d{3}|0933000\d{3})$/;
 const list = (ids) => (ids.length ? ids.join(',') : 'NULL');
 
-function demoSets() {
+export function demoSets() {
   const first = q.get("SELECT MIN(created_at) AS t FROM users WHERE role <> 'super_admin'")?.t;
   if (!first) return { users: [], stores: [], orders: [] };
   const users = q.all(`SELECT id, phone FROM users WHERE role IN ('staff','merchant','customer','courier')

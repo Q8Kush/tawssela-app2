@@ -572,6 +572,33 @@ CREATE TABLE IF NOT EXISTS ad_clicks (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- WhatsApp billing (lib/wabilling.js): one row per message from Meta's own pricing data; app-side sent counter.
+CREATE TABLE IF NOT EXISTS wa_billing (
+  message_id TEXT PRIMARY KEY,
+  month TEXT NOT NULL,
+  category TEXT NOT NULL,
+  pricing_type TEXT,
+  billable INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS wa_sent (
+  month TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (month, kind)
+);
+-- App visits (lib/stats.js): one row per anonymous device, per app, per day (no personal data; device id hashed).
+CREATE TABLE IF NOT EXISTS app_visits (
+  day TEXT NOT NULL,
+  app TEXT NOT NULL,
+  visitor TEXT NOT NULL,
+  user_id INTEGER,
+  views INTEGER NOT NULL DEFAULT 1,
+  first_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (day, app, visitor)
+);
+
 -- WhatsApp support desk (lib/wasupport.js): short-lived menu state per number, and tickets for the staff.
 CREATE TABLE IF NOT EXISTS wa_sessions (
   wa_phone TEXT PRIMARY KEY,
@@ -837,6 +864,9 @@ CREATE INDEX IF NOT EXISTS idx_ads_store ON ad_campaigns(store_id, status);
 CREATE INDEX IF NOT EXISTS idx_ads_receipt ON ad_campaigns(pay_receipt);
 CREATE INDEX IF NOT EXISTS idx_orders_ad ON orders(ad_campaign_id);
 CREATE INDEX IF NOT EXISTS idx_ad_clicks ON ad_clicks(user_id, campaign_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_wa_billing_month ON wa_billing(month, category);
+CREATE INDEX IF NOT EXISTS idx_visits_app_day ON app_visits(app, day);
+CREATE INDEX IF NOT EXISTS idx_visits_visitor ON app_visits(visitor);
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, id);
 CREATE INDEX IF NOT EXISTS idx_support_phone ON support_tickets(wa_phone, created_at);
 CREATE INDEX IF NOT EXISTS idx_wa_messages ON wa_messages(wa_phone, id);

@@ -90,3 +90,11 @@
 .wa-msg { max-width: 85%; padding: .4rem .6rem; border-radius: 10px; white-space: pre-line; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: .15rem; }
 .wa-msg.in { align-self: flex-start; background: #fff; } .wa-msg.out { align-self: flex-end; background: #d9fdd3; }
 .wa-msg small { font-size: .65rem; color: #667; }
+
+/* Statistics */
+.stats-kpis .stat .v { font-size: 1.7rem; }
+.stats-h { margin: 1.4rem 0 .5rem; }
+.table.stats-t td.c, .table.stats-t th { text-align: center; } .table.stats-t td:first-child, .table.stats-t th:first-child { text-align: right; }
+.table.stats-t tfoot td { background: var(--gray-50); border-top: 2px solid var(--gray-200); }
+.wa-bar { height: 10px; background: var(--gray-100); border-radius: 999px; overflow: hidden; margin-top: .6rem; }
+.wa-bar i { display: block; height: 100%; background: #25D366; border-radius: 999px; } .wa-bar i.warn { background: #f59f00; } .wa-bar i.full { background: #e03131; }

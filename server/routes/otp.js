@@ -1,4 +1,5 @@
 // Phone verification by WhatsApp OTP for every new registration (customer, merchant, courier) + Meta webhook.
+import { recordPricing } from '../lib/wabilling.js';
 import { handleSupportMessage, isSupportText } from '../lib/wasupport.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
@@ -188,6 +189,7 @@ export function registerOtp(r) {
         }
         for (const st of ch.value?.statuses || []) {
           if (!st.id || !['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;
+          try { recordPricing(st); } catch (e) { console.error('[wabilling]', e.message); } // exact monthly count from Meta's billing data
           if (noteReplyStatus(st)) continue;
           const e = st.errors?.[0];
           q.run("UPDATE phone_otps SET delivery_status = ?, delivery_error = COALESCE(?, delivery_error) WHERE wa_message_id = ? AND delivery_status != 'read'",

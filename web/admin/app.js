@@ -22,7 +22,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 
 // ---------------- Shell ----------------
 const NAV = [
-  ['الرئيسية', [['overview', '📊', 'نظرة عامة', null], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
+  ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
@@ -905,6 +905,111 @@ function promoForm(p = null) {
   }));
 }
 
+// ---------------- Statistics («الإحصاء») — owner only ----------------
+async function pageStats({ query }) {
+  const c = shell('stats', '📊 الإحصاء');
+  if (!isGM()) return denied(c);
+  const period = query.period || '30d';
+  const withDemo = query.demo === '1';
+  const d = await api.get(`/api/admin/stats?period=${period}&demo=${withDemo ? 1 : 0}`);
+  const n = (x) => Number(x || 0).toLocaleString('en-US');
+  const sumStores = ['total', 'approved', 'pending', 'rejected', 'suspended', 'openNow', 'newInPeriod', 'withOrders'].reduce((o, k) => ({ ...o, [k]: d.stores.reduce((a, s) => a + s[k], 0) }), {});
+  const v = d.visitors.customer;
+  const wa = d.whatsapp;
+  const pct = Math.min(100, Math.round((wa.service / wa.freeLimit) * 100));
+  const kpi = (icon, label, value, sub) => html`<div class="stat"><span class="k">${icon} ${label}</span><span class="v num">${n(value)}</span><span class="tiny muted">${sub}</span></div>`;
+  // numbers go in a <span class="num"> inside a normal cell (a class on the <td> itself would break the table layout)
+  const tbl = (head, rows, foot = null) => html`<div class="table-wrap"><table class="table stats-t"><thead><tr>${head.map((h) => html`<th>${h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((x, i) => (i === 0 ? html`<td><b>${x}</b></td>` : html`<td class="c"><span class="num">${typeof x === 'number' ? n(x) : x}</span></td>`))}</tr>`)}</tbody>${foot ? html`<tfoot><tr>${foot.map((x, i) => (i === 0 ? html`<td><b>${x}</b></td>` : html`<td class="c"><b class="num">${n(x)}</b></td>`))}</tr></tfoot>` : ''}</table></div>`;
+  const storeRows = d.stores.map((s) => [s.title, s.total, s.approved, s.pending, s.rejected, s.suspended, s.openNow, s.newInPeriod, s.withOrders]);
+  const courierRow = [['المناديب', d.couriers.total, d.couriers.approved, d.couriers.pending, d.couriers.rejected, d.couriers.suspended, d.couriers.onlineNow, d.couriers.newInPeriod, d.couriers.deliveredInPeriod]];
+  const cityRows = d.cities.map((r) => [r.city + (r.active ? '' : ' (غير مفعّلة)'), r.customers, r.restaurants, r.pharmacies, r.supermarkets, r.couriers]);
+  const cityFoot = ['المجموع', ...['customers', 'restaurants', 'pharmacies', 'supermarkets', 'couriers'].map((k) => d.cities.reduce((a, r) => a + r[k], 0))];
+  const userRows = [['إجمالي حسابات العملاء', d.users.total], ['نشطة', d.users.active], ['موقوفة', d.users.suspended], ['رقم الجوال موثّق', d.users.verified],
+    [`حسابات جديدة (${d.label})`, d.users.newInPeriod], [`عملاء طلبوا (${d.label})`, d.users.orderedInPeriod], [`عملاء فتحوا التطبيق (${d.label})`, d.users.seenInPeriod]];
+  const appRows = d.visitors.byApp.map((a) => [a.label, a.visitors, a.newVisitors, a.returning, a.signedIn, a.views]);
+
+  mount(c, html`
+    <div class="row wrap between" style="gap:.6rem">
+      <div class="tabs" style="margin:0">${[['today', 'اليوم'], ['7d', '7 أيام'], ['30d', '30 يوم'], ['month', 'هذا الشهر'], ['all', 'منذ البداية']].map(([k, t]) => html`<a href="#/stats?period=${k}${withDemo ? '&demo=1' : ''}" class="${period === k ? 'active' : ''}">${t}</a>`)}</div>
+      <div class="row wrap" style="gap:.5rem">
+        <label class="check small"><input type="checkbox" id="sdemo" ${withDemo ? '' : 'checked'}> استبعاد البيانات التجريبية ${d.demo.users || d.demo.stores ? html`<span class="tiny muted">(${n(d.demo.users)} حساب، ${n(d.demo.stores)} متجر)</span>` : ''}</label>
+        <button class="btn btn-sm btn-outline" data-act="refresh">🔄 تحديث</button><button class="btn btn-sm btn-dark" data-act="csv">⬇️ تصدير Excel (CSV)</button></div></div>
+    <p class="tiny muted" style="margin:.5rem 0 1rem">الفترة: <b>${d.label}</b> (<span class="num">${d.from === '0000-01-01' ? 'كل البيانات' : d.from}</span> ← <span class="num">${d.to}</span>) بتوقيت الخرطوم · آخر تحديث ${new Date(d.generatedAt).toLocaleTimeString('ar-EG')} · الأرقام من قاعدة البيانات مباشرة</p>
+
+    <div class="grid grid-3 stack-sm stats-kpis">
+      ${kpi('👥', 'زوار التطبيق', v.visitors, `${d.label} · ${n(v.views)} مشاهدة صفحة`)}
+      ${kpi('📱', 'مستخدمو التطبيق', d.users.total, `+${n(d.users.newInPeriod)} جديد في ${d.label}`)}
+      ${kpi('🍽️', 'المطاعم', d.stores[0].total, `${n(d.stores[0].approved)} منشور · ${n(d.stores[0].pending)} قيد المراجعة`)}
+      ${kpi('💊', 'الصيدليات', d.stores[1].total, `${n(d.stores[1].approved)} منشورة · ${n(d.stores[1].pending)} قيد المراجعة`)}
+      ${kpi('🛒', 'السوبر ماركت', d.stores[2].total, `${n(d.stores[2].approved)} منشور · ${n(d.stores[2].pending)} قيد المراجعة`)}
+      ${kpi('🛵', 'المناديب', d.couriers.total, `${n(d.couriers.approved)} معتمد · ${n(d.couriers.onlineNow)} متصل الآن`)}
+    </div>
+
+    <h3 class="stats-h">👥 زوار التطبيق</h3>
+    ${d.trackingSince ? html`<p class="tiny muted">بدأ عدّ الزوار يوم <span class="num">${d.trackingSince}</span> — الفترات قبل هذا التاريخ لا تحتوي زوار.</p>` : html`<div class="alert info small">بدأ عدّ الزوار الآن — ستظهر الأرقام مع أول زيارات للتطبيق.</div>`}
+    ${tbl(['التطبيق', 'زوار فريدون', 'زوار جدد', 'زوار عائدون', 'منهم مسجّلون دخول', 'مشاهدات الصفحات'], appRows)}
+    <details style="margin-top:.5rem"><summary class="small muted">📅 زوار تطبيق العملاء يوماً بيوم</summary>${tbl(['اليوم', 'زوار فريدون', 'مشاهدات'], d.visitors.daily.map((x) => [x.day, x.visitors, x.views]))}</details>
+
+    <h3 class="stats-h">📱 مستخدمو التطبيق (العملاء)</h3>
+    ${tbl(['البند', 'العدد'], userRows)}
+    <details style="margin-top:.5rem"><summary class="small muted">كل الحسابات حسب النوع</summary>${tbl(['النوع', 'العدد'], d.accounts.map((a) => [{ customer: 'عملاء', merchant: 'أصحاب متاجر', courier: 'مناديب', staff: 'موظفو الإدارة', super_admin: 'المدير العام' }[a.role] || a.role, a.n]))}</details>
+
+    <h3 class="stats-h">🏪 المطاعم والصيدليات والسوبر ماركت</h3>
+    ${tbl(['النوع', 'الإجمالي', 'منشورة (معتمدة)', 'قيد المراجعة', 'مرفوضة', 'موقوفة', 'فاتحة الآن', `جديدة (${d.label})`, `عليها طلبات (${d.label})`], storeRows, ['المجموع', sumStores.total, sumStores.approved, sumStores.pending, sumStores.rejected, sumStores.suspended, sumStores.openNow, sumStores.newInPeriod, sumStores.withOrders])}
+
+    <h3 class="stats-h">🛵 المناديب</h3>
+    ${tbl(['', 'الإجمالي', 'معتمدون', 'قيد المراجعة', 'مرفوضون', 'موقوفون', 'متصلون الآن', `جدد (${d.label})`, `وصّلوا طلبات (${d.label})`], courierRow)}
+
+    <h3 class="stats-h">🏙️ حسب المدينة <span class="tiny muted">(المنشورة والمعتمدين فقط)</span></h3>
+    ${tbl(['المدينة', 'العملاء', 'المطاعم', 'الصيدليات', 'السوبر ماركت', 'المناديب'], cityRows, cityFoot)}
+    ${d.customersWithoutCity ? html`<p class="tiny muted">${n(d.customersWithoutCity)} عميل لم يحدد مدينة أو عنواناً بعد (غير محسوبين في جدول المدن).</p>` : ''}
+
+    <h3 class="stats-h">💬 رسائل واتساب — شهر <span class="num">${wa.month}</span></h3>
+    <div class="card">
+      <div class="row between wrap"><b>رسائل خدمة العملاء: <span class="num">${n(wa.service)}</span> من <span class="num">${n(wa.freeLimit)}</span> مجانية</b><span class="badge ${wa.billable ? 'red' : pct >= 80 ? 'amber' : 'green'}">${wa.billable ? `بدأ الاحتساب — ${n(wa.billable)} رسالة مدفوعة` : `متبقي ${n(wa.serviceFreeLeft)} مجانية`}</span></div>
+      <div class="wa-bar"><i style="width:${pct}%" class="${pct >= 100 ? 'full' : pct >= 80 ? 'warn' : ''}"></i></div>
+      <div class="grid grid-4 stack-sm adstats" style="margin-top:.7rem"><div><span>رسائل مدفوعة</span><b class="num">${n(wa.billable)}</b></div><div><span>التكلفة التقديرية</span><b class="num">$${wa.estimateUsd.toFixed(2)}</b></div>
+        <div><span>أرسلها التطبيق (ردود)</span><b class="num">${n(wa.sentByApp.replies)}</b></div><div><span>رموز تحقق</span><b class="num">${n(wa.sentByApp.otp)}</b></div></div>
+      ${wa.byCategory.length ? tbl(['النوع (حسب فوترة Meta)', 'الرسائل', 'منها مدفوعة'], wa.byCategory.map((x) => [x.label, x.n, x.billable])) : ''}
+      <p class="tiny muted" style="margin-top:.5rem">العدد من بيانات الفوترة التي ترسلها Meta مع كل رسالة، فهو مطابق لفاتورتها. كل رقم له ${n(wa.freeLimit)} رسالة خدمة مجانية في الشهر، وبعدها حوالي ${wa.rates.service}$ للرسالة. يصلك تنبيه عند 800 وعند بدء الاحتساب. بدأ العدّ من تاريخ هذا التحديث، فرسائل الشهر قبل التفعيل غير محسوبة.</p>
+    </div>
+
+    <details class="card flat" style="margin-top:1rem"><summary><b>📖 كيف نحسب كل رقم؟</b></summary><ul class="small" style="margin-top:.5rem;line-height:1.9">
+      <li><b>زوار التطبيق:</b> الأجهزة المختلفة التي فتحت تطبيق العملاء في الفترة. الجهاز يُحسب مرة واحدة في الفترة مهما فتح من صفحات. لا نخزّن اسماً ولا رقماً ولا عنوان IP — فقط رمز مجهول مشفّر. برامج الزحف والروبوتات مستبعدة.</li>
+      <li><b>زوار جدد:</b> أجهزة فتحت التطبيق لأول مرة داخل الفترة. <b>عائدون:</b> زاروه قبل الفترة ورجعوا.</li>
+      <li><b>مستخدمو التطبيق:</b> حسابات العملاء المسجّلة فقط (أصحاب المتاجر والمناديب والإدارة في جداولهم).</li>
+      <li><b>منشورة:</b> منشآت معتمدة وظاهرة للعملاء. <b>فاتحة الآن:</b> منشورة وفي ساعات عملها الآن ولم يوقفها صاحبها.</li>
+      <li><b>المناديب المتصلون الآن:</b> معتمدون، حسابهم نشط، ومفعّلون «متاح» في تطبيقهم.</li>
+      <li><b>البيانات التجريبية:</b> حسابات ومتاجر التجربة التي أنشئت مع التثبيت الأول — مستبعدة افتراضياً حتى تعكس الأرقام الواقع فقط.</li>
+      <li>كل «إجمالي» يساوي مجموع حالاته بالضبط (مثلاً: المطاعم = منشورة + قيد المراجعة + مرفوضة + موقوفة).</li></ul></details>`);
+
+  $('#sdemo').addEventListener('change', (e) => router.go(`#/stats?period=${period}${e.target.checked ? '' : '&demo=1'}`));
+  bind(c, {
+    refresh: () => router.run(),
+    csv: () => {
+      const esc = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
+      const block = (title, head, rows) => [[title], head, ...rows, []];
+      const lines = [
+        [`إحصاء توصيلة — ${d.label} (${d.from === '0000-01-01' ? 'كل البيانات' : d.from} إلى ${d.to}) — ${withDemo ? 'شامل' : 'بدون'} البيانات التجريبية`], [],
+        ...block('زوار التطبيق', ['التطبيق', 'زوار فريدون', 'زوار جدد', 'زوار عائدون', 'مسجّلون دخول', 'مشاهدات'], appRows),
+        ...block('مستخدمو التطبيق', ['البند', 'العدد'], userRows),
+        ...block('المنشآت', ['النوع', 'الإجمالي', 'منشورة', 'قيد المراجعة', 'مرفوضة', 'موقوفة', 'فاتحة الآن', 'جديدة', 'عليها طلبات'], [...storeRows, ['المجموع', ...Object.values(sumStores)]]),
+        ...block('المناديب', ['', 'الإجمالي', 'معتمدون', 'قيد المراجعة', 'مرفوضون', 'موقوفون', 'متصلون الآن', 'جدد', 'وصّلوا طلبات'], courierRow),
+        ...block('حسب المدينة', ['المدينة', 'العملاء', 'المطاعم', 'الصيدليات', 'السوبر ماركت', 'المناديب'], [...cityRows, cityFoot]),
+        ...block(`رسائل واتساب ${wa.month}`, ['البند', 'العدد'], [['رسائل خدمة العملاء', wa.service], ['الحد المجاني', wa.freeLimit], ['مدفوعة', wa.billable], ['التكلفة التقديرية $', wa.estimateUsd]]),
+        ...block('زوار تطبيق العملاء يومياً', ['اليوم', 'زوار فريدون', 'مشاهدات'], d.visitors.daily.map((x) => [x.day, x.visitors, x.views])),
+      ];
+      const csv = '﻿' + lines.map((r) => r.map(esc).join(',')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = `tawseela-stats-${d.to}-${period}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      toast('تم تنزيل ملف الإحصاء', 'success');
+    },
+  });
+}
+
 // ---------------- WhatsApp support tickets (routed by Sarah) ----------------
 async function pageSupportTickets(c, query) {
   const status = query.status || 'open';
@@ -1465,7 +1570,7 @@ const aiOffice = createAiOffice({ api, shell, bind, router: { go: (h) => router.
 // ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
-  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
+  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],

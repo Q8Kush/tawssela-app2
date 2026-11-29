@@ -17,6 +17,8 @@ import { REQUIRED_DOCS } from './auth.js';
 import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
 import * as ads from '../lib/ads.js';
+import { statsReport } from '../lib/stats.js';
+import { usage as waUsage } from '../lib/wabilling.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
 const staff = requireRole('staff', 'super_admin');
@@ -204,6 +206,12 @@ export function registerAdmin(r) {
     audit(user, 'reg_coupon.updated', 'reg_coupon', c.id, b);
     return { coupon: c };
   });
+  // ---- Statistics («الإحصاء») + WhatsApp monthly counter (owner only) ----
+  r.get('/api/admin/stats', ownerOnly, ({ query }) => ({
+    ...statsReport({ period: ['today', '7d', '30d', 'month', 'all'].includes(query.period) ? query.period : '30d', excludeDemo: query.demo !== '1' }),
+    whatsapp: waUsage(/^\d{4}-\d{2}$/.test(query.month || '') ? query.month : undefined),
+  }));
+
   // ---- Promotions: packages, slots, pay-on-results ----
   r.get('/api/admin/ads', P('content.view'), ({ user, query }) => {
     const cs = citySql(user, 'a.city_id');

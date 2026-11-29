@@ -2,11 +2,13 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('customer');
+trackVisits('customer', api);
 const view = $('#view');
 const top = $('#top');
 const state = { meta: null, cityId: Number(localStorage.getItem('tw_city')) || null, addressId: Number(localStorage.getItem('tw_addr')) || null, addresses: [], home: null };

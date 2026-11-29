@@ -1,5 +1,6 @@
 // WhatsApp Business Cloud API (Meta, official): sends authentication-template OTP messages and verifies webhooks.
 // Credentials stay on the server (environment variables) and are never sent to browsers.
+import { noteSent } from './wabilling.js';
 import crypto from 'node:crypto';
 
 export const waConfig = () => ({
@@ -69,7 +70,7 @@ export async function sendOtpMessage(waNumber, code) {
       signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.messages?.[0]?.id) return { ok: true, messageId: data.messages[0].id };
+    if (res.ok && data.messages?.[0]?.id) { try { noteSent('otp'); } catch { /* counter only */ } return { ok: true, messageId: data.messages[0].id }; }
     const d = describeError(data.error);
     console.error('[whatsapp] send failed', res.status, data.error?.code, data.error?.message);
     return { ok: false, ...d, raw: `${data.error?.code || res.status}: ${data.error?.message || 'unknown'}`.slice(0, 300) };
@@ -83,7 +84,7 @@ export async function sendOtpMessage(waNumber, code) {
 export async function sendText(waNumber, text) {
   const c = waConfig();
   const payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: waNumber, type: 'text', text: { body: text, preview_url: false } };
-  if (testTransport) return testTransport(payload);
+  if (testTransport) { const r = await testTransport(payload); if (r?.ok) try { noteSent('reply'); } catch { /* counter only */ } return r; }
   try {
     const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}/messages`, {
       method: 'POST', headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
@@ -91,6 +92,7 @@ export async function sendText(waNumber, text) {
     const data = await res.json().catch(() => ({}));
     const id = data.messages?.[0]?.id;
     if (res.ok && id) {
+      try { noteSent('reply'); } catch { /* counter only */ }
       trackReply(id, waNumber);
       console.log(`[whatsapp] reply accepted by Meta to …${String(waNumber).slice(-4)} (id …${id.slice(-8)})`);
       return { ok: true, messageId: id };

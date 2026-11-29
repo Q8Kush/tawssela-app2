@@ -3,10 +3,12 @@ import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus } from '/shared/account.js';
 
 const api = createApi('courier');
+trackVisits('courier', api);
 const view = $('#view');
 const top = $('#top');
 const st = { me: null, meta: null, watchId: null, lastSent: 0 };

@@ -4,6 +4,7 @@ import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability } from '../lib/geo.js';
 import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
 import { waConfigured, businessNumber } from '../lib/whatsapp.js';
+import { recordVisit } from '../lib/stats.js';
 import { limit } from '../lib/security.js';
 
 export const VERTICALS = [
@@ -47,6 +48,13 @@ export function registerPublic(r) {
     support: getSetting('support_phone', '0912345678'),
     whatsapp: waConfigured() ? businessNumber() : '',
   }));
+
+  // App opens for the statistics page (anonymous device id; no personal data stored).
+  r.post('/api/stats/visit', ({ body, ip, user, req }) => { // req.headers: full UA (ctx.ua is a short label)
+    limit(`visit:${ip}`, 120, 60e3);
+    recordVisit({ app: String(body?.app || ''), deviceId: body?.d, userId: user?.id || null, ua: req?.headers?.['user-agent'] || '' });
+    return { ok: true };
+  });
 
   // Views and taps on promotions (counts only; no personal data).
   r.post('/api/ads/track', ({ body, ip, user }) => {

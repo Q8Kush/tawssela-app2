@@ -3,10 +3,12 @@ import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { trackVisits } from '/shared/visit.js';
 import { pickLocation } from '/shared/map.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('merchant');
+trackVisits('merchant', api);
 const root = $('#root');
 const st = { store: null, docs: [], meta: null, soundOn: localStorage.getItem('tw_m_sound') !== '0', city: null };
 let routeCtl = new AbortController();
