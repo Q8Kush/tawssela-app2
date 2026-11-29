@@ -118,6 +118,15 @@ export const PLAYBOOKS = {
     },
   },
 
+  'noura.reg_fee_reminder': {
+    title: (r) => `تذكير رسوم تسجيل المنشأة #${r.storeId}`,
+    run(task, ctx) {
+      const app = must(ctx, 'stores.application', { storeId: task.refs.storeId });
+      if (!app.found || app.status !== 'pending' || app.feeCleared || app.regFee.status === 'submitted') return { done: { summary: `منشأة #${task.refs.storeId}: ما محتاجة تذكير برسوم التسجيل.` } };
+      const r = ctx.call('notify.reg_fee_reminder', { storeId: app.storeId }, { idem: `regfee:${app.storeId}:${today()}` });
+      return { done: { summary: r.ok && r.data.sent ? `ذكّرت ${app.name} بدفع رسوم التسجيل (${n(app.regFee.amount)} ج.س).` : `ما أرسلت تذكير لـ ${app.name} (${r.data?.reason || r.ar}).`, storeId: app.storeId } };
+    },
+  },
   'noura.reg_fees': {
     title: () => 'متابعة رسوم تسجيل المنشآت',
     run(task, ctx) {
@@ -127,6 +136,24 @@ export const PLAYBOOKS = {
       const old = d.stores.filter((s) => s.regFee.status === 'submitted' && s.hoursWaiting > 24);
       const head = d.currentFee ? `رسوم التسجيل الحالية ${n(d.currentFee)} ج.س${d.bankConfigured ? '' : ' (⚠️ حساب توصيلة البنكي ما مضبوط)'}` : 'التسجيل حالياً مجاني (الرسوم 0)';
       return { done: { summary: `${head}. إيصالات بانتظار تأكيدك: ${c.submitted || 0}${old.length ? ` (منها ${old.length} أكتر من 24 ساعة: ${list(old.map((s) => s.name))})` : ''}، بانتظار الدفع: ${c.pending_payment || 0}، مرفوضة: ${c.rejected || 0}، مدفوعة: ${c.paid || 0} (المحصّل ${n(d.collected.total)} ج.س)، معفاة: ${c.waived || 0}. أكواد التسجيل الصالحة الآن: ${k.validNow}${k.coupons.length ? ` — ${list(k.coupons.slice(0, 5).map((x) => `${x.code} ${x.discountPct}%${x.endsAt ? ` حتى ${x.endsAt}` : ''}${x.validNow ? '' : ` (${x.problem})`}`))}` : ''}.`, ...d, coupons: k.coupons, link: '#/reg-fees' } };
+    },
+  },
+  'lian.ads_followup': {
+    title: () => 'متابعة حملات الترويج',
+    run(task, ctx) {
+      const d = must(ctx, 'ads.overview', { days: 14 });
+      const tips = [];
+      // low click-through on a live campaign → one tip per campaign
+      for (const a of d.campaigns.filter((x) => x.status === 'نشط' && x.views >= 300 && x.ctr < 1)) tips.push({ campaignId: a.id, store: a.store, tip: 'low_ctr' });
+      // a campaign that ended with good results → renewal tip
+      for (const a of d.campaigns.filter((x) => x.status === 'منتهي' && x.orders >= 3)) tips.push({ campaignId: a.id, store: a.store, tip: 'renew' });
+      const sent = [];
+      for (const t of tips.slice(0, 10)) {
+        const c = d.campaigns.find((x) => x.id === t.campaignId);
+        const r = ctx.call('notify.ad_tip', { storeId: c.storeId, tip: t.tip }, { idem: `adtip:${t.campaignId}:${t.tip}` });
+        if (r.ok && r.data?.sent) sent.push(`${t.store} (${t.tip === 'low_ctr' ? 'تحسين الضغطات' : 'تجديد'})`);
+      }
+      return { done: { summary: sent.length ? `أرسلت نصائح ترويج لـ ${sent.length} متجر: ${list(sent)}.` : 'راجعت الحملات: ما في متجر محتاج نصيحة اليوم.', tips, sent } };
     },
   },
   'lian.ads_report': {
@@ -261,6 +288,15 @@ export const PLAYBOOKS = {
       for (const i of d.issues) types[i.ar] = (types[i.ar] || 0) + 1;
       const s = Object.entries(types).map(([k, v]) => `${k}: ${v}`).join('\n• ');
       return { escalate: { summary: `يا مدير، لقيت ${d.count} فرق مالي في آخر ${d.days} يوم${y ? (y.confirmed ? '، ويوسف أكّدها بمراجعة مستقلة' : '، لكن يوسف ما قدر يأكدها كلها') : ''}:\n• ${s}`, ...d, independentReview: y || null } };
+    },
+  },
+  'maryam.payments_followup': {
+    title: () => 'متابعة المدفوعات بانتظار التأكيد',
+    run(task, ctx) {
+      const r = ctx.call('alert.pending_payments', {}, { idem: `payalert:${Math.floor(Date.now() / (6 * 3600e3))}` });
+      if (!r.ok) return { done: { summary: `ما قدرت أرسل التنبيه (${r.ar}).` } };
+      const x = r.data;
+      return { done: { summary: x.sent ? `نبّهت الإدارة: ${x.fees} إيصال رسوم تسجيل و${x.ads} طلب ترويج بانتظار المطابقة مع حساب توصيلة منذ أكثر من 6 ساعات.` : 'ما في مدفوعات متأخرة في التأكيد حالياً.', ...x } };
     },
   },
   'maryam.order_payment_check': {

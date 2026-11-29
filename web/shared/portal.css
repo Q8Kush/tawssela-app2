@@ -83,3 +83,5 @@
 .table.slots td, .table.slots th { text-align: center; } .table.slots td:first-child { text-align: right; }
 .adstats > div { background: var(--gray-50); border-radius: 12px; padding: .5rem .6rem; display: flex; flex-direction: column; } .adstats span { font-size: .75rem; color: var(--gray-500); font-weight: 700; } .adstats b { font-size: 1.05rem; }
 .pkg-platinum .btn { background: #fff; color: var(--black); border-color: #fff; }
+
+.duties { list-style: none; margin: .5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; color: var(--gray-700, #444); }

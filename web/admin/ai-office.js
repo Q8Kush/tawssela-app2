@@ -218,7 +218,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     const have = new Set(e.tools.map((t) => t.name));
     mount(el, html`<a href="#/ai/employees" class="small">→ كل الموظفين</a>
       <div class="card" style="margin-top:.6rem;border-top:4px solid ${e.color}"><div class="row" style="gap:1rem;flex-wrap:wrap"><span style="font-size:3rem">${e.avatar}</span>
-        <div class="grow"><h2 style="margin:0">${e.name} ${badge(STATE_CLS[e.state], e.stateAr)}</h2><div class="muted">${e.title} · ${e.dept}</div><p class="small" style="margin-top:.4rem">${e.scope}</p>
+        <div class="grow"><h2 style="margin:0">${e.name} ${badge(STATE_CLS[e.state], e.stateAr)}</h2><div class="muted">${e.title} · ${e.dept}</div><p class="small" style="margin-top:.4rem">${e.scope}</p>${e.duties?.length ? html`<ul class="small duties">${e.duties.map((x) => html`<li>✓ ${x}</li>`)}</ul>` : ''}
           <div class="tiny muted">آخر نشاط: ${e.lastActivityAt ? fmtDateTime(e.lastActivityAt) : 'لم يعمل بعد'} · المهمة الحالية: ${e.currentTask ? e.currentTask.title : 'لا يوجد'}</div></div>
         <div class="row" style="gap:.4rem;flex-wrap:wrap">${e.status === 'active' ? html`<button class="btn btn-sm btn-danger" data-act="suspend">⏸️ إيقاف الموظف</button>` : html`<button class="btn btn-sm btn-primary" data-act="activate">▶️ تفعيل</button>`}
           <a class="btn btn-sm btn-outline" href="#/ai/chat?to=${e.key}">💬 محادثة</a><button class="btn btn-sm btn-dark" data-act="assign">➕ إسناد مهمة</button></div></div></div>
@@ -323,7 +323,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         <p class="small" style="${pre};margin-top:.4rem">${a.reason}</p>
         ${a.evidence.length ? html`<div class="tiny"><b>الأدلة:</b><ul>${a.evidence.map((x) => html`<li>${x}</li>`)}</ul></div>` : ''}
         ${a.exec_result ? html`<div class="tiny muted">${a.exec_result.ar || a.exec_result.error || a.exec_result.done || ''}</div>` : ''}
-        ${a.status === 'pending' ? html`<div class="row" style="gap:.5rem;margin-top:.5rem"><button class="btn btn-sm btn-primary" data-ok="${a.id}">✔️ موافقة وتنفيذ</button><button class="btn btn-sm btn-danger" data-no="${a.id}">✖️ رفض</button>
+        ${a.status === 'pending' ? html`<div class="row wrap" style="gap:.5rem;margin-top:.5rem"><button class="btn btn-sm btn-primary" data-ok="${a.id}">✔️ موافقة وتنفيذ</button><button class="btn btn-sm btn-danger" data-no="${a.id}">✖️ رفض</button>
           ${a.target_type === 'store' ? html`<a class="btn btn-sm btn-ghost" href="#/merchants?status=pending">راجع المنشأة</a>` : a.target_type === 'courier' ? html`<a class="btn btn-sm btn-ghost" href="#/couriers?status=pending">راجع المندوب</a>` : html`<a class="btn btn-sm btn-ghost" href="#/complaints">راجع الشكوى</a>`}</div>` : ''}</div>`) : html`<div class="empty"><div class="big">✅</div><h3>لا توجد طلبات موافقة</h3></div>`}`);
     const decide = async (id, decision) => {
       const note = await confirmDialog({ title: decision === 'approve' ? 'تأكيد الموافقة والتنفيذ' : 'رفض الطلب', message: decision === 'approve' ? 'سيُنفّذ الإجراء فوراً باستخدام نفس منطق لوحة الإدارة.' : 'لن يُنفّذ أي إجراء.', danger: decision !== 'approve', confirmText: decision === 'approve' ? 'موافقة' : 'رفض', input: { label: 'ملاحظة (اختياري)', required: false } });
@@ -380,7 +380,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
 
   // ---------------- Automation rules ----------------
   async function automation(el, o) {
-    const RULES = [['courier_review', '🛵 طلب مندوب جديد ← خالد يراجع اكتمال المستندات'], ['store_review', '🏪 طلب منشأة جديد ← نورة تراجع المستندات والنواقص'], ['complaint_triage', '🎧 شكوى جديدة ← سارة تصنّف وتحوّل لعمر'], ['finance_scan', '💰 كل 6 ساعات ← مريم تفحص الفروقات ويوسف يتحقق'], ['daily_report', '📋 نهاية اليوم (11:30 م بتوقيت الخرطوم) ← أحمد يجهّز التقرير']];
+    const RULES = [['courier_review', '🛵 طلب مندوب جديد ← خالد يراجع اكتمال المستندات'], ['store_review', '🏪 طلب منشأة جديد ← نورة تراجع المستندات والنواقص'], ['complaint_triage', '🎧 شكوى جديدة ← سارة تصنّف وتحوّل لعمر'], ['finance_scan', '💰 كل 6 ساعات ← مريم تفحص الفروقات ويوسف يتحقق'], ['daily_report', '📋 نهاية اليوم (11:30 م بتوقيت الخرطوم) ← أحمد يجهّز التقرير'], ['reg_fee_followup', '💳 منشأة لم تدفع رسوم التسجيل خلال يومين ← نورة تذكّرها (كل 3 أيام كحد أقصى)'], ['payments_followup', '⏳ إيصالات رسوم أو ترويج معلّقة أكثر من 6 ساعات ← مريم تنبّه الإدارة'], ['ads_followup', '📣 يومياً ← ليان تتابع الحملات وترسل نصائح للمتاجر، وكل اثنين تقرير أسبوعي للإعلانات']];
     mount(el, html`<div class="card"><h3>المحفّزات الآلية</h3><label class="row between" style="padding:.5rem 0;border-bottom:1px solid var(--gray-100)"><b>تشغيل المحفّزات الآلية</b><span class="switch"><input type="checkbox" data-k="automation" ${o.controls.automation ? 'checked' : ''}><span></span></span></label>
       ${RULES.map(([k, t]) => html`<label class="row between small" style="padding:.5rem 0;border-bottom:1px solid var(--gray-100)"><span>${t}</span><span class="switch"><input type="checkbox" data-rule="${k}" ${o.controls.rules[k] ? 'checked' : ''}><span></span></span></label>`)}
       <p class="tiny muted" style="margin-top:.5rem">كل حدث يُعالَج مرة واحدة فقط. التغيير يتطلب تأكيد هويتك.</p></div>`);

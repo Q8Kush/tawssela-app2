@@ -48,7 +48,7 @@ function employeeCard(key) {
   const e = employee(key);
   const s = liveState(key);
   const p = performance(key, 30);
-  return { key, name: e.name, title: e.title, dept: e.dept, avatar: e.avatar, color: e.color, scope: e.scope, status: e.status, state: s.status, stateAr: STATE_AR[s.status],
+  return { key, name: e.name, title: e.title, dept: e.dept, avatar: e.avatar, color: e.color, scope: e.scope, duties: e.duties || [], status: e.status, state: s.status, stateAr: STATE_AR[s.status],
     currentTask: s.currentTask, lastActivityAt: e.lastActivityAt, tools: e.allowed.map(toolInfo), readOnly: !!e.readOnly, performance: p,
     pending: p.tasks.open, completed: p.tasks.completed };
 }
@@ -293,7 +293,7 @@ export function registerAi(r) {
   r.get('/api/ai/controls', owner, () => ({ controls: controls(), llm: llmUsage() }));
   r.put('/api/ai/controls', owner, requireFreshAuth, asHttp(({ user, body }) => {
     const b = parse({ readOnly: v.bool({ optional: true }), writesSuspended: v.bool({ optional: true }), financeSuspended: v.bool({ optional: true }), automation: v.bool({ optional: true }),
-      rules: v.obj({ courier_review: v.bool({ optional: true }), store_review: v.bool({ optional: true }), complaint_triage: v.bool({ optional: true }), finance_scan: v.bool({ optional: true }), daily_report: v.bool({ optional: true }) }, { optional: true }) }, body);
+      rules: v.obj({ courier_review: v.bool({ optional: true }), store_review: v.bool({ optional: true }), complaint_triage: v.bool({ optional: true }), finance_scan: v.bool({ optional: true }), daily_report: v.bool({ optional: true }), reg_fee_followup: v.bool({ optional: true }), payments_followup: v.bool({ optional: true }), ads_followup: v.bool({ optional: true }) }, { optional: true }) }, body);
     const patch = Object.fromEntries(Object.entries(b).filter(([, x]) => x !== null && x !== undefined));
     if (patch.rules) patch.rules = Object.fromEntries(Object.entries(patch.rules).filter(([, x]) => x !== null && x !== undefined));
     return { controls: setControls(patch, user) };

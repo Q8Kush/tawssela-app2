@@ -227,7 +227,7 @@ export const TOOLS = {
       const lowCtr = rows.filter((a) => a.status === 'active' && a.impressions >= 200 && a.ctr < 1);
       return { from, to, summary: sm,
         settings: { paidEnabled: c.enabled, packagesPerWeek: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors },
-        campaigns: rows.map((a) => ({ id: a.id, store: a.storeName, kind: a.kindAr, detail: a.packageAr || a.placementAr || `${a.pct}% عن طلبات الإعلان`, status: a.statusAr, starts: a.startsAt, ends: a.endsAt, price: a.price,
+        campaigns: rows.map((a) => ({ id: a.id, storeId: a.storeId, store: a.storeName, kind: a.kindAr, detail: a.packageAr || a.placementAr || `${a.pct}% عن طلبات الإعلان`, status: a.statusAr, starts: a.startsAt, ends: a.endsAt, price: a.price,
           views: a.impressions, taps: a.clicks, ctr: a.ctr, orders: a.orders, ordersValue: a.ordersValue, fees: a.fees })),
         awaitingConfirmation: rows.filter((a) => a.status === 'submitted').length, lowCtr: lowCtr.map((a) => a.storeName),
         rule: 'تأكيد دفع الحملات ورفضها والتفعيل المجاني والأسعار قرار الإدارة/المدير العام. الموظف الإلكتروني يقرأ ويقترح فقط.' };
@@ -310,6 +310,48 @@ export const TOOLS = {
       if (!list.length) return { sent: false, reason: 'nothing_missing' };
       notify(s.owner_id, 'طلب انضمام متجرك يحتاج استكمال', `مستندات ناقصة أو غير مقبولة: ${list.length} — راجع صفحة المستندات في التطبيق.`, '#/');
       return { sent: true, to: 'store', missing: d.missing, invalid: d.invalid };
+    },
+  },
+  'notify.reg_fee_reminder': {
+    level: 1, write: true, ar: 'تذكير منشأة برسوم التسجيل', shape: { storeId: v.int({ min: 1 }) },
+    // Fixed template from verified data; at most one reminder per store every 3 days.
+    run: ({ storeId }) => {
+      const s = q.get('SELECT * FROM stores WHERE id = ?', storeId);
+      if (!s || s.approval_status !== 'pending' || !['pending_payment', 'rejected'].includes(s.reg_fee_status)) return { sent: false, reason: 'not_due' };
+      if (q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE 'تذكير: رسوم تسجيل%' AND julianday('now') - julianday(created_at) < 3", s.owner_id)) return { sent: false, reason: 'reminded_recently' };
+      const amount = Number(s.reg_fee_amount || 0).toLocaleString('en-US');
+      notify(s.owner_id, 'تذكير: رسوم تسجيل منشأتك', s.reg_fee_status === 'rejected' ? `إيصال الرسوم السابق مرفوض — ارفع إيصالاً صحيحاً بمبلغ ${amount} ج.س من صفحة «المستندات والتراخيص» لإكمال الاعتماد.` : `لإكمال اعتماد منشأتك حوّل ${amount} ج.س لحساب توصيلة وارفع الإيصال من صفحة «المستندات والتراخيص»، أو استخدم كود تسجيل إن كان لديك.`, '#/documents');
+      return { sent: true, storeId, amount: s.reg_fee_amount, status: s.reg_fee_status };
+    },
+  },
+  'notify.ad_tip': {
+    level: 1, write: true, ar: 'نصيحة ترويج لمتجر', shape: { storeId: v.int({ min: 1 }), tip: v.oneOf(['low_ctr', 'try_performance', 'renew']) },
+    // Fixed, helpful templates only (no prices promised, no free text); at most one tip per store per week.
+    run: ({ storeId, tip }) => {
+      const s = q.get("SELECT * FROM stores WHERE id = ? AND approval_status = 'approved'", storeId);
+      if (!s) return { sent: false, reason: 'store_not_found' };
+      if (q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE '💡 نصيحة ترويج%' AND julianday('now') - julianday(created_at) < 7", s.owner_id)) return { sent: false, reason: 'tipped_recently' };
+      const T = {
+        low_ctr: 'إعلانك ظاهر للعملاء لكن الضغطات قليلة — جرّب عنواناً فيه عرض واضح (مثل خصم أو توصيل مجاني) أو صورة غلاف أوضح.',
+        try_performance: 'جرّب «ادفع على النتيجة»: ظهور مجاني في «مقترح لك» وتدفع فقط عن الطلبات التي تأتي من الإعلان.',
+        renew: 'حملتك حققت طلبات جيدة — جدّدها من «روّج متجرك» عشان تحافظ على مكانك.',
+      };
+      notify(s.owner_id, '💡 نصيحة ترويج من توصيلة', T[tip], '#/promote');
+      return { sent: true, storeId, tip };
+    },
+  },
+  'alert.pending_payments': {
+    level: 1, write: true, ar: 'تنبيه الإدارة بمدفوعات معلّقة', shape: {},
+    // Tells staff who can confirm them that registration-fee receipts / promotion payments are waiting (once every 6 hours).
+    run: () => {
+      const fees = q.get("SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status = 'submitted' AND (julianday('now') - julianday(reg_fee_submitted_at)) * 24 > 6").n;
+      const adsN = q.get("SELECT COUNT(*) AS n FROM ad_campaigns WHERE status = 'submitted' AND kind <> 'performance' AND (julianday('now') - julianday(submitted_at)) * 24 > 6").n;
+      if (!fees && !adsN) return { sent: false, reason: 'nothing_waiting' };
+      if (q.get("SELECT 1 FROM notifications WHERE title LIKE '⏳ مدفوعات بانتظار التأكيد%' AND (julianday('now') - julianday(created_at)) * 24 < 6")) return { sent: false, reason: 'alerted_recently', fees, ads: adsN };
+      const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission IN ('merchants.approve','content.manage'))))`);
+      const parts = [fees ? `${fees} إيصال رسوم تسجيل` : '', adsN ? `${adsN} طلب ترويج` : ''].filter(Boolean).join(' و');
+      for (const u of staff) notify(u.id, '⏳ مدفوعات بانتظار التأكيد', `${parts} بانتظار المطابقة مع حساب توصيلة منذ أكثر من 6 ساعات.`, fees ? '#/reg-fees' : '#/ads');
+      return { sent: true, fees, ads: adsN, staff: staff.length };
     },
   },
 

@@ -17,7 +17,7 @@ const DEFAULT_CONTROLS = {
   writesSuspended: false, // block every write tool
   financeSuspended: false, // block finance-related tools and money-bearing proposals
   automation: false, // event-driven tasks
-  rules: { courier_review: true, store_review: true, complaint_triage: true, finance_scan: true, daily_report: true },
+  rules: { courier_review: true, store_review: true, complaint_triage: true, finance_scan: true, daily_report: true, reg_fee_followup: true, payments_followup: true, ads_followup: true },
 };
 export function controls() {
   const c = getSetting('ai_controls', null);
@@ -32,6 +32,20 @@ export function setControls(patch, actor) {
   return next;
 }
 
+/**
+ * Owner decision (Nov 2026): leave monitoring mode so the team works — event automation on; routine actions
+ * (fixed-template notices, triage) run within each employee's tools; every sensitive decision is still only a
+ * proposal the owner approves. Applied once; the owner can switch monitoring back on from «صحة النظام والطوارئ».
+ */
+export function applyGoLive() {
+  if (getSetting('ai_go_live_v1', false)) return false;
+  const next = { ...controls(), readOnly: false, automation: true };
+  setSetting('ai_controls', next);
+  setSetting('ai_go_live_v1', true);
+  q.run("INSERT INTO audit_logs(actor_id, actor_name, action, entity, entity_id, details) VALUES (NULL, 'النظام', 'ai.controls_changed', 'ai', NULL, ?)", JSON.stringify({ readOnly: false, automation: true, reason: 'طلب المدير العام: إيقاف وضع المراقبة وتشغيل الفريق' }));
+  return true;
+}
+
 // ---------------- Employees ----------------
 export function ensureEmployees() {
   for (const key of EMPLOYEE_KEYS) {
@@ -39,7 +53,8 @@ export function ensureEmployees() {
   }
   // One-time grant of tools added after an employee already existed (the owner can still remove them afterwards).
   const GRANTS = { reg_fee_tools_v1: { ahmed: ['stores.reg_fees', 'regcoupons.list'], noura: ['stores.reg_fees', 'regcoupons.list'], maryam: ['stores.reg_fees', 'regcoupons.list'], youssef: ['stores.reg_fees'], lian: ['regcoupons.list'] },
-    ads_tools_v1: { ahmed: ['ads.overview'], maryam: ['ads.overview'], lian: ['ads.overview'], youssef: ['ads.overview'] } };
+    ads_tools_v1: { ahmed: ['ads.overview'], maryam: ['ads.overview'], lian: ['ads.overview'], youssef: ['ads.overview'] },
+    roles_v2: { noura: ['notify.reg_fee_reminder'], maryam: ['alert.pending_payments'], lian: ['notify.ad_tip'] } };
   for (const [flag, grant] of Object.entries(GRANTS)) {
     if (getSetting(`ai_grant_${flag}`, false)) continue;
     for (const [key, add] of Object.entries(grant)) {

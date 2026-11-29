@@ -203,3 +203,33 @@ test('AI employees read promotions: ads.overview, finance summary, Lian report, 
   assert.ok(disc.ok && disc.data.issues.some((i) => i.type === 'ad_fee_mismatch'), JSON.stringify(disc).slice(0, 600));
   q.run('UPDATE orders SET ad_fee = ? WHERE id = ?', ord.ad_fee, ord.id);
 });
+
+test('go-live: monitoring off, automation creates role tasks; reminders, payment alerts and ad tips are sent once', async () => {
+  const E = await import('../server/ai/engine.js');
+  const W = await import('../server/ai/worker.js');
+  assert.equal(E.controls().readOnly, true, 'safe default before go-live');
+  assert.equal(E.applyGoLive(), true);
+  assert.equal(E.applyGoLive(), false, 'only once');
+  assert.deepEqual([E.controls().readOnly, E.controls().automation], [false, true]);
+  for (const [k, t] of [['noura', 'notify.reg_fee_reminder'], ['maryam', 'alert.pending_payments'], ['lian', 'notify.ad_tip']]) assert.ok(E.employee(k).allowed.includes(t), `${k} ${t}`);
+  // a pending store that has not paid its registration fee for 3 days
+  const st = q.get("SELECT * FROM stores WHERE approval_status = 'approved' AND id NOT IN (?, ?) ORDER BY id DESC LIMIT 1", burger.id, pizza.id);
+  q.run("UPDATE stores SET approval_status = 'pending', reg_fee_status = 'pending_payment', reg_fee_amount = 20000, created_at = datetime('now','-3 days') WHERE id = ?", st.id);
+  // a promotion payment waiting 8 hours
+  const pend = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: ads.addDays(ads.today(), 50), ...pay } }))).campaign;
+  q.run("UPDATE ad_campaigns SET submitted_at = datetime('now','-8 hours') WHERE id = ?", pend.id);
+  // a live campaign with weak click-through
+  const live = q.get("SELECT id, store_id FROM ad_campaigns WHERE status = 'active' AND kind <> 'performance' LIMIT 1");
+  q.run('UPDATE ad_campaigns SET impressions = 500, clicks = 2 WHERE id = ?', live.id);
+  q.run("DELETE FROM notifications WHERE title LIKE '💡 نصيحة ترويج%' OR title LIKE '⏳ مدفوعات%' OR title LIKE 'تذكير: رسوم تسجيل%'");
+  assert.ok(W.scanEvents() >= 3);
+  for (let i = 0; i < 10; i++) W.tick(20);
+  const owner = (id) => q.get('SELECT owner_id FROM stores WHERE id = ?', id).owner_id;
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE 'تذكير: رسوم تسجيل%'", owner(st.id)).n, 1, 'fee reminder');
+  assert.ok(q.get("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE '⏳ مدفوعات بانتظار التأكيد%'").n >= 1, 'payment alert to staff');
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE '💡 نصيحة ترويج%'", owner(live.store_id)).n, 1, 'ad tip');
+  // running again does not repeat
+  W.scanEvents(); for (let i = 0; i < 5; i++) W.tick(20);
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE 'تذكير: رسوم تسجيل%'", owner(st.id)).n, 1);
+  assert.equal(E.executeTool('noura', 'notify.reg_fee_reminder', { storeId: st.id }).data.reason, 'reminded_recently');
+});

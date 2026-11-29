@@ -5,7 +5,7 @@ import { notify } from '../lib/events.js';
 import { EMPLOYEES, LIMITS } from './employees.js';
 import { PLAYBOOKS } from './playbooks.js';
 import { AHMED_PLAYBOOKS } from './ahmed.js';
-import { executeTool, createTask, getTask, setTaskStatus, postMessage, controls, ensureEmployees } from './engine.js';
+import { applyGoLive, executeTool, createTask, getTask, setTaskStatus, postMessage, controls, ensureEmployees } from './engine.js';
 import * as meetingsMod from './meetings.js';
 
 export const ALL_PLAYBOOKS = { ...PLAYBOOKS, ...AHMED_PLAYBOOKS };
@@ -190,6 +190,21 @@ export function scanEvents() {
     const hour = new Date().toISOString().slice(0, 13);
     if (trigger(`finance.scan:${hour.slice(0, 10)}:${Math.floor(Number(hour.slice(11)) / 6)}`, 'maryam.discrepancy_scan', { title: 'فحص الفروقات المالية الدوري', assignee: 'maryam', refs: { days: 7 } })) n++;
   }
+  // Registration fees: remind stores that registered 2+ days ago and have not paid (Noura; every 3 days at most).
+  if (c.rules.reg_fee_followup) for (const r of q.all("SELECT id FROM stores WHERE approval_status = 'pending' AND reg_fee_status IN ('pending_payment','rejected') AND julianday('now') - julianday(created_at) > 2 ORDER BY id LIMIT 20")) {
+    if (trigger(`regfee.remind:${r.id}:${Math.floor(Date.now() / (3 * 864e5))}`, 'noura.reg_fee_reminder', { title: `تذكير رسوم تسجيل المنشأة #${r.id}`, assignee: 'noura', refs: { storeId: r.id } })) n++;
+  }
+  // Payments waiting for staff confirmation (registration-fee receipts, promotion payments): Maryam alerts every 6 hours.
+  if (c.rules.payments_followup && !c.financeSuspended) {
+    const waiting = q.get("SELECT (SELECT COUNT(*) FROM stores WHERE reg_fee_status = 'submitted') + (SELECT COUNT(*) FROM ad_campaigns WHERE status = 'submitted' AND kind <> 'performance') AS n").n;
+    if (waiting && trigger(`payments.followup:${Math.floor(Date.now() / (6 * 3600e3))}`, 'maryam.payments_followup', { title: 'متابعة المدفوعات بانتظار التأكيد', assignee: 'maryam', refs: {} })) n++;
+  }
+  // Promotions: daily follow-up (tips to stores) and a weekly report to the owner on Mondays (Lian).
+  if (c.rules.ads_followup) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (q.get("SELECT 1 FROM ad_campaigns WHERE status IN ('active','expired') LIMIT 1") && trigger(`ads.followup:${day}`, 'lian.ads_followup', { title: 'متابعة حملات الترويج', assignee: 'lian', refs: {} })) n++;
+    if (new Date().getUTCDay() === 1 && q.get('SELECT 1 FROM ad_campaigns LIMIT 1') && trigger(`ads.weekly:${day}`, 'lian.ads_report', { title: 'التقرير الأسبوعي للإعلانات والتميز', assignee: 'lian', refs: { days: 7 } })) n++;
+  }
   if (c.rules.daily_report) {
     // End of the business day in Sudan (UTC+2): 21:30 UTC = 23:30 Khartoum.
     const d = new Date();
@@ -213,6 +228,7 @@ export function pruneAiLogs(days = 90) {
 let timer = null, scanTimer = null;
 export function startAiWorker() {
   ensureEmployees();
+  if (process.env.NODE_ENV !== 'test' && applyGoLive()) console.log('[ai] monitoring mode off — team running (owner decision)');
   if (timer) return;
   timer = setInterval(() => { try { tick(); } catch (e) { console.error('[ai] tick', e.message); } }, 5_000);
   scanTimer = setInterval(() => { try { scanEvents(); pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 60_000);
