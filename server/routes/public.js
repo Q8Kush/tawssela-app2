@@ -38,7 +38,7 @@ export function registerPublic(r) {
   r.get('/api/meta', () => ({
     verticals: VERTICALS,
     cities: q.all('SELECT id, slug, name_ar, name_en, lat, lng, active, min_order FROM cities ORDER BY sort'),
-    serviceFee: getSetting('service_fee', 500),
+    serviceFee: getSetting('service_fee', 0),
     demo: getSetting('demo_mode', false),
     currency: 'ج.س',
     support: getSetting('support_phone', '0912345678'),

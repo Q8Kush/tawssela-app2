@@ -7,11 +7,13 @@ import { v } from '../lib/validate.js';
 import { notify } from '../lib/events.js';
 import { REQUIRED_DOCS } from '../routes/auth.js';
 import { splitDelivery } from '../lib/ledger.js';
+import { regFeeConfig, listCoupons, FEE_STATUS_AR, FEE_CLEARED } from '../lib/regfee.js';
 
 export const maskPhone = (p) => (p ? `•••${String(p).slice(-4)}` : null);
 const sqlDate = (d) => d.toISOString().slice(0, 10);
 const daysAgo = (n) => sqlDate(new Date(Date.now() - n * 86400e3));
 const LATE_MIN = () => Number(getSetting('sla_minutes', 45));
+export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لتوصيلة؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لتوصيلة من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني).';
 const COMPLAINT_STATUS_AR = { open: 'مفتوحة', investigating: 'قيد التحقيق', waiting_info: 'بانتظار معلومات', resolved: 'محلولة', rejected: 'مرفوضة' };
 export const CATEGORY_AR = { late: 'تأخير', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة', payment: 'الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
 
@@ -21,6 +23,12 @@ function courierDocs(c) {
   const missing = Object.entries(need).filter(([k]) => !c[k]).map(([, ar]) => ar);
   if (c.vehicle_type !== 'bicycle' && !String(c.plate || '').trim()) missing.push('رقم اللوحة');
   return { missing, complete: missing.length === 0 };
+}
+/** Registration-fee state of a store (no receipt file, only facts). A store can be approved only when feeCleared. */
+function regFeeOf(s) {
+  return { regFee: { status: s.reg_fee_status, statusAr: FEE_STATUS_AR[s.reg_fee_status] || s.reg_fee_status, amount: s.reg_fee_amount ?? 0, base: s.reg_fee_base ?? 0,
+    coupon: s.reg_coupon || null, ref: s.reg_fee_ref || null, submittedAt: s.reg_fee_submitted_at || null, rejectNote: s.reg_fee_status === 'rejected' ? s.reg_fee_note : null },
+  feeCleared: FEE_CLEARED.includes(s.reg_fee_status) };
 }
 function storeDocs(s) {
   const docs = q.all('SELECT doc_type, verify_status FROM store_documents WHERE store_id = ?', s.id);
@@ -90,7 +98,7 @@ export const TOOLS = {
   'stores.pending': {
     level: 1, ar: 'طلبات انضمام المنشآت', shape: {},
     run: () => ({
-      stores: q.all("SELECT * FROM stores WHERE approval_status = 'pending' ORDER BY id LIMIT 50").map((s) => ({ storeId: s.id, name: s.name, vertical: s.vertical, cityId: s.city_id, since: s.created_at, ...storeDocs(s) })),
+      stores: q.all("SELECT * FROM stores WHERE approval_status = 'pending' ORDER BY id LIMIT 50").map((s) => ({ storeId: s.id, name: s.name, vertical: s.vertical, cityId: s.city_id, since: s.created_at, ...storeDocs(s), ...regFeeOf(s) })),
     }),
   },
   'stores.application': {
@@ -100,8 +108,8 @@ export const TOOLS = {
       if (!s) return { found: false };
       const info = [];
       if (!String(s.address || '').trim()) info.push('العنوان');
-      if (!String(s.payment_info || '').trim()) info.push('بيانات استلام الدفع');
-      return { found: true, storeId, name: s.name, vertical: s.vertical, status: s.approval_status, cityId: s.city_id, owner: s.owner_name, ownerPhone: maskPhone(s.owner_phone), phoneVerified: !!s.phone_verified_at, missingInfo: info, ...storeDocs(s) };
+      if (!String(s.payment_info || '').trim() && !String(s.bank_account_no || '').trim()) info.push('بيانات استلام الدفع (حساب المتجر البنكي)');
+      return { found: true, storeId, name: s.name, vertical: s.vertical, status: s.approval_status, cityId: s.city_id, owner: s.owner_name, ownerPhone: maskPhone(s.owner_phone), phoneVerified: !!s.phone_verified_at, missingInfo: info, ...storeDocs(s), ...regFeeOf(s) };
     },
   },
   'complaints.list': {
@@ -154,7 +162,11 @@ export const TOOLS = {
         FROM orders WHERE status = 'DELIVERED' AND date(delivered_at) BETWEEN ? AND ?`, from, to);
       const st = q.get(`SELECT COUNT(*) AS open, COALESCE(SUM(closing_balance - verified_paid),0) AS outstanding FROM statements WHERE status IN ('pending_review','awaiting_confirmation','approved','partially_settled','disputed')`);
       const courierBalances = q.get("SELECT COALESCE(SUM(-amount),0) AS owed FROM ledger_lines WHERE account = 'COURIER_PAYABLE'")?.owed ?? null;
-      return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances };
+      const regFees = q.get(`SELECT COALESCE(SUM(reg_fee_amount),0) AS collected, COUNT(*) AS paidStores FROM stores WHERE reg_fee_status = 'paid' AND date(reg_fee_verified_at) BETWEEN ? AND ?`, from, to);
+      const regPending = q.get("SELECT SUM(reg_fee_status = 'submitted') AS awaitingConfirmation, SUM(reg_fee_status = 'pending_payment') AS awaitingPayment FROM stores");
+      return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances,
+        registrationFees: { currentFee: regFeeConfig().fee, collectedInPeriod: regFees.collected, paidStoresInPeriod: regFees.paidStores, awaitingConfirmation: regPending.awaitingConfirmation || 0, awaitingPayment: regPending.awaitingPayment || 0 },
+        model: MODEL_AR };
     },
   },
   'finance.discrepancies': {
@@ -171,7 +183,33 @@ export const TOOLS = {
         if (o.courier_share + o.platform_delivery_share !== o.courier_fee || Math.abs(o.courier_share - s.courier) > 1) issues.push({ type: 'split_mismatch', orderId: o.id, code: o.code, ar: `تقسيم رسوم التوصيل لا يطابق ${pct}/${100 - pct}`, recorded: { courier: o.courier_share, platform: o.platform_delivery_share }, expected: s });
       }
       for (const o of q.all("SELECT id, code, total, subtotal, delivery_fee, service_fee, discount, tip FROM orders WHERE date(created_at) >= ? AND total <> subtotal + delivery_fee + service_fee - discount + tip", from)) issues.push({ type: 'total_mismatch', orderId: o.id, code: o.code, ar: 'إجمالي الطلب لا يساوي مجموع مكوناته' });
+      for (const o of q.all("SELECT id, code, commission_amount, service_fee FROM orders WHERE date(created_at) >= ? AND (commission_amount > 0 OR service_fee > 0) AND status NOT IN ('CANCELLED','REJECTED')", from)) issues.push({ type: 'model_fee_charged', orderId: o.id, code: o.code, ar: 'طلب عليه عمولة متجر أو رسوم خدمة رغم أن النموذج المعتمد = 0', commission: o.commission_amount, serviceFee: o.service_fee });
+      if (q.get('SELECT COUNT(*) AS n FROM cities WHERE commission_pct > 0').n) issues.push({ type: 'model_city_commission', ar: 'مدن عليها نسبة عمولة أكبر من صفر — النموذج المعتمد بدون عمولة' });
+      if (Number(getSetting('service_fee', 0)) > 0) issues.push({ type: 'model_service_fee', ar: 'رسوم الخدمة في الإعدادات أكبر من صفر — النموذج المعتمد بدون رسوم خدمة' });
+      for (const st0 of q.all("SELECT id, name FROM stores WHERE reg_fee_status = 'submitted' AND (julianday('now') - julianday(reg_fee_submitted_at)) * 24 > 24")) issues.push({ type: 'reg_fee_unconfirmed', storeId: st0.id, ar: `إيصال رسوم تسجيل «${st0.name}» بانتظار التأكيد أكثر من 24 ساعة` });
+      for (const r of q.all("SELECT reg_fee_ref, GROUP_CONCAT(name) AS names, COUNT(*) AS n FROM stores WHERE reg_fee_ref IS NOT NULL AND TRIM(reg_fee_ref) <> '' GROUP BY reg_fee_ref HAVING n > 1")) issues.push({ type: 'reg_fee_duplicate_ref', ar: `رقم عملية رسوم تسجيل مكرر في ${r.n} منشآت`, stores: r.names.split(',') });
+      for (const st0 of q.all("SELECT id, name FROM stores WHERE approval_status = 'approved' AND reg_fee_status IN ('pending_payment','submitted','rejected')")) issues.push({ type: 'approved_without_fee', storeId: st0.id, ar: `منشأة «${st0.name}» معتمدة ورسوم تسجيلها لم تُسدَّد` });
       return { from, days, courierSharePct: pct, count: issues.length, issues: issues.slice(0, 100) };
+    },
+  },
+  'stores.reg_fees': {
+    level: 1, ar: 'رسوم تسجيل المنشآت', finance: true, shape: { status: v.oneOf(['submitted', 'pending_payment', 'rejected', 'paid', 'waived', 'all'], { optional: true }) },
+    run: ({ status = 'submitted' }) => {
+      const c = regFeeConfig();
+      const rows = q.all(`SELECT * FROM stores WHERE ${status === 'all' ? "reg_fee_status <> 'not_required'" : 'reg_fee_status = ?'} ORDER BY reg_fee_submitted_at, id LIMIT 100`, ...(status === 'all' ? [] : [status]));
+      const counts = Object.fromEntries(q.all('SELECT reg_fee_status AS s, COUNT(*) AS n FROM stores GROUP BY reg_fee_status').map((x) => [x.s, x.n]));
+      const collected = q.get("SELECT COALESCE(SUM(reg_fee_amount),0) AS total, COUNT(*) AS n FROM stores WHERE reg_fee_status = 'paid'");
+      return { status, currentFee: c.fee, bankConfigured: !!c.bank, counts, collected,
+        stores: rows.map((s) => ({ storeId: s.id, name: s.name, approval: s.approval_status, hoursWaiting: s.reg_fee_submitted_at ? Math.round((Date.now() - Date.parse(`${s.reg_fee_submitted_at.replace(' ', 'T')}Z`)) / 36e5) : null, ...regFeeOf(s) })),
+        rule: 'تأكيد أو رفض الإيصال يتم من الإدارة بعد مطابقة رقم العملية والمبلغ مع حساب توصيلة. الموظف الإلكتروني لا يؤكد الدفع.' };
+    },
+  },
+  'regcoupons.list': {
+    level: 1, ar: 'أكواد التسجيل', shape: {},
+    run: () => {
+      const cs = listCoupons();
+      return { currentFee: regFeeConfig().fee, coupons: cs.map((k) => ({ code: k.code, discountPct: k.discount_pct, startsAt: k.starts_at, endsAt: k.ends_at, used: k.used_count, maxUses: k.max_uses, active: !!k.active, validNow: !k.problem, problem: k.problem, note: k.note })),
+        validNow: cs.filter((k) => !k.problem).length, rule: 'إنشاء الأكواد وتمديدها وإيقافها للمدير العام فقط من صفحة «رسوم التسجيل والأكواد».' };
     },
   },
   'promos.list': {

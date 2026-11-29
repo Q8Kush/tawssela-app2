@@ -37,6 +37,18 @@ export function ensureEmployees() {
   for (const key of EMPLOYEE_KEYS) {
     q.run('INSERT OR IGNORE INTO ai_employees(key, tools) VALUES (?, ?)', key, JSON.stringify(EMPLOYEES[key].tools));
   }
+  // One-time grant of tools added after an employee already existed (the owner can still remove them afterwards).
+  const GRANTS = { reg_fee_tools_v1: { ahmed: ['stores.reg_fees', 'regcoupons.list'], noura: ['stores.reg_fees', 'regcoupons.list'], maryam: ['stores.reg_fees', 'regcoupons.list'], youssef: ['stores.reg_fees'], lian: ['regcoupons.list'] } };
+  for (const [flag, grant] of Object.entries(GRANTS)) {
+    if (getSetting(`ai_grant_${flag}`, false)) continue;
+    for (const [key, add] of Object.entries(grant)) {
+      const row = q.get('SELECT tools FROM ai_employees WHERE key = ?', key);
+      if (!row) continue;
+      const cur = JSON.parse(row.tools || '[]');
+      q.run('UPDATE ai_employees SET tools = ? WHERE key = ?', JSON.stringify([...new Set([...cur, ...add.filter((t) => TOOLS[t])])]), key);
+    }
+    setSetting(`ai_grant_${flag}`, true);
+  }
 }
 export function employee(key) {
   const def = EMPLOYEES[key];

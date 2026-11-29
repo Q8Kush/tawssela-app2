@@ -24,7 +24,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 const NAV = [
   ['الرئيسية', [['overview', '📊', 'نظرة عامة', null], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
     ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
@@ -113,8 +113,9 @@ async function pageOverview({ query }) {
       <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
       <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
     </div>
-    ${st.badges.merchants || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
+    ${st.badges.merchants || st.badges.regFees || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
       ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
+      ${st.badges.regFees && can('merchants.view') ? html`<a class="alert warn" href="#/reg-fees">💳 <b class="num">${st.badges.regFees}</b> إيصال رسوم تسجيل بانتظار التأكيد ←</a>` : ''}
       ${st.badges.couriers && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=pending">🛵 <b class="num">${st.badges.couriers}</b> مندوب بانتظار الاعتماد ←</a>` : ''}
       ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
@@ -167,13 +168,90 @@ async function pageMerchants({ query }) {
     <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/merchants?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
     <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف…" value="${query.q || ''}">
       <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المالك</th><th>المدينة</th><th>المستندات</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المالك</th><th>المدينة</th><th>المستندات</th><th>رسوم التسجيل</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
       ${d.merchants.length ? d.merchants.map((s) => html`<tr class="click" data-act="open" data-id="${s.id}"><td><div class="row">${logo(s.logo)}<style>td .logo{width:38px;height:38px;border-radius:10px}</style><b>${s.name}</b></div></td><td>${VERTICAL_AR[s.vertical]}</td>
         <td>${s.owner_name}<div class="tiny muted num">${s.owner_phone}</div></td><td>${s.city_name}</td><td><span class="badge ${s.docs_verified === s.docs_count && s.docs_count ? 'green' : 'amber'}"><span class="num">${s.docs_verified}/${s.docs_count}</span> موثّق</span></td>
-        <td>${approvalBadge(s.approval_status)}</td><td class="small muted">${fmtDay(s.created_at)}</td></tr>`) : html`<tr><td colspan="7"><div class="empty">لا يوجد تجار في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+        <td>${feeBadge(s.reg_fee_status)}</td><td>${approvalBadge(s.approval_status)}</td><td class="small muted">${fmtDay(s.created_at)}</td></tr>`) : html`<tr><td colspan="8"><div class="empty">لا يوجد تجار في هذا القسم</div></td></tr>`}</tbody></table></div>`);
   wireFilters(c, '#/merchants', { status });
   bind(c, { open: (el) => merchantDrawer(Number(el.dataset.id)) });
   if (query.open) merchantDrawer(Number(query.open));
+}
+
+const FEE_AR = { not_required: 'بدون رسوم', waived: 'معفاة', pending_payment: 'بانتظار الدفع', submitted: 'إيصال بانتظار التأكيد', paid: 'مدفوعة', rejected: 'الإيصال مرفوض' };
+const FEE_CLS = { not_required: '', waived: 'green', paid: 'green', pending_payment: 'amber', submitted: 'orange', rejected: 'red' };
+const feeBadge = (k) => html`<span class="badge ${FEE_CLS[k] || ''}">${FEE_AR[k] || k || '—'}</span>`;
+
+// ---------------- Registration fee + coupons ----------------
+async function pageRegFees() {
+  const c = shell('reg-fees', 'رسوم تسجيل المنشآت وأكواد التسجيل', isGM() ? html`<button class="btn btn-primary" id="addc">+ كود تسجيل جديد</button>` : '');
+  if (!can('merchants.view')) return denied(c);
+  const [cfg, { coupons }, sub] = await Promise.all([api.get('/api/admin/reg-fee'), api.get('/api/admin/reg-coupons'), api.get('/api/admin/merchants?fee=submitted')]);
+  const cnt = Object.fromEntries(cfg.counts.map((x) => [x.status, x.n]));
+  const gm = isGM();
+  mount(c, html`
+    <div class="alert info small">💡 <b>نموذج الأرباح المعتمد:</b> المتجر يستلم قيمة الأصناف كاملة · رسوم التوصيل: <b>40%</b> للمندوب و<b>60%</b> لتوصيلة · لا عمولة على المتجر ولا رسوم خدمة على العميل.
+      <br>مثال: طلب 75,000 + توصيل 25,000 = 100,000 ← المتجر 75,000 · المندوب 10,000 · توصيلة 15,000.</div>
+    <div class="grid grid-4 stack-sm" style="margin-top:1rem">
+      <div class="card kpi"><div class="small muted">رسوم التسجيل الحالية</div><b>${cfg.fee ? money(cfg.fee) : 'مجاني'}</b></div>
+      <div class="card kpi"><div class="small muted">إيصالات بانتظار التأكيد</div><b class="num">${cnt.submitted || 0}</b></div>
+      <div class="card kpi"><div class="small muted">بانتظار الدفع</div><b class="num">${cnt.pending_payment || 0}</b></div>
+      <div class="card kpi"><div class="small muted">المحصَّل من الرسوم</div><b>${money(cfg.collected.total)}</b><div class="tiny muted"><span class="num">${cfg.collected.n}</span> منشأة</div></div></div>
+
+    <h3 style="margin:1.2rem 0 .6rem">⏳ إيصالات بانتظار التأكيد</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>المالك</th><th>المبلغ</th><th>رقم العملية</th><th>المدينة</th><th></th></tr></thead><tbody>
+      ${sub.merchants.length ? sub.merchants.map((s) => html`<tr><td><b>${s.name}</b></td><td>${s.owner_name}<div class="tiny muted num">${s.owner_phone}</div></td><td>${money(s.reg_fee_amount)}</td><td class="num" dir="ltr">${s.reg_fee_ref || '—'}</td><td>${s.city_name}</td>
+        <td><button class="btn btn-sm btn-primary" data-act="open" data-id="${s.id}">مراجعة الإيصال</button></td></tr>`) : html`<tr><td colspan="6"><div class="empty">لا توجد إيصالات بانتظار التأكيد</div></td></tr>`}</tbody></table></div>
+
+    <h3 style="margin:1.2rem 0 .6rem">⚙️ إعداد رسوم التسجيل ${gm ? '' : html`<span class="tiny muted">(للمدير العام فقط)</span>`}</h3>
+    <form id="ff" class="card grid grid-2" style="max-width:760px">
+      <div class="field"><label>مبلغ رسوم التسجيل (ج.س) — 0 = التسجيل مجاني</label><input class="input" type="number" min="0" name="fee" data-type="number" value="${cfg.fee}" ${gm ? '' : 'disabled'}></div>
+      <div class="field"><label>البنك</label><input class="input" name="bankName" maxlength="40" value="${cfg.bank?.name || 'بنكك'}" ${gm ? '' : 'disabled'}></div>
+      <div class="field"><label>رقم حساب توصيلة (تحوّل له المنشآت)</label><input class="input" name="accountNo" dir="ltr" maxlength="30" value="${cfg.bank?.accountNo || ''}" ${gm ? '' : 'disabled'}></div>
+      <div class="field"><label>اسم صاحب الحساب</label><input class="input" name="accountName" maxlength="80" value="${cfg.bank?.accountName || ''}" ${gm ? '' : 'disabled'}></div>
+      <p class="hint" style="grid-column:1/-1">يظهر المبلغ والحساب للمنشأة في نموذج التسجيل. المنشآت المسجلة قبل تفعيل الرسوم لا تُطالَب بها.</p>
+      ${gm ? html`<div style="grid-column:1/-1"><button class="btn btn-primary" id="fsave">حفظ رسوم التسجيل</button></div>` : ''}</form>
+
+    <h3 style="margin:1.2rem 0 .6rem">🎟️ أكواد التسجيل (مثل: شهر مجاني)</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الكود</th><th>الخصم</th><th>من</th><th>إلى</th><th>الاستخدام</th><th>الحالة</th><th>ملاحظة</th><th></th></tr></thead><tbody>
+      ${coupons.length ? coupons.map((k) => html`<tr><td><b class="num orange">${k.code}</b></td><td>${k.discount_pct === 100 ? html`<span class="badge green">مجاني 100%</span>` : html`<span class="num">${k.discount_pct}%</span>`}</td>
+        <td class="num small">${k.starts_at || '—'}</td><td class="num small">${k.ends_at || 'مفتوح'}</td><td class="num">${k.used_count}${k.max_uses ? ` / ${k.max_uses}` : ''}</td>
+        <td>${k.problem ? html`<span class="badge ${k.active ? 'amber' : ''}">${k.active ? k.problem.replace('كود التسجيل ', '') : 'موقوف'}</span>` : html`<span class="badge green">صالح الآن</span>`}</td><td class="small">${k.note || ''}</td>
+        <td>${gm ? html`<div class="row"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${k.id}">تعديل / تمديد</button><button class="btn btn-sm btn-ghost" data-act="toggle" data-id="${k.id}" data-on="${k.active ? 0 : 1}">${k.active ? '⏸ إيقاف' : '▶ تفعيل'}</button></div>` : ''}</td></tr>`)
+      : html`<tr><td colspan="8"><div class="empty">لا توجد أكواد بعد${gm ? ' — اضغط «+ كود تسجيل جديد» أعلى الصفحة' : ''}</div></td></tr>`}</tbody></table></div>`);
+  bind(c, {
+    open: (el) => merchantDrawer(Number(el.dataset.id)),
+    edit: (el) => couponForm(coupons.find((k) => k.id === Number(el.dataset.id))),
+    toggle: (el) => busy(el, async () => { await api.patch(`/api/admin/reg-coupons/${el.dataset.id}`, { active: el.dataset.on === '1' }); toast('تم', 'success'); router.run(); }),
+  });
+  $('#addc')?.addEventListener('click', () => couponForm());
+  $('#ff').addEventListener('submit', (e) => { e.preventDefault(); busy($('#fsave'), async () => { const b = formData($('#ff')); await api.put('/api/admin/reg-fee', { fee: Number(b.fee) || 0, bankName: b.bankName || '', accountNo: b.accountNo || '', accountName: b.accountName || '' }); toast('تم حفظ رسوم التسجيل', 'success'); router.run(); }); });
+}
+function couponForm(k = null) {
+  const today = new Date(Date.now() + 2 * 3600e3).toISOString().slice(0, 10);
+  const plus = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
+  const v = { code: '', discount_pct: 100, starts_at: today, ends_at: plus(30), max_uses: null, note: '', ...k };
+  const m = modal({
+    title: k ? `تعديل ${k.code}` : 'كود تسجيل جديد', wide: true,
+    body: html`<form id="cf" class="grid grid-2">
+      <div class="field"><label>الكود (حروف إنجليزية وأرقام)</label><input class="input" name="code" dir="ltr" required pattern="[A-Za-z0-9_\\-]{3,30}" value="${v.code}" ${k ? 'disabled' : ''} style="text-transform:uppercase" placeholder="FREE-MONTH"></div>
+      <div class="field"><label>نسبة الخصم من الرسوم %</label><input class="input" type="number" min="1" max="100" name="discountPct" data-type="number" value="${v.discount_pct}" required><span class="hint">100 = تسجيل مجاني</span></div>
+      <div class="field"><label>يبدأ من</label><input class="input" type="date" name="startsAt" value="${v.starts_at || ''}"></div>
+      <div class="field"><label>ينتهي في</label><input class="input" type="date" name="endsAt" id="cend" value="${v.ends_at || ''}"><div class="row wrap" style="margin-top:.3rem">${[[30, 'شهر'], [60, 'شهرين'], [90, '3 أشهر'], [180, '6 أشهر']].map(([d, t]) => html`<button type="button" class="btn btn-sm btn-ghost" data-days="${d}">${t}</button>`)}</div></div>
+      <div class="field"><label>أقصى عدد منشآت تستخدمه</label><input class="input" type="number" min="0" name="maxUses" data-type="number" value="${v.max_uses ?? ''}" placeholder="غير محدود"></div>
+      <div class="field"><label>ملاحظة داخلية</label><input class="input" name="note" maxlength="120" value="${v.note || ''}" placeholder="مثال: حملة الإطلاق"></div></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  m.el.querySelectorAll('[data-days]').forEach((b) => b.addEventListener('click', () => {
+    const start = m.el.querySelector('[name=startsAt]').value || today;
+    m.el.querySelector('#cend').value = new Date(Date.parse(start) + Number(b.dataset.days) * 864e5).toISOString().slice(0, 10);
+  }));
+  m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#cf'); if (!f.reportValidity()) return;
+    const b = formData(f);
+    const body = { discountPct: Number(b.discountPct), startsAt: b.startsAt || '', endsAt: b.endsAt || '', maxUses: b.maxUses ? Number(b.maxUses) : 0, note: b.note || '' };
+    if (k) await api.patch(`/api/admin/reg-coupons/${k.id}`, body); else await api.post('/api/admin/reg-coupons', { code: String(b.code).toUpperCase(), ...body });
+    m.close(); toast('تم حفظ الكود', 'success'); router.run();
+  }));
 }
 
 async function merchantDrawer(id) {
@@ -183,6 +261,8 @@ async function merchantDrawer(id) {
     const s = d.store;
     const canAct = can('merchants.approve');
     const allVerified = d.requiredDocs.every((t) => d.documents.some((x) => x.doc_type === t && x.verify_status === 'verified'));
+    const f = d.regFee;
+    const feeOk = !f || f.cleared;
     dr.setBody(html`
       <div class="card"><div class="row">${logo(s.logo)}<style>.drawer-panel .card .logo{width:56px;height:56px;border-radius:14px}</style><div class="grow"><h2>${s.name}</h2><div class="row wrap">${approvalBadge(s.approval_status)}<span class="badge">${VERTICAL_AR[s.vertical]}</span>${s.featured ? html`<span class="badge orange">مميز</span>` : ''}</div></div></div>
         ${s.rejection_reason ? html`<div class="alert danger small" style="margin-top:.6rem">السبب: ${s.rejection_reason}</div>` : ''}
@@ -191,6 +271,14 @@ async function merchantDrawer(id) {
           <dt>الموقع</dt><dd><a class="orange bold" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=17/${s.lat}/${s.lng}">📍 <span class="num">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span></a></dd>
           <dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? d.city.commission_pct}</span>% ${s.commission_pct === null ? html`<span class="tiny muted">(افتراضي المدينة)</span>` : html`<span class="tiny orange">(مخصصة)</span>`}</dd>
           <dt>الطلبات</dt><dd><span class="num">${d.stats.orders}</span> · ${money(d.stats.gmv)}</dd><dt>مستحقات التاجر</dt><dd>${money(d.payable)}</dd><dt>تاريخ التسجيل</dt><dd>${fmtDateTime(s.created_at)}</dd></dl></div>
+      ${f && f.status !== 'not_required' ? html`<h3 style="margin:1rem 0 .6rem">💳 رسوم التسجيل</h3><div class="card">
+        <div class="row between">${feeBadge(f.status)}<b>${money(f.amount || 0)}</b></div>
+        <dl class="kv" style="margin-top:.6rem">${f.base && f.amount < f.base ? html`<dt>الرسوم الأصلية</dt><dd>${money(f.base)}</dd>` : ''}${f.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${f.coupon}</span></dd>` : ''}
+          ${f.ref ? html`<dt>رقم العملية</dt><dd class="num" dir="ltr">${f.ref}</dd>` : ''}${f.submittedAt ? html`<dt>وقت الإرسال</dt><dd>${fmtDateTime(f.submittedAt)}</dd>` : ''}${f.verifiedAt ? html`<dt>وقت التأكيد</dt><dd>${fmtDateTime(f.verifiedAt)}</dd>` : ''}${f.note ? html`<dt>ملاحظة</dt><dd>${f.note}</dd>` : ''}</dl>
+        <div class="row wrap" style="margin-top:.6rem">${f.receipt ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${f.receipt}" data-mime="${/\.pdf$/i.test(f.receipt) ? 'application/pdf' : 'image/*'}">👁 عرض الإيصال</button>` : ''}
+          ${canAct && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="feeok">✓ تأكيد وصول الرسوم</button><button class="btn btn-sm btn-danger" data-act="feeno">✕ رفض الإيصال</button>` : ''}
+          ${isGM() && !f.cleared ? html`<button class="btn btn-sm btn-ghost" data-act="feewaive">🎁 إعفاء من الرسوم</button>` : ''}</div>
+        ${f.status === 'submitted' ? html`<p class="tiny muted" style="margin-top:.4rem">طابق رقم العملية والمبلغ مع كشف حساب توصيلة قبل التأكيد.</p>` : ''}</div>` : ''}
       <h3 style="margin:1rem 0 .6rem">📄 المستندات والتراخيص الحكومية</h3>
       <div class="col">${['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'].filter((t) => d.requiredDocs.includes(t) || d.documents.some((x) => x.doc_type === t)).map((t) => {
         const doc = d.documents.find((x) => x.doc_type === t);
@@ -210,12 +298,13 @@ async function merchantDrawer(id) {
         <label class="check"><input type="checkbox" name="featured" ${s.featured ? 'checked' : ''}> متجر مميز</label><label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني</label>
         <div style="grid-column:1/-1" class="row"><button class="btn btn-dark btn-sm" data-act="save" type="button">حفظ التعديلات</button>${can('content.view') ? html`<a class="btn btn-sm btn-outline" href="#/products?storeId=${s.id}">📦 القائمة والمنتجات</a>` : ''}</div></form>` : ''}`);
     dr.setFoot(canAct ? html`
-      ${['pending', 'rejected'].includes(s.approval_status) ? html`<button class="btn btn-primary" data-act="approve" ${allVerified ? '' : 'disabled title="تحقق من جميع المستندات المطلوبة أولاً"'}>✓ اعتماد ونشر المتجر</button>` : ''}
+      ${['pending', 'rejected'].includes(s.approval_status) ? html`<button class="btn btn-primary" data-act="approve" ${allVerified && feeOk ? '' : `disabled title="${!feeOk ? 'رسوم التسجيل لم تُسدَّد بعد' : 'تحقق من جميع المستندات المطلوبة أولاً'}"`}>✓ اعتماد ونشر المتجر</button>` : ''}
       ${s.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض الطلب</button>` : ''}
       ${s.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف المتجر</button>` : ''}
       ${s.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
       <button class="btn btn-ghost" data-act="resetpw" data-uid="${d.owner.id}" data-name="${d.owner.name}">🔑 كلمة مرور مؤقتة</button>
-      ${!allVerified && ['pending', 'rejected'].includes(s.approval_status) ? html`<span class="small muted">تحقق من جميع المستندات المطلوبة لتفعيل زر الاعتماد</span>` : ''}` : html`<span class="small muted">🔒 عرض فقط — لا تملك صلاحية الاعتماد</span>`);
+      ${!allVerified && ['pending', 'rejected'].includes(s.approval_status) ? html`<span class="small muted">تحقق من جميع المستندات المطلوبة لتفعيل زر الاعتماد</span>` : ''}
+      ${!feeOk && ['pending', 'rejected'].includes(s.approval_status) ? html`<span class="small muted">💳 لا يمكن الاعتماد قبل تأكيد رسوم التسجيل أو الإعفاء منها</span>` : ''}` : html`<span class="small muted">🔒 عرض فقط — لا تملك صلاحية الاعتماد</span>`);
   };
   await render();
   const act = (path, msg, body) => busy(null, async () => { await api.post(`/api/admin/merchants/${id}/${path}`, body); toast(msg, 'success'); await render(); refreshBadges(); router.run(); });
@@ -227,6 +316,9 @@ async function merchantDrawer(id) {
     reject: async () => { const reason = await confirmDialog({ title: 'رفض طلب الانضمام', message: 'السبب إلزامي وسيظهر للتاجر.', confirmText: 'رفض', danger: true, choices: ['مستندات غير واضحة', 'السجل التجاري منتهي', 'ترخيص الصيدلة غير موجود', 'بيانات غير مكتملة'], input: { label: 'سبب الرفض', required: true, min: 3 } }); if (reason) act('reject', 'تم رفض الطلب', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),
+    feeok: async () => { if (await confirmDialog({ title: 'تأكيد رسوم التسجيل', message: 'تأكدت أن المبلغ وصل لحساب توصيلة ورقم العملية مطابق؟', confirmText: 'نعم، وصل المبلغ' })) act('reg-fee', 'تم تأكيد الرسوم', { action: 'confirm' }); },
+    feeno: async () => { const note = await confirmDialog({ title: 'رفض إيصال الرسوم', message: 'السبب سيظهر للتاجر ليرفع إيصالاً صحيحاً.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب توصيلة', 'رقم العملية غير مطابق', 'الإيصال غير واضح', 'المبلغ أقل من المطلوب'], input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم رفض الإيصال', { action: 'reject', note }); },
+    feewaive: async () => { const note = await confirmDialog({ title: 'إعفاء من رسوم التسجيل', message: 'سيُعفى المتجر من الرسوم نهائياً.', confirmText: 'إعفاء', input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم الإعفاء', { action: 'waive', note }); },
     resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
     save: (el) => busy(el, async () => { const f = dr.el.querySelector('#mf'); if (!f.reportValidity()) return; const b = formData(f); await api.patch(`/api/admin/merchants/${id}`, { ...b, featured: !!b.featured, free_delivery: !!b.free_delivery, promo_text: b.promo_text || '', tags: b.tags || '' }); toast('تم الحفظ', 'success'); await render(); }),
   });
@@ -819,7 +911,7 @@ async function pageSettings() {
   const { settings: s } = await api.get('/api/admin/settings');
   const dis = can('content.manage') ? '' : 'disabled';
   mount(c, html`<form id="sf" class="card" style="max-width:640px">
-    <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}></div>
+    <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}><span class="hint">النموذج المعتمد: 0 — لا رسوم خدمة على العميل. ربح توصيلة من 60% من رسوم التوصيل.</span></div>
     <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
     <div class="field"><label>رقم الدعم الفني (يظهر في "نسيت كلمة المرور")</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
     <div class="field"><label>مهلة قبول الطلب من المتجر (دقيقة) — بعدها يُلغى تلقائياً</label><input class="input" type="number" min="0" max="120" name="merchant_accept_timeout_min" data-type="number" value="${s.merchant_accept_timeout_min}" ${dis}><span class="hint">0 = بدون إلغاء تلقائي</span></div>
@@ -828,7 +920,7 @@ async function pageSettings() {
     <div class="field"><label>أقصى عمر مقبول لموقع GPS المندوب (ثانية)</label><input class="input" type="number" min="30" max="3600" name="gps_max_age_sec" data-type="number" value="${s.gps_max_age_sec}" ${dis}></div>
     <div class="field"><label>نصيب المندوب من رسوم التوصيل % (المعتمد: 40% للمندوب / 60% لتوصيلة)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
-    <p class="hint">رسوم التوصيل والعمولة والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a>.</p>
+    <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
@@ -1251,7 +1343,7 @@ const aiOffice = createAiOffice({ api, shell, bind, router: { go: (h) => router.
 // ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
-  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/couriers', authed(pageCouriers)],
+  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],

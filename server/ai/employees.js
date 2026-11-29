@@ -5,7 +5,7 @@ export const EMPLOYEES = {
   ahmed: {
     name: 'أحمد', title: 'المدير التنفيذي', dept: 'الإدارة التنفيذية', avatar: '🧑🏾‍💼', color: '#E8590C',
     scope: 'يستلم أوامر المدير العام، يقسّمها لمهام، يوزّعها، يتابع التنفيذ، يتحقق من النتائج، ويرفع تقرير موحّد.',
-    tools: ['ops.snapshot', 'couriers.pending', 'stores.pending', 'complaints.list', 'finance.summary', 'ai.audit'],
+    tools: ['ops.snapshot', 'couriers.pending', 'stores.pending', 'stores.reg_fees', 'regcoupons.list', 'complaints.list', 'finance.summary', 'ai.audit'],
   },
   khalid: {
     name: 'خالد', title: 'مدير عمليات المناديب', dept: 'عمليات التوصيل', avatar: '🛵', color: '#1971C2',
@@ -14,8 +14,8 @@ export const EMPLOYEES = {
   },
   noura: {
     name: 'نورة', title: 'مديرة انضمام المنشآت', dept: 'انضمام الشركاء', avatar: '🏪', color: '#9C36B5',
-    scope: 'طلبات انضمام المطاعم والصيدليات والسوبرماركت، اكتمال المستندات، والنواقص.',
-    tools: ['stores.pending', 'stores.application', 'notify.missing_docs', 'propose.store_decision'],
+    scope: 'طلبات انضمام المطاعم والصيدليات والسوبرماركت، اكتمال المستندات، رسوم التسجيل (مدفوعة/بانتظار الدفع/إيصال بانتظار التأكيد) وأكواد التسجيل، والنواقص. ما بتقترح اعتماد منشأة رسومها ما اتسددت.',
+    tools: ['stores.pending', 'stores.application', 'stores.reg_fees', 'regcoupons.list', 'notify.missing_docs', 'propose.store_decision'],
   },
   omar: {
     name: 'عمر', title: 'أخصائي حل النزاعات', dept: 'النزاعات', avatar: '⚖️', color: '#5F3DC4',
@@ -24,8 +24,8 @@ export const EMPLOYEES = {
   },
   maryam: {
     name: 'مريم', title: 'مديرة العمليات المالية', dept: 'المالية', avatar: '💰', color: '#2B8A3E',
-    scope: 'تقارير مالية من القيود الفعلية، رسوم التوصيل، نسبة 40/60، كشوف التسوية، والفروقات.',
-    tools: ['finance.summary', 'finance.discrepancies', 'orders.timeline'],
+    scope: 'تقارير مالية من القيود الفعلية، رسوم التوصيل ونسبة 40% مندوب / 60% توصيلة، المتجر ياخد قيمة الأصناف كاملة بدون عمولة، رسوم تسجيل المنشآت المحصّلة والمعلّقة، كشوف التسوية، والفروقات (منها أي عمولة أو رسوم خدمة مخالفة للنموذج).',
+    tools: ['finance.summary', 'finance.discrepancies', 'stores.reg_fees', 'regcoupons.list', 'orders.timeline'],
     finance: true,
   },
   sarah: {
@@ -36,13 +36,13 @@ export const EMPLOYEES = {
   youssef: {
     name: 'يوسف', title: 'مدير الجودة والتدقيق الداخلي', dept: 'التدقيق', avatar: '🔎', color: '#495057',
     scope: 'مراجعة مستقلة لأعمال الموظفين وسجلات التنفيذ. صلاحيات قراءة فقط ولا يعدّل ما يدقّقه.',
-    tools: ['ai.audit', 'ai.task_review', 'finance.discrepancies', 'ops.snapshot', 'stores.application', 'couriers.application'],
+    tools: ['ai.audit', 'ai.task_review', 'finance.discrepancies', 'ops.snapshot', 'stores.application', 'stores.reg_fees', 'couriers.application'],
     readOnly: true,
   },
   lian: {
     name: 'ليان', title: 'مديرة التسويق والنمو', dept: 'التسويق', avatar: '📣', color: '#F08C00',
-    scope: 'تحليل النشاط والعروض واقتراح حملات. لا تطلق أي حملة أو التزام مالي بدون موافقة.',
-    tools: ['ops.snapshot', 'promos.list', 'marketing.metrics'],
+    scope: 'تحليل النشاط والعروض وأكواد التسجيل للمنشآت (مثل شهر مجاني) واقتراح حملات لجذب منشآت ومناديب وعملاء. لا تطلق أي حملة أو كود أو التزام مالي بدون موافقة المدير.',
+    tools: ['ops.snapshot', 'promos.list', 'regcoupons.list', 'marketing.metrics'],
   },
 };
 export const EMPLOYEE_KEYS = Object.keys(EMPLOYEES);

@@ -11,6 +11,7 @@ import { saveDataUrl, privatePath } from '../lib/files.js';
 import { subscribe, publish, notify } from '../lib/events.js';
 import { vapidKeys } from '../lib/push.js';
 import { findReset, resetPublicInfo, recordResetDone, RESET_POLICY } from '../lib/pwreset.js';
+import { regFeeConfig, priceRegistration, applyRegistrationFee } from '../lib/regfee.js';
 import { sendText, toWhatsAppNumber, businessNumber, waConfigured } from '../lib/whatsapp.js';
 
 // The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
@@ -124,10 +125,15 @@ export function registerAuth(r) {
       }),
       documents: v.arr(docShape, { min: 1, max: 6 }),
       phoneVerification: v.str({ max: 100, optional: true }),
+      // Registration fee (when the owner set one): optional coupon, and the transfer number + receipt if paid now.
+      regCoupon: v.str({ max: 30, optional: true }), regFeeRef: v.str({ max: 40, optional: true }), regFeeReceipt: v.str({ max: 8_000_000, optional: true }),
     }, body);
     requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.store.cityId);
+    const fee = priceRegistration(b.regCoupon || null); // a wrong coupon is reported before anything is created
+    const paidNow = fee.finalFee > 0 && String(b.regFeeRef || '').trim().length >= 4 && b.regFeeReceipt;
+    const feeReceipt = paidNow ? saveDataUrl(b.regFeeReceipt, { visibility: 'private', field: 'regFeeReceipt' }).fileName : null;
     return tx(() => {
       consumePhoneTicket(b.phone, 'merchant', b.phoneVerification);
       const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id, phone_verified_at) VALUES ('merchant',?,?,?,?, datetime('now'))", b.name, b.phone, hashPassword(b.password), b.store.cityId);
@@ -138,8 +144,9 @@ export function registerAuth(r) {
         VALUES (?,?,?,?,?,?,?,?,?,?, 'pending')`, uid, b.store.vertical, b.store.name, b.store.description || '', b.store.cityId, b.store.address, b.store.lat, b.store.lng, logo, b.store.contact || b.phone);
       const storeId = Number(s.lastInsertRowid);
       saveStoreDocuments(storeId, b.store.vertical, b.documents);
-      audit({ id: uid, name: b.name }, 'merchant.applied', 'store', storeId, { vertical: b.store.vertical });
-      notifyAdmins('طلب انضمام تاجر جديد', `${b.store.name} بانتظار المراجعة`, '#/merchants');
+      const f = applyRegistrationFee(storeId, { code: b.regCoupon || null, ref: paidNow ? String(b.regFeeRef).trim() : null, receiptFile: feeReceipt });
+      audit({ id: uid, name: b.name }, 'merchant.applied', 'store', storeId, { vertical: b.store.vertical, regFee: { status: f.status, amount: f.finalFee, coupon: f.coupon } });
+      notifyAdmins('طلب انضمام تاجر جديد', `${b.store.name} بانتظار المراجعة${f.status === 'submitted' ? ' — ومعه إيصال رسوم التسجيل' : f.status === 'pending_payment' ? ' — لم تُدفع رسوم التسجيل بعد' : ''}`, '#/merchants');
       const user = q.get('SELECT * FROM users WHERE id = ?', uid);
       return { token: signToken(user), user: publicUser(user) };
     });
@@ -179,6 +186,18 @@ export function registerAuth(r) {
     if (b.cityId) activeCity(b.cityId);
     q.run('UPDATE users SET name = ?, city_id = COALESCE(?, city_id) WHERE id = ?', b.name, b.cityId, user.id);
     return { user: publicUser({ ...user, name: b.name, city_id: b.cityId || user.city_id }) };
+  });
+
+  // ---- Store registration fee: what applicants see, and coupon check ----
+  r.get('/api/auth/store-registration', () => {
+    const c = regFeeConfig();
+    return { fee: c.fee, bank: c.fee > 0 ? c.bank : null };
+  });
+  r.post('/api/auth/store-registration/coupon', ({ body, ip }) => {
+    limit(`regcoupon:${ip}`, 20, 15 * 60e3);
+    const code = String(body?.code || '').slice(0, 30);
+    if (!code.trim()) throw bad('اكتب كود التسجيل');
+    return priceRegistration(code);
   });
 
   // ---- Forgot password: recovery through WhatsApp (Sarah, customer service). ----
@@ -257,10 +276,12 @@ export function registerAuth(r) {
     const rx = q.get('SELECT o.customer_id, o.city_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.rx_file = ?', n);
     const rxDraft = q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%${n}%`);
     const receipt = q.get('SELECT o.customer_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
+    const feeRcpt = q.get('SELECT owner_id FROM stores WHERE reg_fee_receipt = ?', n);
     const ok = (doc && (doc.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || (cour && (cour.user_id === user.id || hasPerm(user, 'couriers.view')))
       || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || hasPerm(user, 'orders.view')))
       || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || hasPerm(user, 'orders.view')))
+      || (feeRcpt && (feeRcpt.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });

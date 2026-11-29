@@ -259,9 +259,9 @@ export function seed({ demo = true } = {}) {
     CITIES.forEach(([slug, ar, en, lat, lng, active], i) => {
       const isCapital = ['khartoum', 'omdurman', 'bahri'].includes(slug);
       q.run('INSERT INTO cities(slug, name_ar, name_en, lat, lng, active, base_fee, per_km, min_order, commission_pct, cod_cap, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-        slug, ar, en, lat, lng, active, isCapital ? 2000 : 1500, isCapital ? 500 : 400, isCapital ? 3000 : 2500, 15, isCapital ? 150000 : 100000, i + 1);
+        slug, ar, en, lat, lng, active, isCapital ? 2000 : 1500, isCapital ? 500 : 400, isCapital ? 3000 : 2500, 0, isCapital ? 150000 : 100000, i + 1);
     });
-    setSetting('service_fee', 500);
+    setSetting('service_fee', 0); // approved model: store keeps 100% of items, no service fee, delivery split 40/60
     setSetting('max_delivery_km', 25);
     setSetting('support_phone', '0912345678');
     setSetting('courier_delivery_share_pct', 40); // approved: courier 40% / Tawseela 60% of delivery charges
@@ -386,7 +386,7 @@ export function seed({ demo = true } = {}) {
         const fee = s.free_delivery ? 0 : courierFee;
         const tip = n % 4 === 0 ? 500 : 0;
         const commission = Math.round((subtotal * kh.commission_pct) / 100);
-        const total = subtotal + fee + 500 + tip;
+        const total = subtotal + fee + tip;
         const courierId = couriers[n % 3];
         const split = splitDelivery(courierFee, 40);
         const created = new Date(Date.now() - day * 86400e3 - (k + 1) * 47 * 60e3);
@@ -396,7 +396,7 @@ export function seed({ demo = true } = {}) {
           subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, distance_km, prep_minutes, created_at, updated_at, accepted_at, ready_at, delivered_at, vertical, courier_share, platform_delivery_share)
           VALUES (?,?,?,?,?,?,?,?, 'DELIVERED', ?, 'ARRIVED_AT_STORE', 'direct_store', 'confirmed', ?, ?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         'TW' + crypto.randomInt(100000, 999999), custs[n % 3], s.id, kh.id, 'البيت', 'الخرطوم', dest.lat, dest.lng, courierId, iso(created),
-        subtotal, fee, courierFee, 500, tip, total, kh.commission_pct, commission, km, s.prep_minutes, iso(created), iso(delivered), iso(created), iso(created), iso(delivered), s.vertical, split.courier, split.platform).lastInsertRowid);
+        subtotal, fee, courierFee, 0, tip, total, kh.commission_pct, commission, km, s.prep_minutes, iso(created), iso(delivered), iso(created), iso(created), iso(delivered), s.vertical, split.courier, split.platform).lastInsertRowid);
         for (const l of lines) q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, line_total) VALUES (?,?,?,?,?,?,?)', oid, l.p.id, l.p.name, l.p.price, l.qty, '[]', l.p.price * l.qty);
         for (const [from, to, role, actor] of [[null, 'PLACED', 'customer', custs[n % 3]], ['PLACED', 'PREPARING', 'merchant', s.owner_id], ['PREPARING', 'READY_FOR_PICKUP', 'merchant', s.owner_id], ['READY_FOR_PICKUP', 'PICKED_UP', 'courier', courierId], ['PICKED_UP', 'ON_THE_WAY', 'courier', courierId], ['ON_THE_WAY', 'DELIVERED', 'courier', courierId]]) {
           q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, created_at) VALUES (?,?,?,?,?,?)', oid, from, to, actor, role, iso(created));

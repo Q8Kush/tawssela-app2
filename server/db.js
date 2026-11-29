@@ -516,6 +516,21 @@ CREATE TABLE IF NOT EXISTS phone_otps (
 );
 CREATE INDEX IF NOT EXISTS idx_phone_otps_phone ON phone_otps(phone, id);
 
+-- Registration coupons for stores (e.g. one month of free registration). Controlled by the owner.
+CREATE TABLE IF NOT EXISTS reg_coupons (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  discount_pct INTEGER NOT NULL DEFAULT 100 CHECK (discount_pct BETWEEN 1 AND 100),
+  starts_at TEXT,
+  ends_at TEXT,
+  max_uses INTEGER,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Self-service password resets proven by a WhatsApp message from the account's own number. Links are stored as hashes only.
 CREATE TABLE IF NOT EXISTS password_resets (
   id INTEGER PRIMARY KEY,
@@ -744,7 +759,25 @@ CREATE INDEX IF NOT EXISTS idx_store_documents_store ON store_documents(store_id
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id, id);
 CREATE INDEX IF NOT EXISTS idx_phone_otps_ref ON phone_otps(ref_hash);
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_stores_reg_fee ON stores(reg_fee_status);
+CREATE INDEX IF NOT EXISTS idx_stores_reg_receipt ON stores(reg_fee_receipt);
 `;
+
+/**
+ * Approved money model (owner, Nov 2026): the store keeps 100% of the items' value (no commission, no service fee
+ * charged to the customer); the delivery fee is split 40% courier / 60% Tawseela. Applied once to existing databases.
+ * Example: items 75,000 + delivery 25,000 = 100,000 → store 75,000 · courier 10,000 · Tawseela 15,000.
+ */
+function applyFinanceModel() {
+  if (getSetting('finance_model_v2', null)) return;
+  tx(() => {
+    q.run('UPDATE cities SET commission_pct = 0');
+    q.run('UPDATE stores SET commission_pct = NULL');
+    setSetting('service_fee', 0);
+    setSetting('courier_delivery_share_pct', 40);
+    setSetting('finance_model_v2', { appliedAt: new Date().toISOString(), storeSharePct: 100, courierDeliveryPct: 40, platformDeliveryPct: 60 });
+  });
+}
 
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
@@ -779,6 +812,17 @@ const MIGRATIONS = [
   ['orders', 'pay_bank_name', 'TEXT'],
   ['orders', 'pay_account_no', 'TEXT'],
   ['orders', 'pay_account_name', 'TEXT'],
+  // Store registration fee (lib/regfee.js). Stores that existed before the fee are 'not_required'.
+  ['stores', 'reg_fee_status', "TEXT NOT NULL DEFAULT 'not_required'"],
+  ['stores', 'reg_fee_base', 'INTEGER'],
+  ['stores', 'reg_fee_amount', 'INTEGER'],
+  ['stores', 'reg_coupon', 'TEXT'],
+  ['stores', 'reg_fee_ref', 'TEXT'],
+  ['stores', 'reg_fee_receipt', 'TEXT'],
+  ['stores', 'reg_fee_submitted_at', 'TEXT'],
+  ['stores', 'reg_fee_verified_at', 'TEXT'],
+  ['stores', 'reg_fee_verified_by', 'INTEGER'],
+  ['stores', 'reg_fee_note', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -802,6 +846,7 @@ export function openDb(file = config.dbFile) {
     if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
   db.exec(INDEXES);
+  applyFinanceModel();
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

@@ -16,6 +16,7 @@ import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, c
 import { REQUIRED_DOCS } from './auth.js';
 import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
+import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
 const staff = requireRole('staff', 'super_admin');
 const P = (perm) => requirePerm(perm);
@@ -43,7 +44,7 @@ export function registerAdmin(r) {
     const w = `WHERE ${cityFilter.sql}`;
     const p = cityFilter.params;
     const today = q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv,
-      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN commission_amount + service_fee - discount END),0) AS revenue,
+      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN COALESCE(platform_delivery_share,0) + commission_amount + service_fee - discount END),0) AS revenue,
       SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
       SUM(CASE WHEN status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed
       FROM orders ${w} AND date(created_at) = date('now')`, ...p);
@@ -79,6 +80,7 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'city_id');
     return {
       merchants: q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
+      regFees: q.get(`SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
@@ -124,6 +126,7 @@ export function registerAdmin(r) {
     const where = [cs.sql], params = [...cs.params];
     if (query.status) { where.push('s.approval_status = ?'); params.push(query.status); }
     if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
+    if (query.fee) { where.push('s.reg_fee_status = ?'); params.push(String(query.fee)); }
     if (query.cityId) { where.push('s.city_id = ?'); params.push(Number(query.cityId)); }
     if (query.q) { where.push('(ar_norm(s.name) LIKE ? OR ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
     const rows = q.all(`SELECT s.*, u.name AS owner_name, u.phone AS owner_phone, c.name_ar AS city_name,
@@ -145,7 +148,58 @@ export function registerAdmin(r) {
       requiredDocs: REQUIRED_DOCS[s.vertical],
       payable: storeBalance(s.id),
       stats: q.get("SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders WHERE store_id = ?", s.id),
+      regFee: feeShape(s),
     };
+  });
+  // Registration fee decision for a store: confirm the transfer arrived in Tawseela's account, reject the receipt, or waive.
+  r.post('/api/admin/merchants/:id/reg-fee', P('merchants.approve'), ({ user, params, body }) => {
+    const b = parse({ action: v.oneOf(['confirm', 'reject', 'waive']), note: v.str({ max: 200, optional: true }) }, body);
+    const s0 = storeOr404(params.id);
+    assertCity(user, s0.city_id);
+    if (b.action === 'waive' && user.role !== 'super_admin') throw forbidden('إعفاء المنشأة من الرسوم للمدير العام فقط');
+    const s = decideFee(s0.id, b.action, user.id, b.note || '');
+    audit(user, `merchant.reg_fee_${b.action}`, 'store', s.id, { amount: s0.reg_fee_amount, ref: s0.reg_fee_ref, note: b.note || null });
+    const msg = { confirm: ['تم تأكيد رسوم التسجيل ✅', 'استلمنا رسوم تسجيل منشأتك، وطلبك الآن في مرحلة المراجعة النهائية'],
+      reject: ['إيصال رسوم التسجيل مرفوض', `السبب: ${b.note || ''} — ارفع إيصالاً صحيحاً من صفحة حالة الطلب`],
+      waive: ['تم إعفاؤك من رسوم التسجيل', 'طلبك الآن في مرحلة المراجعة النهائية'] }[b.action];
+    notify(s.owner_id, msg[0], msg[1], '#/');
+    publish('admin', 'badges', {});
+    return { store: s, regFee: feeShape(s) };
+  });
+
+  // ---- Registration fee settings and coupons (owner) ----
+  const ownerOnly = (ctx) => { if (ctx.user.role !== 'super_admin') throw forbidden('هذه الإعدادات للمدير العام فقط'); };
+  r.get('/api/admin/reg-fee', P('merchants.view'), () => ({
+    ...regFeeConfig(), statusAr: FEE_STATUS_AR,
+    counts: q.all('SELECT reg_fee_status AS status, COUNT(*) AS n FROM stores GROUP BY reg_fee_status'),
+    collected: q.get("SELECT COALESCE(SUM(reg_fee_amount),0) AS total, COUNT(*) AS n FROM stores WHERE reg_fee_status = 'paid'"),
+  }));
+  r.put('/api/admin/reg-fee', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse({ fee: v.int({ min: 0, max: 100_000_000 }), bankName: v.str({ max: 40, optional: true }), accountNo: v.str({ max: 30, optional: true, pattern: /^[0-9 -]*$/ }), accountName: v.str({ max: 80, optional: true }) }, body);
+    if (b.fee > 0 && !String(b.accountNo || '').replace(/\D/g, '')) throw bad('أضف حساب توصيلة البنكي اللي المنشآت بتحوّل له الرسوم');
+    if (b.accountNo && (!b.accountName || b.accountName.trim().length < 5)) throw bad('اكتب اسم صاحب الحساب كاملاً');
+    const before = regFeeConfig();
+    const c = setRegFeeConfig({ fee: b.fee, bankName: (b.bankName || 'بنكك').trim(), accountNo: b.accountNo || '', accountName: (b.accountName || '').trim() });
+    audit(user, 'settings.reg_fee', 'setting', null, { before: { fee: before.fee }, after: { fee: c.fee, account: c.bank ? `…${c.bank.accountNo.slice(-4)}` : null } });
+    return c;
+  });
+  r.get('/api/admin/reg-coupons', P('merchants.view'), () => ({ coupons: listCoupons() }));
+  const couponShape = {
+    discountPct: v.int({ min: 1, max: 100, optional: true }),
+    startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }), endsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
+    maxUses: v.int({ min: 0, max: 100000, optional: true }), note: v.str({ max: 120, optional: true }), active: v.bool({ optional: true }),
+  };
+  r.post('/api/admin/reg-coupons', P('content.manage'), ownerOnly, ({ user, body }) => {
+    const b = parse({ code: v.str({ min: 3, max: 30 }), ...couponShape }, body);
+    const c = createCoupon(b, user.id);
+    audit(user, 'reg_coupon.created', 'reg_coupon', c.id, { code: c.code, discountPct: c.discount_pct, startsAt: c.starts_at, endsAt: c.ends_at, maxUses: c.max_uses });
+    return { coupon: c };
+  });
+  r.patch('/api/admin/reg-coupons/:id', P('content.manage'), ownerOnly, ({ user, params, body }) => {
+    const b = parsePartial(couponShape, body);
+    const c = updateCoupon(Number(params.id), b);
+    audit(user, 'reg_coupon.updated', 'reg_coupon', c.id, b);
+    return { coupon: c };
   });
   r.post('/api/admin/merchants/:id/documents/:docId', P('merchants.approve'), ({ user, params, body }) => {
     const s = storeOr404(params.id);
@@ -479,7 +533,7 @@ export function registerAdmin(r) {
 
   r.get('/api/admin/settings', P('content.view'), () => ({
     settings: {
-      service_fee: getSetting('service_fee', 500), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678'),
+      service_fee: getSetting('service_fee', 0), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678'),
       merchant_accept_timeout_min: getSetting('merchant_accept_timeout_min', 8), dispatch_alert_min: getSetting('dispatch_alert_min', 10),
       offer_timeout_sec: getSetting('offer_timeout_sec', 60), gps_max_age_sec: getSetting('gps_max_age_sec', 180), courier_delivery_share_pct: getSetting('courier_delivery_share_pct', 40),
     },

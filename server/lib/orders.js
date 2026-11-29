@@ -110,7 +110,7 @@ export function quote(input) {
   if (distanceKm > maxKm) throw bad(`العنوان خارج نطاق التوصيل (${distanceKm} كم، الحد ${maxKm} كم)`);
   const courierFee = deliveryFee(city, distanceKm);
   const fee = store.free_delivery ? 0 : courierFee;
-  const serviceFee = getSetting('service_fee', 500);
+  const serviceFee = getSetting('service_fee', 0);
   const tip = Math.max(0, Math.floor(input.tip || 0));
 
   let discount = 0, promoCode = null, promoError = null;

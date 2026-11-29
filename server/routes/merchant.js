@@ -4,6 +4,8 @@ import { bad, notFound, forbidden } from '../lib/http.js';
 import { v, parse, parsePartial, imageRef } from '../lib/validate.js';
 import { requireRole, audit, verifyPassword } from '../lib/auth.js';
 import { limit } from '../lib/security.js';
+import { regFeeConfig, feeShape, applyCouponLater, submitFeeReceipt } from '../lib/regfee.js';
+import { saveDataUrl } from '../lib/files.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
 import { getStatement, statementLines, partyConfirm, partyDispute } from '../lib/statements.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
@@ -101,6 +103,7 @@ export function registerMerchant(r) {
       city: q.get('SELECT id, name_ar, commission_pct, min_order FROM cities WHERE id = ?', s.city_id),
       documents: q.all('SELECT id, doc_type, file_name, mime, original_name, verify_status, note, uploaded_at FROM store_documents WHERE store_id = ?', s.id),
       balance: storeBalance(s.id),
+      regFee: { ...feeShape(s), bank: regFeeConfig().bank },
     };
   });
 
@@ -113,6 +116,28 @@ export function registerMerchant(r) {
     q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
     if (b.op_status) publish('admin', 'store', { id: s.id, op_status: b.op_status });
     return { store: q.get('SELECT * FROM stores WHERE id = ?', s.id) };
+  });
+
+  // Registration fee for a store still waiting for approval: apply a coupon, or send the transfer receipt.
+  r.post('/api/merchant/registration-fee/coupon', guard, ({ user, body }) => {
+    limit(`regfee-coupon:${user.id}`, 10, 3600e3);
+    const b = parse({ code: v.str({ min: 2, max: 30 }) }, body);
+    const s = myStore(user);
+    const r0 = applyCouponLater(s, b.code);
+    audit(user, 'store.reg_coupon_applied', 'store', s.id, r0);
+    if (r0.status === 'waived') notifyAdmins('منشأة استخدمت كود تسجيل مجاني', `${s.name}: ${r0.coupon}`, '#/merchants');
+    return { regFee: { ...feeShape(myStore(user)), bank: regFeeConfig().bank } };
+  });
+  r.post('/api/merchant/registration-fee', guard, ({ user, body }) => {
+    limit(`regfee-receipt:${user.id}`, 10, 3600e3);
+    const b = parse({ ref: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    const s = myStore(user);
+    if (!['pending_payment', 'rejected'].includes(s.reg_fee_status)) throw bad('لا توجد رسوم تسجيل مطلوبة حالياً');
+    const f = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' });
+    submitFeeReceipt(s, b.ref.trim(), f.fileName);
+    audit(user, 'store.reg_fee_submitted', 'store', s.id, { ref: b.ref.trim(), amount: s.reg_fee_amount });
+    notifyAdmins('إيصال رسوم تسجيل بانتظار التأكيد', `${s.name}: ${s.reg_fee_amount} ج.س — رقم العملية ${b.ref.trim()}`, '#/merchants');
+    return { regFee: { ...feeShape(myStore(user)), bank: regFeeConfig().bank } };
   });
 
   // Bank account customers transfer to (shown at checkout). Changing it needs the account password and alerts the

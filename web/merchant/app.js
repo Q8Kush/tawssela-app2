@@ -434,7 +434,21 @@ async function pageDocuments() {
     approved: html`<div class="alert ok">✓ متجرك معتمد وظاهر للعملاء.</div>`,
   }[s.approval_status];
   const types = [...REQUIRED[s.vertical], 'tax_id'];
-  mount(c, html`${banner}
+  const f = d.regFee;
+  const feeCard = !f || f.status === 'not_required' || s.approval_status === 'approved' ? '' : html`<div class="card flat" style="margin-top:1rem" id="feecard">
+    <div class="row between"><h4>💳 رسوم تسجيل المنشأة</h4><span class="badge ${f.cleared ? 'green' : f.status === 'rejected' ? 'red' : 'amber'}">${f.statusAr}</span></div>
+    <dl class="kv" style="margin-top:.4rem"><dt>المبلغ المطلوب</dt><dd><b>${money(f.amount || 0)}</b>${f.base && f.amount < f.base ? html` <s class="muted">${money(f.base)}</s>` : ''}</dd>
+      ${f.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${f.coupon}</span></dd>` : ''}
+      ${f.ref ? html`<dt>رقم العملية</dt><dd class="num" dir="ltr">${f.ref}</dd>` : ''}</dl>
+    ${f.status === 'rejected' && f.note ? html`<div class="alert danger small">سبب رفض الإيصال: ${f.note}</div>` : ''}
+    ${f.status === 'submitted' ? html`<p class="small muted">⏳ الإيصال وصل للإدارة، وسيتم تأكيده بعد مطابقته مع حساب توصيلة.</p>` : ''}
+    ${['pending_payment', 'rejected'].includes(f.status) ? html`
+      ${f.bank ? html`<div class="alert info small">حوّل <b>${money(f.amount)}</b> إلى: <b>${f.bank.name}</b> — <b class="num" dir="ltr">${f.bank.accountNo}</b> باسم <b>${f.bank.accountName}</b></div>` : ''}
+      <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية</label><input class="input" id="fref" dir="ltr" maxlength="40"></div>
+        <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="frec"><span id="freclbl">📎 رفع الإيصال</span></label></div></div>
+      <button class="btn btn-primary" id="fsend">إرسال إيصال الرسوم</button>
+      <div class="field" style="margin-top:.8rem"><label>عندك كود تسجيل؟</label><div class="row"><input class="input grow" id="fcode" dir="ltr" maxlength="30"><button class="btn btn-outline" id="fapply">تطبيق الكود</button></div></div>` : ''}</div>`;
+  mount(c, html`${banner}${feeCard}
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">${types.map((t) => {
       const doc = st.docs.find((x) => x.doc_type === t);
       return html`<div class="doc"><div class="thumb">📄</div><div class="grow"><b>${DOC_AR[t]}</b> ${REQUIRED[s.vertical].includes(t) ? html`<span class="badge">مطلوب</span>` : html`<span class="badge">اختياري</span>`}
@@ -443,6 +457,21 @@ async function pageDocuments() {
     })}</div>
     ${['pending', 'rejected'].includes(s.approval_status) ? html`<div id="pending" class="hidden card flat" style="margin-top:1rem"><p class="small" id="pending-list"></p><button class="btn btn-primary" style="margin-top:.6rem" id="resubmit">إرسال المستندات للمراجعة</button></div>` : ''}
     ${s.approval_status === 'pending' ? html`<p class="small muted" style="margin-top:1rem">💡 أثناء المراجعة يمكنك إعداد <a class="orange bold" href="#/catalog">القائمة والمنتجات</a> و<a class="orange bold" href="#/store">إعدادات المتجر</a>.</p>` : ''}`);
+  let feeReceipt = null;
+  $('#frec')?.addEventListener('change', async (e) => { try { feeReceipt = await fileToDataUrl(e.target.files[0], { allowPdf: true }); $('#freclbl').textContent = '✅ تم اختيار الإيصال'; } catch (err) { errorToast(err); } });
+  $('#fsend')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const ref = $('#fref').value.trim();
+    if (ref.length < 4) throw new Error('اكتب رقم العملية من الإيصال');
+    if (!feeReceipt) throw new Error('ارفع صورة إيصال التحويل');
+    await api.post('/api/merchant/registration-fee', { ref, receiptDataUrl: feeReceipt });
+    toast('تم إرسال الإيصال للإدارة', 'success'); router.run();
+  }));
+  $('#fapply')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const code = $('#fcode').value.trim();
+    if (!code) throw new Error('اكتب كود التسجيل');
+    await api.post('/api/merchant/registration-fee/coupon', { code });
+    toast('تم تطبيق الكود', 'success'); router.run();
+  }));
   const staged = {};
   c.querySelectorAll('[data-doc]').forEach((inp) => inp.addEventListener('change', async () => {
     try {
@@ -488,6 +517,7 @@ function pageRegister() {
       <div class="field"><label>وصف مختصر</label><textarea class="input" name="description" maxlength="300"></textarea></div>
       <div class="field"><label>موقع المتجر على الخريطة</label><button type="button" class="btn btn-outline" id="pick">📍 تحديد الموقع</button><span class="hint" id="coords">لم يتم التحديد</span></div>
       <h4 style="margin:.6rem 0 .5rem">3. المستندات الرسمية</h4><div id="docs" class="col"></div>
+      <div id="regfee"></div>
       <div style="margin-top:1rem">${termsField()}</div>
       <button class="btn btn-primary btn-lg btn-block" id="go">إرسال طلب الانضمام</button>
     </form><p class="small" style="text-align:center;margin-top:1rem">لديك حساب؟ <a class="orange bold" href="#/login">دخول</a></p></div></div>`);
@@ -500,6 +530,29 @@ function pageRegister() {
     }));
   };
   renderDocs();
+  // 4. Registration fee (only when the owner set one): coupon, Tawseela's bank account, transfer number + receipt.
+  const fee = { cfg: null, price: null, receipt: null };
+  const renderFee = () => {
+    const c = fee.cfg; if (!c || !c.fee) { mount($('#regfee'), ''); return; }
+    const p = fee.price || { baseFee: c.fee, finalFee: c.fee, discountPct: 0 };
+    mount($('#regfee'), html`<h4 style="margin:.6rem 0 .5rem">4. رسوم تسجيل المنشأة</h4>
+      <div class="card flat"><dl class="kv"><dt>رسوم التسجيل</dt><dd>${p.discountPct ? html`<s class="muted">${money(p.baseFee)}</s> ` : ''}<b class="orange">${money(p.finalFee)}</b></dd>
+        ${p.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${p.coupon}</span> خصم <span class="num">${p.discountPct}</span>%${p.couponEndsAt ? html` · صالح حتى <span class="num">${p.couponEndsAt}</span>` : ''}</dd>` : ''}</dl>
+      <div class="field" style="margin-top:.6rem"><label>عندك كود تسجيل؟ (مثلاً شهر مجاني)</label><div class="row"><input class="input grow" id="rcode" dir="ltr" maxlength="30" placeholder="FREE-MONTH" value="${p.coupon || ''}"><button type="button" class="btn btn-outline" id="rapply">تطبيق الكود</button></div></div>
+      ${p.finalFee > 0 ? html`${c.bank ? html`<div class="alert info small">حوّل <b>${money(p.finalFee)}</b> إلى حساب توصيلة: <b>${c.bank.name}</b> — رقم الحساب <b class="num" dir="ltr">${c.bank.accountNo}</b> باسم <b>${c.bank.accountName}</b> <button type="button" class="btn btn-sm btn-ghost" id="rcopy">📋 نسخ الرقم</button></div>` : ''}
+        <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية (من إيصال التحويل)</label><input class="input" id="rref" dir="ltr" maxlength="40"></div>
+        <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="rrec">${fee.receipt ? '✅ تم اختيار الإيصال' : '📎 رفع الإيصال'}</label></div></div>
+        <p class="tiny muted">يمكنك الدفع الآن أو لاحقاً من صفحة «المستندات والتراخيص». لن يُعتمد المتجر قبل تأكيد وصول الرسوم.</p>`
+      : html`<div class="alert ok small">✓ التسجيل مجاني لك — لا حاجة لأي تحويل.</div>`}</div>`);
+    $('#rapply').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const code = $('#rcode').value.trim();
+      if (!code) { fee.price = null; renderFee(); return; }
+      fee.price = await api.post('/api/auth/store-registration/coupon', { code }); renderFee(); toast('تم تطبيق الكود', 'success');
+    }));
+    $('#rcopy')?.addEventListener('click', () => { navigator.clipboard?.writeText(c.bank.accountNo); toast('تم نسخ رقم الحساب'); });
+    $('#rrec')?.addEventListener('change', async (e) => { try { fee.receipt = await fileToDataUrl(e.target.files[0], { allowPdf: true }); const ref = $('#rref').value; renderFee(); $('#rref').value = ref; } catch (err) { errorToast(err); } });
+  };
+  api.get('/api/auth/store-registration').then((c) => { fee.cfg = c; renderFee(); }).catch(() => {});
   const otp = wirePhoneOtp($('#rf'), api, 'merchant');
   $('#vert').addEventListener('change', renderDocs);
   $('#pick').addEventListener('click', async () => {
@@ -519,6 +572,8 @@ function pageRegister() {
         name: b.name, phone: b.phone, password: b.password, acceptTerms: !!b.acceptTerms, phoneVerification,
         store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
         documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
+        ...(fee.price?.coupon ? { regCoupon: fee.price.coupon } : {}),
+        ...(fee.receipt && $('#rref')?.value.trim() ? { regFeeRef: $('#rref').value.trim(), regFeeReceipt: fee.receipt } : {}),
       });
       api.setSession(r); otp.done(); toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
     });

@@ -85,15 +85,22 @@ export const PLAYBOOKS = {
       const app = must(ctx, 'stores.application', { storeId: task.refs.storeId });
       if (!app.found) return { done: { summary: `المنشأة #${task.refs.storeId} ما موجودة.` } };
       if (app.status !== 'pending') return { done: { summary: `طلب ${app.name} ما عاد معلّق (الحالة: ${app.status}).`, application: app } };
-      const gaps = [...app.missing.map((d) => `مستند ناقص: ${d}`), ...app.invalid.map((d) => `مستند مرفوض: ${d}`), ...app.missingInfo.map((i) => `بيانات ناقصة: ${i}`)];
+      const gaps = [...app.missing.map((d) => `مستند ناقص: ${d}`), ...app.invalid.map((d) => `مستند مرفوض: ${d}`), ...app.missingInfo.map((i) => `بيانات ناقصة: ${i}`), ...(!app.feeCleared && app.regFee.status !== 'submitted' ? [`رسوم التسجيل: ${app.regFee.statusAr} (${n(app.regFee.amount)} ج.س)`] : [])];
       if (gaps.length) {
         const r = app.missing.length || app.invalid.length ? ctx.call('notify.missing_docs', { targetType: 'store', targetId: app.storeId }, { idem: `missing:store:${app.storeId}:${today()}` }) : null;
         return { done: { summary: `يا مدير، عندنا طلب انضمام ${app.name} لكن في نواقص: ${list(gaps)}.${r ? (r.ok && r.data.sent ? ' أرسلت لصاحب المنشأة إشعار يكمّلها.' : ` ما أرسلت إشعار (${r.ar || r.data?.reason}).`) : ''}`, application: app, gaps } };
       }
+      if (!app.feeCleared) {
+        const f = app.regFee;
+        const why = f.status === 'submitted' ? `رفعت إيصال رسوم التسجيل (${n(f.amount)} ج.س، رقم العملية ${f.ref || '—'}) وهو بانتظار تأكيدك بعد مطابقته مع حساب توصيلة`
+          : f.status === 'rejected' ? `إيصال رسوم التسجيل اترفض (${f.rejectNote || ''}) ولسه ما رفعت إيصال جديد`
+          : `لسه ما دفعت رسوم التسجيل (${n(f.amount)} ج.س)`;
+        return { escalate: { summary: `ملف ${app.name}: ${why}. ما بقدر أرفع طلب اعتماد قبل ما الرسوم تتسدد أو تتعفى.${app.unverified.length ? ` وكمان ${app.unverified.length} مستند محتاج تحقق.` : ''}`, application: app, link: f.status === 'submitted' ? '#/reg-fees' : '#/merchants?status=pending' } };
+      }
       if (app.unverified.length) {
         return { escalate: { summary: `راجعت مستندات ${app.name}: كلها مرفوعة، لكن ${app.unverified.length} مستند لسه ما اتحقق منه (${list(app.unverified)}). الاعتماد محتاج تتحقق منها أولاً من صفحة التاجر.`, application: app, link: `#/merchants?status=pending` } };
       }
-      const p = ctx.call('propose.store_decision', { storeId: app.storeId, decision: 'approve', reason: `طلب ${app.name} مكتمل وكل المستندات المطلوبة متحقق منها.`, evidence: app.required.map((d) => `${d}: متحقق`) });
+      const p = ctx.call('propose.store_decision', { storeId: app.storeId, decision: 'approve', reason: `طلب ${app.name} مكتمل، كل المستندات المطلوبة متحقق منها، ورسوم التسجيل: ${app.regFee.statusAr}.`, evidence: [...app.required.map((d) => `${d}: متحقق`), `رسوم التسجيل: ${app.regFee.statusAr}`] });
       if (!p.ok) return { escalate: { summary: `ملف ${app.name} مكتمل لكن ما قدرت أرفع طلب الموافقة (${p.ar}).`, application: app } };
       return { approval: { summary: `ملف ${app.name} مكتمل ومستنداته متحقق منها. رفعت ليك طلب اعتماد #${p.data.approvalId}.`, application: app, approvalId: p.data.approvalId } };
     },
@@ -102,9 +109,33 @@ export const PLAYBOOKS = {
     title: () => 'متابعة طلبات انضمام المنشآت',
     run(task, ctx) {
       const { stores } = must(ctx, 'stores.pending');
-      const ready = stores.filter((s) => !s.missing.length && !s.unverified.length && !s.invalid.length).length;
+      const ready = stores.filter((s) => !s.missing.length && !s.unverified.length && !s.invalid.length && s.feeCleared).length;
       const needVerify = stores.filter((s) => !s.missing.length && s.unverified.length).length;
-      return { done: { summary: stores.length ? `في ${stores.length} طلب انضمام معلّق: ${ready} جاهز للاعتماد، ${needVerify} محتاج تحقق من المستندات، و${stores.length - ready - needVerify} ناقص.` : 'ما في طلبات انضمام منشآت معلّقة.', count: stores.length, ready, needVerify, stores } };
+      const feeWait = stores.filter((s) => s.regFee.status === 'submitted').length;
+      const feeUnpaid = stores.filter((s) => ['pending_payment', 'rejected'].includes(s.regFee.status)).length;
+      const feeTxt = feeWait || feeUnpaid ? ` رسوم التسجيل: ${feeWait} إيصال بانتظار تأكيدك (صفحة «رسوم التسجيل والأكواد») و${feeUnpaid} لسه ما دفع.` : '';
+      return { done: { summary: stores.length ? `في ${stores.length} طلب انضمام معلّق: ${ready} جاهز للاعتماد، ${needVerify} محتاج تحقق من المستندات.${feeTxt}` : 'ما في طلبات انضمام منشآت معلّقة.', count: stores.length, ready, needVerify, feeWait, feeUnpaid, stores } };
+    },
+  },
+
+  'noura.reg_fees': {
+    title: () => 'متابعة رسوم تسجيل المنشآت',
+    run(task, ctx) {
+      const d = must(ctx, 'stores.reg_fees', { status: 'all' });
+      const k = must(ctx, 'regcoupons.list');
+      const c = d.counts;
+      const old = d.stores.filter((s) => s.regFee.status === 'submitted' && s.hoursWaiting > 24);
+      const head = d.currentFee ? `رسوم التسجيل الحالية ${n(d.currentFee)} ج.س${d.bankConfigured ? '' : ' (⚠️ حساب توصيلة البنكي ما مضبوط)'}` : 'التسجيل حالياً مجاني (الرسوم 0)';
+      return { done: { summary: `${head}. إيصالات بانتظار تأكيدك: ${c.submitted || 0}${old.length ? ` (منها ${old.length} أكتر من 24 ساعة: ${list(old.map((s) => s.name))})` : ''}، بانتظار الدفع: ${c.pending_payment || 0}، مرفوضة: ${c.rejected || 0}، مدفوعة: ${c.paid || 0} (المحصّل ${n(d.collected.total)} ج.س)، معفاة: ${c.waived || 0}. أكواد التسجيل الصالحة الآن: ${k.validNow}${k.coupons.length ? ` — ${list(k.coupons.slice(0, 5).map((x) => `${x.code} ${x.discountPct}%${x.endsAt ? ` حتى ${x.endsAt}` : ''}${x.validNow ? '' : ` (${x.problem})`}`))}` : ''}.`, ...d, coupons: k.coupons, link: '#/reg-fees' } };
+    },
+  },
+  'lian.reg_coupons': {
+    title: () => 'أداء أكواد تسجيل المنشآت',
+    run(task, ctx) {
+      const k = must(ctx, 'regcoupons.list');
+      if (!k.coupons.length) return { done: { summary: `ما في أكواد تسجيل حالياً. ${k.currentFee ? `الرسوم ${n(k.currentFee)} ج.س — اقتراحي: كود «شهر مجاني» محدود العدد لجذب أول المنشآت، والقرار ليك من صفحة «رسوم التسجيل والأكواد».` : 'التسجيل مجاني حالياً، فما محتاجين أكواد.'}`, ...k } };
+      const used = k.coupons.reduce((a, x) => a + x.used, 0);
+      return { done: { summary: `في ${k.coupons.length} كود تسجيل (${k.validNow} صالح الآن)، استُخدمت ${used} مرة: ${list(k.coupons.slice(0, 6).map((x) => `${x.code}: ${x.used}${x.maxUses ? `/${x.maxUses}` : ''}${x.validNow ? '' : ` (${x.problem})`}`))}. أي كود جديد أو تمديد بيكون بقرارك.`, ...k } };
     },
   },
 
@@ -198,7 +229,7 @@ export const PLAYBOOKS = {
     run(task, ctx) {
       const d = must(ctx, 'finance.summary', { from: task.refs.from || today(), to: task.refs.to || task.refs.from || today() });
       const x = d.delivered;
-      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب توصيلة ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)}. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
+      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب توصيلة ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)} ورسوم الخدمة ${n(x.service_fees)} (النموذج المعتمد: صفر). رسوم تسجيل منشآت محصّلة في الفترة: ${n(d.registrationFees.collectedInPeriod)} ج.س من ${d.registrationFees.paidStoresInPeriod} منشأة، و${d.registrationFees.awaitingConfirmation} إيصال بانتظار التأكيد. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
     },
   },
   'maryam.discrepancy_scan': {
@@ -252,6 +283,7 @@ export const PLAYBOOKS = {
       if (appr?.storeId && rv.task.result?.approvalId) {
         const s = must(ctx, 'stores.application', { storeId: appr.storeId });
         if (s.missing.length || s.unverified.length) problems.push('اقتراح الاعتماد لا يطابق حالة المستندات الحالية');
+        if (!s.feeCleared) problems.push('اقتراح اعتماد منشأة رسوم تسجيلها لم تُسدَّد');
       }
       if (appr?.userId && rv.task.result?.approvalId) {
         const c = must(ctx, 'couriers.application', { userId: appr.userId });

@@ -350,3 +350,14 @@ test('paid orders: longer acceptance window, refund follow-up when voided, old r
   assert.equal(q.get('SELECT payment_receipt FROM orders WHERE id = ?', o2.id).payment_receipt, null);
   assert.ok(q.get('SELECT payment_receipt FROM orders WHERE id = ?', o.id).payment_receipt, 'order under review keeps its receipt');
 });
+
+test('approved money model: store keeps 100% of items, delivery split 40% courier / 60% Tawseela', async () => {
+  const { splitDelivery } = await import('../server/lib/ledger.js');
+  const o = await place();
+  const r = q.get('SELECT subtotal, delivery_fee, service_fee, commission_amount, discount, tip, total FROM orders WHERE id = ?', o.id);
+  assert.equal(r.service_fee, 0, 'no service fee charged to the customer');
+  assert.equal(r.commission_amount, 0, 'no commission taken from the store');
+  assert.equal(r.total, r.subtotal + r.delivery_fee + r.tip - r.discount, 'customer pays items + delivery only');
+  const s = splitDelivery(25000, 40); assert.deepEqual([s.courier, s.platform], [10000, 15000]);
+  await ok(api('POST', `/api/merchant/orders/${o.id}/reject`, { token: merchant, body: { reason: 'اختبار' } }));
+});

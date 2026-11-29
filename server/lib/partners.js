@@ -18,6 +18,10 @@ export function approveStore(actor, storeId) {
   const docs = q.all('SELECT doc_type, verify_status FROM store_documents WHERE store_id = ?', s.id);
   const missing = REQUIRED_DOCS[s.vertical].filter((t) => !docs.some((d) => d.doc_type === t && d.verify_status === 'verified'));
   if (missing.length) throw bad('يجب التحقق من جميع المستندات المطلوبة قبل الاعتماد', { missing });
+  // Registration fee: approve only when paid, waived or not required.
+  if (!['not_required', 'waived', 'paid'].includes(s.reg_fee_status || 'not_required')) {
+    throw bad(s.reg_fee_status === 'submitted' ? 'أكّد استلام رسوم التسجيل أولاً (الإيصال بانتظار المراجعة)' : 'المنشأة لم تدفع رسوم التسجيل بعد', { regFeeStatus: s.reg_fee_status });
+  }
   q.run("UPDATE stores SET approval_status = 'approved', rejection_reason = NULL WHERE id = ?", s.id);
   audit(actor, 'merchant.approved', 'store', s.id, {});
   notify(s.owner_id, 'تم اعتماد متجرك 🎉', 'متجرك الآن ظاهر للعملاء، ابدأ باستقبال الطلبات', '#/');
