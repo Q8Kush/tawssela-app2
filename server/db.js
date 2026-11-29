@@ -907,6 +907,7 @@ const MIGRATIONS = [
   ['orders', 'ad_fee', 'INTEGER NOT NULL DEFAULT 0'],
   ['statements', 'ad_fees', 'INTEGER NOT NULL DEFAULT 0'],
   ['support_tickets', 'sla_alerted_at', 'TEXT'],
+  ['complaints', 'wa_phone', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

@@ -197,7 +197,9 @@ export function registerOtp(r) {
       }
     }
     // Replies are free inside the 24h window the user just opened; never block the webhook on them.
-    for (const [to, text] of replies) Promise.resolve(text).then((t) => (t ? sendText(to, t) : null)).catch(() => {});
+    // Support replies may be a string, a promise (smart/employee answers) or a list sent in order.
+    const flat = async (x) => { const v = await x; if (Array.isArray(v)) { const out = []; for (const y of v) out.push(...await flat(y)); return out; } return v ? [v] : []; };
+    for (const [to, text] of replies) (async () => { for (const t of await flat(text)) await sendText(to, t).catch(() => {}); })().catch(() => {});
     return { ok: true };
   });
 }

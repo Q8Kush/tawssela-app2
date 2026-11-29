@@ -9,7 +9,7 @@ import { saveDataUrl } from '../lib/files.js';
 import { notify, publish } from '../lib/events.js';
 import { limit } from '../lib/security.js';
 import { CATEGORY_AR } from '../ai/tools.js';
-import { listTickets } from '../lib/wasupport.js';
+import { listTickets, whatsappComplaintUpdate } from '../lib/wasupport.js';
 
 const customer = requireRole('customer');
 const STATUS_AR = { open: 'مفتوحة', investigating: 'قيد المراجعة', waiting_info: 'بانتظار معلومات', resolved: 'تم الحل', rejected: 'مرفوضة' };
@@ -86,6 +86,7 @@ export function registerComplaints(r) {
     if (['resolved', 'rejected'].includes(c.status)) throw conflict('الشكوى مقفولة');
     q.run("UPDATE complaints SET status = ?, resolution = ?, resolved_by = ?, resolved_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", b.status, b.resolution, user.id, c.id);
     notify(c.customer_id, b.status === 'resolved' ? `تم حل شكواك ${c.code}` : `تم إقفال شكواك ${c.code}`, b.resolution.slice(0, 200), '#/complaints');
+    whatsappComplaintUpdate(c.id, `${b.status === 'resolved' ? '✅ تم حل شكواك' : 'تم إقفال شكواك'}:\n${b.resolution}`);
     audit(user, `complaint.${b.status}`, 'complaint', c.id, { resolution: b.resolution });
     q.run("UPDATE ai_approvals SET status = 'expired' WHERE target_type = 'complaint' AND target_id = ? AND status = 'pending'", c.id);
     return { complaint: view(q.get('SELECT * FROM complaints WHERE id = ?', c.id)) };

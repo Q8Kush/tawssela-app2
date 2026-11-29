@@ -286,6 +286,7 @@ function executeApproved(a, payload, actor) {
       if (!r.changes) throw new Error('الشكوى محلولة مسبقاً أو غير موجودة');
       const c = q.get('SELECT customer_id, code FROM complaints WHERE id = ?', a.target_id);
       notify(c.customer_id, `تم حل شكواك ${c.code}`, args.resolution.slice(0, 200), '#/complaints');
+      import('../lib/wasupport.js').then((m) => m.whatsappComplaintUpdate(a.target_id, `✅ تم حل شكواك:\n${args.resolution}`)).catch(() => {});
       if (a.amount) return { done: 'complaint resolved', manual: true, ar: `التعويض ${a.amount} ج.س لا يُنفَّذ آلياً — نفّذه يدوياً عبر شاشة التعديلات المالية` };
       return { done: 'complaint resolved' };
     }

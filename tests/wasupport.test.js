@@ -20,7 +20,8 @@ const L = await import('../server/ai/llm.js');
 const { toWhatsAppNumber } = await import('../server/lib/whatsapp.js');
 
 let server, base, admin, cust;
-const say = async (from, text) => String(await W.handleSupportMessage(from, text));
+const flat = async (x) => { const v = await x; if (Array.isArray(v)) { const o = []; for (const y of v) o.push(...await flat(y)); return o; } return v ? [v] : []; };
+const say = async (from, text) => (await flat(W.handleSupportMessage(from, text))).join('\n---\n');
 async function api(method, url, { token, body } = {}) {
   const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json() };
@@ -88,13 +89,13 @@ test('layer 2 — grounded AI answers unknown questions; unsafe answers are reje
   assert.doesNotMatch(b, /evil|0912345678/, 'unsafe AI text never reaches the customer');
   assert.match(b, /ما فهمت سؤالك/);
   mode = 'human';
-  assert.match(await say(stranger, 'عندي حالة خاصة جداً محتاج أحد يساعدني فيها'), /رسالة واحدة/);
-  assert.match(await say(stranger, 'التفاصيل: محتاج فاتورة رسمية لشركتنا'), /SUP-/);
+  assert.match(await say(stranger, 'عندي حالة خاصة جداً محتاج أحد يساعدني فيها'), /SUP-/, 'handed straight to the department (no second ask)');
   mode = 'down';
   assert.match(await say(stranger, 'كلام ما ليهو علاقة بأي حاجة xyz'), /1️⃣|ما فهمت/);
 });
 
 test('hand-off to staff, transcript for the admin, SLA alert after 15 minutes', async () => {
+  delete process.env.GROQ_API_KEY; L.resetLlmState(); // no AI available → the case waits for staff
   const s = '966500000999';
   await say(s, '6');
   assert.match(await say(s, 'عندي سؤال عن التوصيل لمدينة كسلا للشركات'), /SUP-/);
@@ -107,6 +108,51 @@ test('hand-off to staff, transcript for the admin, SLA alert after 15 minutes', 
   assert.equal((await api('POST', `/api/admin/support-tickets/${t.id}`, { token: admin, body: { status: 'handled', note: 'تم' } })).status, 200);
   const st = W.deskStats();
   assert.ok(st.instant > 0 && st.inbound > 0);
+});
+
+test('layer 3 — the department resolves the case itself (no human); money requests are escalated; resolution reaches WhatsApp', async () => {
+  process.env.GROQ_API_KEY = 'test-groq';
+  L.resetLlmState();
+  let reply = { reply: 'أنا سارة 🙂 التوصيل للشركات متاح بنفس رسوم المدينة، وتقدر تطلب من التطبيق مباشرة.', escalate: false, reason: '' };
+  L.setLlmTransport(async (p, body, pth) => {
+    if (pth === '/models') return { data: [{ id: 'llama-3.3-70b-versatile' }] };
+    const sys = body.messages[0].content;
+    if (/إنت موظف في تطبيق/.test(sys)) return { choices: [{ message: { content: JSON.stringify(typeof reply === 'function' ? reply(sys) : reply) } }] };
+    return { choices: [{ message: { content: '{"reply":"","route":"human"}' } }] };
+  });
+  // «6» then a question → the employee answers, ticket closed automatically
+  const a = '966500001111';
+  await say(a, '6');
+  const r1 = await say(a, 'هل في توصيل للشركات بالجملة؟ وكيف أتعامل معاكم؟');
+  assert.match(r1, /أنا سارة/); assert.doesNotMatch(r1, /حيرد عليك/);
+  const t1 = q.get('SELECT * FROM support_tickets WHERE wa_phone = ? ORDER BY id DESC LIMIT 1', a);
+  assert.equal(t1.status, 'handled'); assert.match(t1.note, /آلياً/);
+  // complaint: instant ack + Omar's own investigation in the same chat
+  reply = (sys) => ({ reply: `أنا عمر من قسم حل النزاعات. راجعت سجل طلبك ${JSON.parse(sys.slice(sys.lastIndexOf('الحقائق:') + 'الحقائق:'.length)).complaint.order.code} وواضح إنه اتأخر، اعتذر ليك جداً.`, escalate: false, reason: '' });
+  const order = q.get("SELECT o.code FROM orders o JOIN users u ON u.id = o.customer_id WHERE u.phone = '0912000001' AND o.code NOT IN (SELECT o2.code FROM complaints c JOIN orders o2 ON o2.id = c.order_id) ORDER BY o.id LIMIT 1");
+  const r2 = await say(cust, `طلبي ${order.code} اتأخر شديد وما في زول رد عليا`);
+  assert.match(r2, /CMP-[\s\S]*---[\s\S]*راجعت سجل طلبك/);
+  const comp = q.get('SELECT * FROM complaints ORDER BY id DESC LIMIT 1');
+  assert.equal(comp.status, 'investigating'); assert.equal(comp.wa_phone, cust);
+  // money request → escalated to the owner, customer told it went for approval
+  reply = { reply: 'أنا عمر، رفعت طلب الاسترداد للإدارة للموافقة وحيتم الرد عليك.', escalate: true, reason: 'العميل يطلب استرداد قيمة الطلب' };
+  q.run("DELETE FROM notifications WHERE title LIKE '⚠️%'");
+  const b = '966500002222';
+  await say(b, '6');
+  const r3 = await say(b, 'عايز فلوسي ترجع كلها هسي');
+  assert.match(r3, /رفعت طلب الاسترداد/); assert.match(r3, /SUP-/);
+  assert.ok(q.get("SELECT 1 FROM notifications WHERE title LIKE '⚠️%رفع حالة واتساب للإدارة%'"));
+  assert.equal(q.get('SELECT status FROM support_tickets WHERE wa_phone = ? ORDER BY id DESC LIMIT 1', b).status, 'open', 'stays open for the owner');
+  // a reply promising money without escalation is never sent
+  reply = { reply: 'أنا سارة، حيتم تعويضك بمبلغ 5000 جنيه أكيد.', escalate: false, reason: '' };
+  const c2 = '966500003333';
+  await say(c2, '6');
+  const r4 = await say(c2, 'الخدمة كانت سيئة شديد وعايز حل');
+  assert.doesNotMatch(r4, /تعويضك بمبلغ/);
+  // when the complaint is resolved, the customer hears it on WhatsApp (inside the 24h window)
+  assert.equal(W.whatsappComplaintUpdate(comp.id, 'تم التواصل مع المتجر والمندوب، وتم تحسين التوصيل.'), true);
+  assert.ok(q.get("SELECT 1 FROM wa_messages WHERE wa_phone = ? AND by_layer = 'resolution'", cust));
+  delete process.env.GROQ_API_KEY; L.resetLlmState();
 });
 
 test('caps and password', async () => {

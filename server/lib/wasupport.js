@@ -19,6 +19,7 @@ import { accountsForWhatsApp, handleResetRequest } from './pwreset.js';
 import { storeAvailability } from './geo.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
 import { chat, llmEnabled } from '../ai/llm.js';
+import { sendText } from './whatsapp.js';
 
 const SESSION_MIN = 30;
 const ORDER_RE = /\bTW\s?(\d{6})\b/i;
@@ -138,11 +139,14 @@ function createComplaint(from, cust, body) {
     if (open) return `عندك شكوى مفتوحة على الطلب ${order.code} (${open.code}) — فريقنا شغال عليها وحنرد عليك في التطبيق (صفحة الشكاوى) أو هنا.\n${SIGN.omar}`;
   }
   const code = `CMP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-  q.run('INSERT INTO complaints(code, order_id, customer_id, store_id, courier_id, category, subject, body) VALUES (?,?,?,?,?,?,?,?)',
-    code, order?.id || null, cust.id, order?.store_id || null, order?.courier_id || null, 'other', order ? `شكوى عبر واتساب — الطلب ${order.code}` : 'شكوى عبر واتساب', String(body).slice(0, 2000));
+  const cid = Number(q.run('INSERT INTO complaints(code, order_id, customer_id, store_id, courier_id, category, subject, body, wa_phone) VALUES (?,?,?,?,?,?,?,?,?)',
+    code, order?.id || null, cust.id, order?.store_id || null, order?.courier_id || null, 'other', order ? `شكوى عبر واتساب — الطلب ${order.code}` : 'شكوى عبر واتساب', String(body).slice(0, 2000), from).lastInsertRowid);
   publish('admin', 'badges', {});
   record('complaint', `استلمت شكوى من …${String(from).slice(-4)} عبر واتساب (${code}${order ? ` — الطلب ${order.code}` : ''}) وسجّلتها، وحوّلتها لعمر للتحقيق.`, { complaint: code }, 'sarah');
-  return `تم تسجيل شكواك برقم ${code} ✅\nأنا عمر من قسم حل النزاعات، استلمت شكواك وحراجع سجل الطلب والإيصالات وأرد عليك في التطبيق (صفحة الشكاوى) أو هنا.\nشكراً لصبرك 🙏\n${SIGN.omar}`;
+  const ack = `تم تسجيل شكواك برقم ${code} ✅\nأنا عمر من قسم حل النزاعات، بفتح سجل الطلب الآن وأرد عليك بعد ثواني.\n${SIGN.omar}`;
+  // Omar investigates right away and answers in the same chat (no human needed unless money/compensation is involved).
+  const follow = resolveByEmployee(from, 'complaint', body, cust, [cust], { complaintId: cid, code, order }).then((r) => r?.text || null);
+  return [ack, follow];
 }
 
 // ---------------- layer 2: grounded AI ----------------
@@ -198,6 +202,99 @@ async function aiAnswer(from, cust, text) {
   } catch { return null; }
 }
 
+// ---------------- layer 3: the department resolves the case itself ----------------
+const ROLE = {
+  sarah: 'سارة، خدمة العملاء: تجاوبي على الاستفسارات العامة وحالة الطلبات وطريقة الاستخدام.',
+  omar: 'عمر، قسم حل النزاعات: تحقق في الشكوى من سجل الطلب (الأوقات، الحالات، الدفع، المندوب)، اشرح للعميل بوضوح ما يظهر في السجل وما سيحدث بعدها. اعتذر بلطف عن أي تقصير ظاهر في السجل.',
+  noura: 'نورة، انضمام الشركاء: تجاوبي على أسئلة تسجيل المتاجر وحالة طلب الانضمام والمستندات الناقصة ورسوم التسجيل.',
+  lian: 'ليان، التسويق: تجاوبي على أسئلة الإعلانات والترويج وحالة حملات المتجر.',
+};
+function deptFacts(dept, accounts, extra) {
+  const f = {};
+  const ids = accounts.map((a) => a.id);
+  if (extra?.order) {
+    const o = extra.order;
+    f.complaint = { code: extra.code, order: { code: o.code, status: STATUS_AR[o.status] || o.status, placedAt: o.created_at, acceptedAt: o.accepted_at, readyAt: o.ready_at, deliveredAt: o.delivered_at, total: o.total, paymentStatus: o.payment_status },
+      events: q.all('SELECT to_status, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: STATUS_AR[e.to_status] || e.to_status, note: e.note, at: e.created_at })) };
+  } else if (extra?.code) f.complaint = { code: extra.code, order: null };
+  if (dept === 'join' && ids.length) {
+    f.myStores = q.all(`SELECT s.id, s.name, s.approval_status, s.reg_fee_status, s.reg_fee_amount, s.rejection_reason FROM stores s WHERE s.owner_id IN (${ids.map(() => '?').join(',')})`, ...ids)
+      .map((s) => ({ name: s.name, status: { pending: 'قيد المراجعة', approved: 'معتمد', rejected: 'مرفوض', suspended: 'موقوف' }[s.approval_status] || s.approval_status, registrationFee: s.reg_fee_status, feeAmount: s.reg_fee_amount, rejectionReason: s.rejection_reason,
+        missingDocs: q.all("SELECT doc_type FROM store_documents WHERE store_id = ? AND verify_status IN ('rejected','pending')", s.id).map((d) => d.doc_type) }));
+    f.myCourierApplication = q.get(`SELECT approval_status, rejection_reason FROM courier_profiles WHERE user_id IN (${ids.map(() => '?').join(',')})`, ...ids) || null;
+  }
+  if (dept === 'ads' && ids.length) {
+    f.myCampaigns = q.all(`SELECT a.kind, a.package, a.placement, a.status, a.starts_at, a.ends_at, a.impressions, a.clicks FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE s.owner_id IN (${ids.map(() => '?').join(',')}) ORDER BY a.id DESC LIMIT 5`, ...ids);
+  }
+  return f;
+}
+/**
+ * The responsible AI employee answers the case end-to-end from verified data. Returns { text, escalate, reason }
+ * or null when no AI provider is available (then the case waits for staff). Money decisions are never promised.
+ */
+async function resolveByEmployee(from, dept, body, cust, accounts, extra = {}) {
+  if (!llmEnabled()) return null;
+  const emp = DEPT_EMP[dept]?.[0] || 'sarah';
+  const facts = { ...factsFor(from, cust, body), ...deptFacts(dept, accounts.filter(Boolean), extra) };
+  const sys = `${ROLE[emp] || ROLE.sarah}
+إنت موظف في تطبيق «توصيلة» وبترد على عميل في واتساب بنفسك وفوراً — ما في موظف بشري حيرد بعدك، فحل المشكلة بالكامل في ردك.
+اكتب بالعربي بلهجة سودانية مهذبة، رسالة واحدة واضحة (حتى 7 أسطر)، وابدأ بتقديم نفسك باسمك.
+قواعد صارمة:
+- استخدم فقط «الحقائق» أدناه. أي رقم أو حالة أو وقت لازم يكون موجود فيها. ممنوع التخمين.
+- ممنوع الوعد باسترداد فلوس أو تعويض أو خصم أو إلغاء حساب — دي قرارات الإدارة. لو العميل طالب بيها أو الحالة تستاهلها: escalate=true، وفي ردك قول إنك رفعت الطلب للإدارة للموافقة وحيتم الرد عليه.
+- لو المعلومة المطلوبة ما موجودة في الحقائق: escalate=true وقول للعميل إنك حولت سؤاله للإدارة.
+- ممنوع روابط غير رابط التطبيق الموجود في الحقائق، وممنوع أرقام هواتف، وممنوع طلب كلمة مرور أو رمز تحقق.
+أعد JSON فقط: {"reply":"...","escalate":false,"reason":""}
+الحقائق:
+${JSON.stringify(facts)}`;
+  const history = recentLog(from, 6).map((m) => ({ role: m.dir === 'in' ? 'user' : 'assistant', content: m.body.slice(0, 400) }));
+  try {
+    const r = await chat({ employee: emp, messages: [{ role: 'system', content: sys }, ...history.slice(0, -1), { role: 'user', content: String(body).slice(0, 1200) }], fast: true, timeoutMs: 9000, maxTokens: 500 });
+    const raw = String(r.message?.content || '').replace(/^```(json)?|```$/g, '').trim();
+    const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+    const allowedCodes = [...(facts.customer?.lastOrders || []).map((o) => o.code), facts.complaint?.order?.code].filter(Boolean);
+    const reply = safeAiReply(out.reply, { ...facts, customer: { lastOrders: allowedCodes.map((code) => ({ code })) } });
+    if (!reply) return null;
+    // Never promise money: a reply mentioning refunds/compensation together with a commitment is dropped unless escalated.
+    const moneyWord = /(تعويض|استرد|استرجاع|ترجيع|فلوسك|مبلغ|خصم|رصيد)/;
+    const commit = /(حيتم|حنرجع|بنرجع|حنعوض|بنعوض|حتستلم|حنحول|بنحول|مضمون|اكيد|أكيد|سنقوم|سيتم|حترجع)/;
+    if (!out.escalate && moneyWord.test(reply) && commit.test(reply)) return null;
+    const text = `${reply}\n${SIGN[emp] || SIGN.sarah}`;
+    record(dept, `${EMP_NAME[emp]} ردّ بنفسه على …${String(from).slice(-4)} عبر واتساب${out.escalate ? ` ورفع الحالة للإدارة (${String(out.reason || '').slice(0, 120)})` : ' وأغلق الحالة'}:\n${reply}`, { phone: `…${String(from).slice(-4)}`, ...(extra.code ? { complaint: extra.code } : {}) }, emp);
+    if (extra.complaintId) q.run("UPDATE complaints SET status = CASE WHEN status = 'open' THEN 'investigating' ELSE status END, updated_at = datetime('now') WHERE id = ?", extra.complaintId);
+    if (out.escalate) {
+      const owners = q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
+      for (const o of owners) notify(o.id, `⚠️ ${EMP_NAME[emp]} رفع حالة واتساب للإدارة`, `${String(out.reason || DEPT_AR[dept]).slice(0, 120)}`, extra.complaintId ? '#/complaints' : '#/complaints?tab=whatsapp');
+    }
+    return { text, escalate: !!out.escalate, reason: out.reason || '', emp };
+  } catch { return null; }
+}
+const EMP_NAME = { sarah: 'سارة', omar: 'عمر', noura: 'نورة', lian: 'ليان', maryam: 'مريم' };
+
+/** A case for a department: the employee answers at once; a staff ticket exists only if the case needs a human. */
+function handoff(from, dept, body, cust, accounts) {
+  const t = openTicket(from, dept, body, cust || accounts[0]);
+  if (!t) return 'استلمنا رسائلك اليوم، وفريقنا شغال عليها.';
+  return resolveByEmployee(from, dept, body, cust, accounts).then((r) => {
+    if (r && !r.escalate) { q.run("UPDATE support_tickets SET status = 'handled', note = ?, handled_at = datetime('now') WHERE id = ?", `ردّ ${EMP_NAME[r.emp]} آلياً وحلّ الحالة`, t.id); publish('admin', 'badges', {}); return r.text; }
+    if (r && r.escalate) { q.run('UPDATE support_tickets SET note = ? WHERE id = ?', `رفعها ${EMP_NAME[r.emp]} للإدارة: ${String(r.reason).slice(0, 200)}`, t.id); return `${r.text}\n(رقم المتابعة: ${t.code})`; }
+    return `تم تسجيل طلبك برقم ${t.code} ✅ وحوّلته لـ ${DEPT_EMP[dept][1].split(' (')[0]}، وحيرد عليك هنا في أقرب وقت.\n${SIGN.sarah}`;
+  });
+}
+
+/** When a complaint that came from WhatsApp is resolved, tell the customer there (free only inside the 24 h window). */
+export function whatsappComplaintUpdate(complaintId, text) {
+  try {
+    const c = q.get('SELECT code, wa_phone FROM complaints WHERE id = ?', complaintId);
+    if (!c?.wa_phone) return false;
+    if (!q.get("SELECT 1 FROM wa_messages WHERE wa_phone = ? AND dir = 'in' AND julianday(created_at) > julianday('now','-23 hours')", c.wa_phone)) return false; // outside the free window: in-app notice only
+    const msg = `بخصوص شكواك ${c.code}:\n${String(text).slice(0, 700)}\n${SIGN.omar}`;
+    logMsg(c.wa_phone, 'out', msg, 'resolution');
+    sendText(c.wa_phone, msg).catch(() => {});
+    return true;
+  } catch { return false; }
+}
+
 // ---------------- the desk ----------------
 function instant(intent, from, cust, accounts, text) {
   const name = firstName((cust || accounts[0])?.name);
@@ -247,10 +344,10 @@ function instant(intent, from, cust, accounts, text) {
       if (cust && text.length > 25) { clearSession(from); return createComplaint(from, cust, text); } // already described the problem
       setSession(from, 'await_details', 'complaint');
       return cust ? `آسفين جداً على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة، ورقم الطلب (يبدأ بـ TW) لو موجود، وأنا أحوّلها فوراً لقسم حل النزاعات.\n${SIGN.sarah}`
-        : `آسفين على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة (ورقم الطلب لو موجود)، وحنسجلها وموظف يرد عليك هنا.\n${SIGN.sarah}`;
+        : `آسفين على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة (ورقم الطلب لو موجود)، وعمر من قسم حل النزاعات حيرد عليك فوراً.\n${SIGN.sarah}`;
     case 'human':
       setSession(from, 'await_details', 'other');
-      return `أكيد 👍 اكتب رسالتك في رسالة واحدة، وأوصلها للموظف المختص ويرد عليك هنا في واتساب في أقرب وقت.\n${SIGN.sarah}`;
+      return `أكيد 👍 اكتب سؤالك أو مشكلتك بالتفصيل في رسالة واحدة، والموظف المختص حيرد عليك فوراً هنا.\n${SIGN.sarah}`;
     default: return null;
   }
 }
@@ -266,7 +363,14 @@ export function handleSupportMessage(from, text) {
     const accounts = accountsForWhatsApp(from).filter((u) => u.status === 'active');
     const cust = accounts.find((u) => u.role === 'customer');
     const s = sessionOf(from);
-    const done = (reply, layer) => { if (reply) logMsg(from, 'out', reply, layer); return reply; };
+    // reply can be a string, a promise, or a list of them (sent in order); each is logged when it is ready
+    const logOne = (r, layer) => Promise.resolve(r).then((t) => { if (t) logMsg(from, 'out', t, layer); return t; });
+    const done = (reply, layer) => {
+      if (Array.isArray(reply)) return reply.map((r) => (typeof r === 'string' ? (logMsg(from, 'out', r, layer), r) : logOne(r, layer)));
+      if (reply && typeof reply.then === 'function') return logOne(reply, layer);
+      if (reply) logMsg(from, 'out', reply, layer);
+      return reply;
+    };
 
     // Waiting for something specific
     if (s?.state === 'await_store' && body) {
@@ -276,11 +380,12 @@ export function handleSupportMessage(from, text) {
     }
     if (s?.state === 'await_details' && body && !/^\s*[1-6]\s*$/.test(norm(body))) {
       clearSession(from);
-      if (s.dept === 'complaint' && cust) return done(createComplaint(from, cust, body), 'rules');
-      const t = openTicket(from, s.dept, body, cust || accounts[0]);
-      if (!t) return done('استلمنا رسائلك اليوم، وفريقنا حيرد عليك قريباً.', 'rules');
-      record(s.dept, `رسالة واتساب من …${String(from).slice(-4)} (${DEPT_AR[s.dept]}) سجّلتها برقم ${t.code} وحوّلتها لـ ${DEPT_EMP[s.dept][1]}.`, { ticket: t.code });
-      return done(`تم تسجيل طلبك برقم ${t.code} ✅\nحوّلته لـ ${DEPT_EMP[s.dept][1].split(' (')[0]}، وموظف حيرد عليك هنا في واتساب في أقرب وقت (عادةً خلال دقائق في أوقات العمل).\n${SIGN.sarah}`, 'rules');
+      if (s.dept === 'complaint' && cust) return done(createComplaint(from, cust, body), 'employee');
+      // a plain question typed after «6» may be one the instant layer knows
+      const known = s.dept === 'other' && detectIntent(body);
+      if (known === 'complaint') return done(cust ? createComplaint(from, cust, body) : handoff(from, 'complaint', body, cust, accounts), 'employee');
+      if (['order', 'fee', 'cities', 'payment', 'howto', 'cancel', 'open', 'join', 'ads', 'account'].includes(known)) return done(instant(known, from, cust, accounts, body), 'rules');
+      return done(handoff(from, s.dept, body, cust, accounts), 'employee');
     }
 
     // Layer 1: instant, rule-based answers from real data
@@ -291,7 +396,9 @@ export function handleSupportMessage(from, text) {
     const name = firstName((cust || accounts[0])?.name);
     return aiAnswer(from, cust, body).then((a) => {
       if (a?.reply) return done(`${a.reply}\n${SIGN.sarah}`, `ai:${a.provider}`);
-      if (a && a.route !== 'none') { const r = instant(a.route === 'human' ? 'human' : a.route, from, cust, accounts, body); if (r) return done(r, `ai-route:${a.route}`); }
+      if (a && a.route === 'complaint' && cust) return done(createComplaint(from, cust, body), 'ai-route:complaint');
+      if (a && ['human', 'complaint'].includes(a.route)) return done(handoff(from, a.route === 'complaint' ? 'complaint' : 'other', body, cust, accounts), `ai-route:${a.route}`);
+      if (a && a.route !== 'none') { const r = instant(a.route, from, cust, accounts, body); if (r) return done(r, `ai-route:${a.route}`); }
       setSession(from, 'menu');
       return done(`ما فهمت سؤالك تماماً${name ? ` يا ${name}` : ''} 🙏\n${MENU('').split('\n').slice(2).join('\n')}`, 'fallback');
     }).catch(() => done(MENU(name), 'fallback'));
