@@ -90,17 +90,13 @@ function siteFooter() {
   const year = new Date().getFullYear();
   return html`<footer class="site-footer">
     <div class="f-contact">
-      <h3>للاستفسار أو الشكوى تواصل معنا</h3>
-      <p>فريق خدمة العملاء يرد عليك ويحوّلك للقسم المختص</p>
+      <div class="f-txt"><b>للاستفسار أو الشكوى تواصل معنا</b><span>نحوّلك للقسم المختص</span></div>
       ${wa ? html`<a class="wa-btn" href="https://wa.me/${wa}?text=${encodeURIComponent('مرحباً توصيلة')}" target="_blank" rel="noopener" aria-label="تواصل معنا عبر واتساب">
-        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg>
-        <span>تواصل عبر واتساب</span></a>` : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>${state.meta?.support || ''}</span></a>`}
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg><span>واتساب</span></a>`
+      : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>اتصل بنا</span></a>`}
     </div>
-    <div class="f-links">
-      <a href="/merchant/#/register">🏪 سجّل متجرك</a><a href="/courier/#/register">🛵 انضم كمندوب</a><a href="/merchant/#/promote">📣 أعلن معنا</a>
-      <a href="/legal/terms.html">الشروط والأحكام</a><a href="/legal/privacy.html">سياسة الخصوصية</a>
-    </div>
-    <div class="f-bottom">${brand(true)}<span>© ${year} توصيلة — جميع الحقوق محفوظة</span></div>
+    <div class="f-links"><a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
+    <div class="f-bottom">© ${year} توصيلة — جميع الحقوق محفوظة</div>
   </footer>`;
 }
 

@@ -99,12 +99,11 @@
 .slide.ad-space .cta { background: var(--orange); color: #fff; }
 .ad-space-card .cover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; border: 2px dashed var(--orange); background: var(--orange-50); color: var(--orange); }
 .ad-space-card .cover span { font-size: 1.8rem; } .ad-space-card .cover small { color: var(--gray-500); font-weight: 700; }
-/* Footer */
-.site-footer { margin: 2rem -1rem 0; background: #0f0f11; color: #d6d6db; padding: 1.6rem 1.2rem calc(1.2rem + 70px); text-align: center; border-radius: 22px 22px 0 0; }
-.site-footer h3 { color: #fff; font-size: 1.05rem; } .site-footer p { font-size: .82rem; color: #9a9aa3; margin: .3rem 0 .9rem; }
-.wa-btn { display: inline-flex; align-items: center; gap: .5rem; background: #25D366; color: #fff; font-weight: 800; padding: .65rem 1.2rem; border-radius: 999px; text-decoration: none; box-shadow: 0 8px 22px rgba(37,211,102,.35); transition: transform .15s; }
-.wa-btn:hover { transform: translateY(-2px); }
-.f-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem 1rem; margin: 1.3rem 0 1rem; padding-top: 1rem; border-top: 1px solid #26262c; }
-.f-links a { color: #c9c9cf; font-size: .8rem; font-weight: 700; text-decoration: none; } .f-links a:hover { color: var(--orange); }
-.f-bottom { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-size: .74rem; color: #77777f; }
-.f-bottom .brand { transform: scale(.85); }
+/* Footer (compact) */
+.site-footer { margin: 1.5rem -1rem -1rem; background: #0f0f11; color: #d6d6db; padding: .9rem 1rem .8rem; border-radius: 16px 16px 0 0; }
+.f-contact { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.f-txt { display: flex; flex-direction: column; min-width: 0; } .f-txt b { color: #fff; font-size: .86rem; } .f-txt span { font-size: .7rem; color: #8e8e97; }
+.wa-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .3rem; background: #25D366; color: #fff; font-weight: 800; font-size: .8rem; padding: .42rem .8rem; border-radius: 999px; text-decoration: none; }
+.f-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem .8rem; margin: .7rem 0 .4rem; padding-top: .6rem; border-top: 1px solid #26262c; }
+.f-links a { color: #b9b9c0; font-size: .7rem; font-weight: 700; text-decoration: none; } .f-links a:hover { color: var(--orange); }
+.f-bottom { text-align: center; font-size: .66rem; color: #6f6f78; }
