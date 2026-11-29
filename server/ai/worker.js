@@ -1,5 +1,6 @@
 // AI Office background worker: runs queued tasks through their playbooks with leases, retries (exponential backoff),
 // dead-letter handling (failed + owner notified), event triggers with de-duplication, the daily report, and log retention.
+import { slaCheck } from '../lib/wasupport.js';
 import { q } from '../db.js';
 import { notify } from '../lib/events.js';
 import { EMPLOYEES, LIMITS } from './employees.js';
@@ -222,7 +223,9 @@ export function pruneAiLogs(days = 90) {
   const a = q.run("DELETE FROM ai_tool_calls WHERE created_at < datetime('now', ?)", cut).changes;
   const b = q.run("DELETE FROM ai_usage WHERE created_at < datetime('now', ?)", cut).changes;
   const m = q.run("DELETE FROM ai_messages WHERE created_at < datetime('now', ?) AND task_id IN (SELECT id FROM ai_tasks WHERE status IN ('completed','cancelled'))", cut).changes;
-  return a + b + m;
+  const w = q.run("DELETE FROM wa_messages WHERE created_at < datetime('now', ?)", cut).changes; // WhatsApp support transcripts
+  q.run("DELETE FROM wa_sessions WHERE updated_at < datetime('now', '-1 day')");
+  return a + b + m + w;
 }
 
 let timer = null, scanTimer = null;
@@ -230,8 +233,10 @@ export function startAiWorker() {
   ensureEmployees();
   if (process.env.NODE_ENV !== 'test' && applyGoLive()) console.log('[ai] monitoring mode off — team running (owner decision)');
   if (timer) return;
-  timer = setInterval(() => { try { tick(); } catch (e) { console.error('[ai] tick', e.message); } }, 5_000);
-  scanTimer = setInterval(() => { try { scanEvents(); pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 60_000);
+  timer = setInterval(() => { try { tick(); } catch (e) { console.error('[ai] tick', e.message); } }, 2_000);
+  // New complaints/applications are picked up within ~20 s; housekeeping runs once a minute.
+  let n = 0;
+  scanTimer = setInterval(() => { try { scanEvents(); slaCheck(); if (++n % 3 === 0) pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 20_000);
   timer.unref?.(); scanTimer.unref?.();
   if (process.env.NODE_ENV !== 'test') setTimeout(() => import('./llm.js').then((m) => m.selfTest()).catch(() => {}), 4000).unref?.();
 }

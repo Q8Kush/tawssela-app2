@@ -163,7 +163,7 @@ async function runVirtual(name, args, empKey, ctx) {
  * Run one conversational turn for an employee. Returns { text, mode: 'ai'|'rules', provider? }.
  * Posts the final answer to the thread (and intermediate consultations appear as colleague messages).
  */
-export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, parentTaskId = null, meetingId = null, meetingParticipants = null, topic = null, recipient = 'owner', persistPrompt = false }) {
+export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, parentTaskId = null, meetingId = null, meetingParticipants = null, topic = null, recipient = 'owner', persistPrompt = false, fast = false, budgetMs = null }) {
   const emp = employee(employeeKey);
   if (!emp || emp.status !== 'active') return { text: `${EMPLOYEES[employeeKey]?.name || employeeKey} موقوف حالياً.`, mode: 'rules' };
   const taskId = createTask({ title: `محادثة: ${String(prompt || '').slice(0, 70)}`, assignee: employeeKey, requestedBy: parentTaskId ? (q.get('SELECT assignee FROM ai_tasks WHERE id = ?', parentTaskId)?.assignee || 'owner') : 'owner', parentId: null, kind: 'agent.chat', refs: { thread, text: prompt, meetingId }, source: 'chat' });
@@ -175,9 +175,16 @@ export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, 
   if (!messages.some((m) => m.role === 'user')) messages.push({ role: 'user', content: prompt || 'قدّم تحديثاً مختصراً عن وضع قسمك.' });
   const tools = toolDefs(employeeKey, ctx);
   let provider = null, model = null;
+  // Live conversation: fast models raced across providers, fewer steps, and a hard time budget.
+  const steps = fast ? 4 : MAX_STEPS;
+  const deadline = Date.now() + (budgetMs || (fast ? 25_000 : 120_000));
   try {
-    for (let step = 0; step < MAX_STEPS; step++) {
-      const r = await chat({ employee: employeeKey, taskId, messages, tools: step < MAX_STEPS - 1 ? tools : null });
+    for (let step = 0; step < steps; step++) {
+      const left = deadline - Date.now();
+      if (left < 2500) throw Object.assign(new Error('time_budget'), { ar: 'استغرق الرد وقتاً أطول من المسموح' });
+      const last = step === steps - 1 || left < 9000; // near the limit: answer now with what is known
+      if (last && step > 0) messages.push({ role: 'system', content: 'أجب الآن مباشرة في رسالة مختصرة بما جمعته من بيانات، بدون استدعاء أدوات إضافية.' });
+      const r = await chat({ employee: employeeKey, taskId, messages, tools: last ? null : tools, fast, timeoutMs: fast ? Math.min(8000, left - 500) : null, maxTokens: fast ? 700 : 1200 });
       provider = r.providerName; model = r.model;
       const msg = r.message;
       const calls = msg.tool_calls || [];

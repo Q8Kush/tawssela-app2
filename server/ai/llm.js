@@ -28,6 +28,8 @@ export function setLlmEnabled(on) {
 
 // ---------- health state per provider (in memory) ----------
 const state = new Map(); // id -> { models, coolUntil, fails, lastError, lastOkAt }
+const modelCool = new Map(); // `${provider}:${model}` -> until (a rate-limited model is skipped instantly, not retried)
+const cooling = (p, m) => (modelCool.get(`${p.id}:${m}`) || 0) > Date.now();
 const st = (id) => { if (!state.has(id)) state.set(id, { models: null, coolUntil: 0, fails: 0, lastError: null, lastOkAt: null }); return state.get(id); };
 
 export function usage() {
@@ -37,7 +39,7 @@ export function usage() {
   const c = caps();
   return {
     configured: llmConfigured(), enabled: llmEnabled(), cost: 'free tiers only — no paid service is enabled',
-    providers: providers().map((p) => { const s = st(p.id); return { id: p.id, name: p.name, model: p.model || s.models?.[0] || null, cooling: s.coolUntil > Date.now(), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
+    providers: providers().map((p) => { const s = st(p.id); const known = [...new Set([...(s.fast || []), ...(s.models || [])])]; return { id: p.id, name: p.name, model: p.model || s.fast?.[0] || s.models?.[0] || null, cooling: s.coolUntil > Date.now() || (known.length > 0 && known.every((m) => cooling(p, m))), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
     provider: providers()[0]?.name || null, model: providers()[0] ? (providers()[0].model || st(providers()[0].id).models?.[0] || null) : null,
     today: { tokens: day.t, calls: day.calls, failed: day.failed || 0, cap: c.daily }, month: { tokens: month.t, calls: month.calls, cap: c.monthly }, byModel: byProvider,
   };
@@ -45,13 +47,13 @@ export function usage() {
 
 let transport = null; // tests only: (provider, body, path) => response JSON
 export function setLlmTransport(fn) { if (process.env.NODE_ENV === 'test' || process.env.AI_TEST_TRANSPORT === '1') transport = fn; }
-export function resetLlmState() { state.clear(); }
+export function resetLlmState() { state.clear(); modelCool.clear(); }
 
-async function http(p, path, body) {
+async function http(p, path, body, timeoutMs = null) {
   if (transport) return transport(p, body, path);
   const r = await fetch(`${p.baseUrl}${path}`, {
     method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(p.apiKey ? { Authorization: `Bearer ${p.apiKey}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(body ? 25_000 : 15_000),
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs || (body ? 20_000 : 10_000)),
   });
   const text = await r.text();
   if (!r.ok) throw Object.assign(new Error(`${p.id} ${r.status}: ${text.slice(0, 200)}`), { httpStatus: r.status });
@@ -75,51 +77,80 @@ async function modelsFor(p) {
 }
 async function modelFor(p) { return (await modelsFor(p))[0]; }
 
-/**
- * One chat completion with tool support. Tries providers in order; a provider that errors or rate-limits is cooled
- * down (exponential, max 15 min) and the next is used. Returns { message, provider, model }.
- */
-export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200 }) {
-  if (!llmEnabled()) throw Object.assign(new Error('llm_disabled'), { ar: 'الذكاء الاصطناعي غير مفعّل' });
-  const u = usage();
-  if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
-  const errors = [];
-  for (const p of providers()) {
-    const s = st(p.id);
-    if (s.coolUntil > Date.now()) { errors.push(`${p.id}: cooling`); continue; }
-    const t0 = Date.now();
-    let model = null;
+// Fast, non-reasoning models for live conversations (WhatsApp, office chat): ~1–2 s on the free tiers.
+const FAST = {
+  groq: [/^llama-3\.3-70b-versatile$/, /^llama-3\.1-8b-instant$/, /^meta-llama\/llama-4-scout/],
+  gemini: [/^gemini-[\d.]+-flash-lite$/, /^gemini-flash-lite-latest$/, /^gemini-[\d.]+-flash$/],
+};
+async function fastModelsFor(p) {
+  if (p.model) return [p.model];
+  const s = st(p.id);
+  if (!s.fast) {
+    let ids = [];
+    try { const res = await http(p, '/models', null, 6000); ids = (res.data || []).map((m) => String(m.id).replace(/^models\//, '')).filter((id) => !BAD.test(id)); } catch { /* fall back to the normal list */ }
+    const out = [];
+    for (const re of FAST[p.id] || []) for (const id of ids.filter((x) => re.test(x)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).slice(0, 1)) if (!out.includes(id)) out.push(id);
+    s.fast = out.length ? out : (await modelsFor(p)).slice(0, 2);
+  }
+  return s.fast;
+}
+
+/** One provider, its first available model(s), with a short timeout. Throws on failure (and cools the model). */
+async function tryProvider(p, { messages, tools, maxTokens, fast, timeoutMs, employee, taskId }) {
+  const s = st(p.id);
+  const t0 = Date.now();
+  const list = (fast ? await fastModelsFor(p) : await modelsFor(p)).filter((m) => !cooling(p, m));
+  if (!list.length) throw new Error(`${p.id}: all models cooling`);
+  let lastErr;
+  for (const model of list.slice(0, fast ? 2 : 4)) {
+    const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
     try {
-      let res, lastErr;
-      for (const candidate of await modelsFor(p)) {
-        model = candidate;
-        const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
-        try {
-          const reasoning = p.id === 'gemini' || /gpt-oss/.test(model);
-          try { res = await http(p, '/chat/completions', reasoning ? { ...body, reasoning_effort: 'low' } : body); } catch (e) {
-            if (reasoning && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body); else throw e;
-          }
-          if (s.models && s.models[0] !== model) s.models = [model, ...s.models.filter((m) => m !== model)]; // remember what works
-          break;
-        } catch (e) {
-          lastErr = e;
-          if (e.httpStatus && ![429, 500, 503, 404].includes(e.httpStatus)) throw e; // overloaded / retired / timed-out model: try the next one
-        }
+      const reasoning = p.id === 'gemini' || /gpt-oss/.test(model);
+      let res;
+      try { res = await http(p, '/chat/completions', reasoning ? { ...body, reasoning_effort: fast ? 'none' : 'low' } : body, timeoutMs); } catch (e) {
+        if (reasoning && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body, timeoutMs); else throw e;
       }
-      if (!res) throw lastErr || new Error(`${p.id}: no model answered`);
       const message = res.choices?.[0]?.message;
       if (!message) throw new Error(`${p.id}: empty response`);
       q.run('INSERT INTO ai_usage(employee, task_id, model, prompt_tokens, completion_tokens, ok, ms) VALUES (?,?,?,?,?,1,?)', employee, taskId, `${p.id}:${model}`, res.usage?.prompt_tokens || 0, res.usage?.completion_tokens || 0, Date.now() - t0);
       s.fails = 0; s.lastError = null; s.lastOkAt = new Date().toISOString();
-      return { message, provider: p.id, providerName: p.name, model };
+      return { message, provider: p.id, providerName: p.name, model, ms: Date.now() - t0 };
     } catch (e) {
-      s.fails += 1;
-      s.lastError = String(e.message).slice(0, 200);
+      lastErr = e;
+      // rate-limited / overloaded / timed out: skip this model for a while instead of waiting on it again
       const rate = e.httpStatus === 429;
-      if (e.httpStatus === 404) s.models = null; // model list changed: rediscover next time
-      s.coolUntil = Date.now() + Math.min(15 * 60_000, (rate ? 60_000 : 20_000) * 2 ** Math.min(4, s.fails - 1));
-      q.run('INSERT INTO ai_usage(employee, task_id, model, ok, error, ms) VALUES (?,?,?,0,?,?)', employee, taskId, `${p.id}:${model || '?'}`, s.lastError, Date.now() - t0);
-      errors.push(`${p.id}: ${s.lastError}`);
+      modelCool.set(`${p.id}:${model}`, Date.now() + (rate ? 90_000 : e.name === 'TimeoutError' || e.httpStatus >= 500 ? 30_000 : 10_000));
+      if (e.httpStatus === 404) { s.models = null; s.fast = null; }
+      if (e.httpStatus && ![429, 500, 502, 503, 404].includes(e.httpStatus)) break;
+    }
+  }
+  s.fails += 1; s.lastError = String(lastErr?.message || 'failed').slice(0, 200);
+  q.run('INSERT INTO ai_usage(employee, task_id, model, ok, error, ms) VALUES (?,?,?,0,?,?)', employee, taskId, `${p.id}:?`, s.lastError, Date.now() - t0);
+  throw lastErr || new Error(`${p.id}: failed`);
+}
+
+/**
+ * One chat completion with tool support. Tries providers in order; a provider that errors or rate-limits is cooled
+ * down (exponential, max 15 min) and the next is used. Returns { message, provider, model }.
+ */
+export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200, fast = false, timeoutMs = null }) {
+  if (!llmEnabled()) throw Object.assign(new Error('llm_disabled'), { ar: 'الذكاء الاصطناعي غير مفعّل' });
+  const u = usage();
+  if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
+  const opts = { messages, tools, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId };
+  const live = providers().filter((p) => st(p.id).coolUntil <= Date.now());
+  const pool = live.length ? live : providers(); // never give up without trying at least once
+  const errors = [];
+  if (fast) {
+    // Live conversation: ask every provider at once and take the first good answer.
+    try { return await Promise.any(pool.map((p) => tryProvider(p, opts).catch((e) => { errors.push(`${p.id}: ${String(e.message).slice(0, 120)}`); throw e; }))); } catch { /* all failed */ }
+  } else {
+    for (const p of pool) {
+      try { return await tryProvider(p, opts); } catch (e) {
+        const s = st(p.id);
+        if (s.fails >= 3) s.coolUntil = Date.now() + Math.min(5 * 60_000, 20_000 * 2 ** Math.min(4, s.fails - 3));
+        errors.push(`${p.id}: ${String(e.message).slice(0, 120)}`);
+      }
     }
   }
   throw Object.assign(new Error(`all_providers_failed: ${errors.join(' | ')}`), { ar: 'كل مزوّدي الذكاء الاصطناعي غير متاحين الآن' });

@@ -85,3 +85,8 @@
 .pkg-platinum .btn { background: #fff; color: var(--black); border-color: #fff; }
 
 .duties { list-style: none; margin: .5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; color: var(--gray-700, #444); }
+
+.wa-log { display: flex; flex-direction: column; gap: .35rem; margin-top: .5rem; max-height: 320px; overflow: auto; background: #efeae2; padding: .6rem; border-radius: 12px; }
+.wa-msg { max-width: 85%; padding: .4rem .6rem; border-radius: 10px; white-space: pre-line; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: .15rem; }
+.wa-msg.in { align-self: flex-start; background: #fff; } .wa-msg.out { align-self: flex-end; background: #d9fdd3; }
+.wa-msg small { font-size: .65rem; color: #667; }

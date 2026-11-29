@@ -579,6 +579,14 @@ CREATE TABLE IF NOT EXISTS wa_sessions (
   dept TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS wa_messages (
+  id INTEGER PRIMARY KEY,
+  wa_phone TEXT NOT NULL,
+  dir TEXT NOT NULL CHECK (dir IN ('in','out')),
+  body TEXT NOT NULL,
+  by_layer TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS support_tickets (
   id INTEGER PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,
@@ -831,6 +839,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_ad ON orders(ad_campaign_id);
 CREATE INDEX IF NOT EXISTS idx_ad_clicks ON ad_clicks(user_id, campaign_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, id);
 CREATE INDEX IF NOT EXISTS idx_support_phone ON support_tickets(wa_phone, created_at);
+CREATE INDEX IF NOT EXISTS idx_wa_messages ON wa_messages(wa_phone, id);
 `;
 
 /**
@@ -897,6 +906,7 @@ const MIGRATIONS = [
   ['orders', 'ad_campaign_id', 'INTEGER'],
   ['orders', 'ad_fee', 'INTEGER NOT NULL DEFAULT 0'],
   ['statements', 'ad_fees', 'INTEGER NOT NULL DEFAULT 0'],
+  ['support_tickets', 'sla_alerted_at', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

@@ -1,43 +1,53 @@
-// WhatsApp customer support desk, handled by Sarah (customer service) in the AI office.
+// WhatsApp customer support desk — Sarah (customer service) and the team, in three layers that work together:
 //
-// A customer taps the WhatsApp button in the app («للاستفسار أو الشكوى تواصل معنا»), WhatsApp opens our business
-// number, and Sarah answers with a short menu. Each choice goes to the right department:
-//   1 order status → Sarah answers from the customer's own orders (matched by their WhatsApp number)
-//   2 complaint    → a real complaint ticket (registered customers) → Sarah triages → Omar (disputes)
-//   3 join         → registration links; recorded for Noura (stores) / Khalid (couriers)
-//   4 promotions   → «روّج متجرك» guide; recorded for Lian (marketing)
-//   5 password     → the secure WhatsApp reset flow (lib/pwreset.js)
-//   6 other        → a support ticket the staff answer back on WhatsApp
-// Routing is fixed rules (no AI model decides). Replies stay inside the customer-opened 24h window, so they are free.
+//  1) Instant answers (rules, < 1 s, never wrong): understand Sudanese/Arabic phrasing and answer from the app's
+//     real data — order status, delivery fees per city, covered cities, is a store open now, how to pay / order /
+//     cancel, joining, promotions, password reset. Same answer every time; no AI involved.
+//  2) Smart answers (fast AI, only when the rules do not recognise the question): one quick model call that may
+//     answer ONLY from a facts sheet built from the database (cities, fees, stores open now, this customer's orders,
+//     policies). Output is checked (length, no foreign links/phones). If the AI is unsure, slow or unavailable,
+//     the customer gets a clear menu and a human — never a guess.
+//  3) Hand-off: complaints become real complaint tickets (Sarah triages → Omar), other cases become support
+//     tickets for the staff; each department introduces itself in the chat; a ticket unanswered for 15 minutes
+//     alerts the owner (worker SLA check).
+// Replies stay inside the customer-opened 24-hour window, so they are free. Every message in/out is logged for
+// the staff transcript and for conversation context.
 import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { notify, publish } from './events.js';
 import { accountsForWhatsApp, handleResetRequest } from './pwreset.js';
+import { storeAvailability } from './geo.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
+import { chat, llmEnabled } from '../ai/llm.js';
 
 const SESSION_MIN = 30;
 const ORDER_RE = /\bTW\s?(\d{6})\b/i;
 const STATUS_AR = {
-  PLACED: 'بانتظار قبول المتجر', ACCEPTED: 'المتجر يجهّز طلبك', PREPARING: 'قيد التجهيز', READY: 'جاهز وبانتظار المندوب', PICKED_UP: 'مع المندوب',
-  ON_THE_WAY: 'في الطريق إليك', DELIVERED: 'تم التوصيل', CANCELLED: 'ملغي', REJECTED: 'مرفوض من المتجر', DELIVERY_FAILED: 'تعذّر التوصيل',
+  PLACED: 'بانتظار قبول المتجر', ACCEPTED: 'المتجر قبل طلبك', PREPARING: 'قيد التجهيز', READY: 'جاهز وبانتظار المندوب', PICKED_UP: 'مع المندوب',
+  ON_THE_WAY: 'في الطريق إليك 🛵', DELIVERED: 'تم التوصيل ✅', CANCELLED: 'ملغي', REJECTED: 'مرفوض من المتجر', DELIVERY_FAILED: 'تعذّر التوصيل',
 };
 export const DEPT_AR = { order: 'استفسار عن طلب', complaint: 'شكوى', join: 'الانضمام كشريك', ads: 'الإعلانات والترويج', account: 'الحساب وكلمة المرور', other: 'استفسار عام' };
 const DEPT_EMP = { order: ['sarah', 'سارة (خدمة العملاء)'], complaint: ['omar', 'عمر (حل النزاعات)'], join: ['noura', 'نورة (انضمام المنشآت) وخالد (المناديب)'], ads: ['lian', 'ليان (التسويق)'], account: ['sarah', 'سارة (خدمة العملاء)'], other: ['sarah', 'سارة (خدمة العملاء)'] };
+const SIGN = { sarah: '— سارة، خدمة العملاء 🎧', omar: '— عمر، قسم حل النزاعات ⚖️', noura: '— نورة، انضمام الشركاء 🏪', lian: '— ليان، التسويق 📣', maryam: '— مريم، المالية 💰' };
 
 const publicUrl = () => process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'http://localhost:8080');
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
-const norm = (t) => String(t || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+const money = (n) => `${Number(n || 0).toLocaleString('en-US')} ج.س`;
+/** Arabic normaliser for matching: hamza/alef forms, ta marbuta, alef maqsura, diacritics, tatweel, Arabic digits. */
+export const norm = (t) => String(t || '')
+  .replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).toLowerCase().trim();
 
 export const MENU = (name) => `أهلاً${name ? ` ${name}` : ''} 👋 معاك سارة من خدمة عملاء توصيلة 🎧
-اكتب رقم الخدمة:
+اسألني أي سؤال مباشرة (مثلاً: «وين طلبي؟» أو «كم التوصيل في أم درمان؟»)، أو اكتب رقم الخدمة:
 1️⃣ استفسار عن طلب
 2️⃣ شكوى
 3️⃣ الانضمام كمتجر أو مندوب
 4️⃣ الإعلانات وترويج المتاجر
 5️⃣ نسيت كلمة المرور
-6️⃣ استفسار آخر / التحدث مع موظف`;
+6️⃣ التحدث مع موظف`;
 
-/** Is the WhatsApp session of this number waiting for something (details of a complaint, a menu choice)? */
+// ---------------- conversation state + log ----------------
 export function sessionOf(from) {
   const s = q.get('SELECT * FROM wa_sessions WHERE wa_phone = ?', from);
   if (!s) return null;
@@ -47,38 +57,71 @@ export function sessionOf(from) {
 const setSession = (from, state, dept = null) => q.run(`INSERT INTO wa_sessions(wa_phone, state, dept, updated_at) VALUES (?,?,?, datetime('now'))
   ON CONFLICT(wa_phone) DO UPDATE SET state = excluded.state, dept = excluded.dept, updated_at = excluded.updated_at`, from, state, dept);
 const clearSession = (from) => q.run('DELETE FROM wa_sessions WHERE wa_phone = ?', from);
+const logMsg = (from, dir, body, by = null) => q.run('INSERT INTO wa_messages(wa_phone, dir, body, by_layer) VALUES (?,?,?,?)', from, dir, String(body || '').slice(0, 2000), by);
+const recentLog = (from, n = 6) => q.all('SELECT dir, body FROM wa_messages WHERE wa_phone = ? AND julianday(created_at) > julianday(\'now\',\'-1 day\') ORDER BY id DESC LIMIT ?', from, n).reverse();
 
 /** The message is clearly not a verification code reply (so the OTP handler must not treat its digits as a code). */
 export const isSupportText = (from, text) => !!sessionOf(from)?.state?.startsWith('await') || ORDER_RE.test(String(text || ''));
 
-function pickDept(text) {
+// ---------------- data helpers (real data only) ----------------
+const activeCities = () => q.all('SELECT * FROM cities WHERE active = 1 ORDER BY sort, id');
+const soonCities = () => q.all('SELECT name_ar FROM cities WHERE active = 0 ORDER BY sort, id LIMIT 8').map((c) => c.name_ar);
+function cityIn(text) {
   const t = norm(text);
-  const n = /^\s*([1-6])\s*$/.exec(t)?.[1];
-  if (n) return ['order', 'complaint', 'join', 'ads', 'account', 'other'][Number(n) - 1];
-  if (/شكو|شكي|مشكل|زعلان|تأخر|اتأخر|ناقص|غلط|سيئ|رديء|استرداد|ترجيع/.test(t)) return 'complaint';
-  if (/طلبي|الطلب|طلب رقم|وين الطلب|حالة الطلب|اوردر|أوردر/.test(t)) return 'order';
-  if (/انضم|تسجيل متجر|سجل متجر|مندوب|سائق|شريك/.test(t)) return 'join';
-  if (/اعلان|إعلان|ترويج|تميز|باقة|بانر/.test(t)) return 'ads';
-  if (/موظف|بشري|اكلم|أكلم|اتصل|تواصل/.test(t)) return 'other';
+  return q.all('SELECT * FROM cities ORDER BY sort, id').find((c) => t.includes(norm(c.name_ar)) || t.includes(String(c.name_en || '').toLowerCase()));
+}
+function storeIn(text, cityId = null) {
+  const t = norm(text);
+  const rows = q.all(`SELECT * FROM stores WHERE approval_status = 'approved' ${cityId ? 'AND city_id = ?' : ''}`, ...(cityId ? [cityId] : []));
+  // longest name first, ignore very short names to avoid false matches
+  return rows.filter((s) => norm(s.name).length >= 3).sort((a, b) => b.name.length - a.name.length).find((s) => t.includes(norm(s.name)));
+}
+const feeLine = (c) => `• ${c.name_ar}: من ${money(c.base_fee)} (أول 2 كم)، ثم ${money(c.per_km)} لكل كم إضافي — الحد الأدنى للطلب ${money(c.min_order)}`;
+function storeCard(s) {
+  const a = storeAvailability(s);
+  const city = q.get('SELECT name_ar FROM cities WHERE id = ?', s.city_id)?.name_ar || '';
+  return `🏪 ${s.name} — ${city}\n${a.open ? (a.busy ? '🟡 فاتح الآن (ضغط طلبات عالي)' : '🟢 فاتح الآن') : `🔴 ${a.reason}`}\n🕒 ساعات العمل: ${s.open_time} - ${s.close_time}\n⏱️ التجهيز حوالي ${s.prep_minutes || 20} دقيقة\nاطلب من هنا: ${publicUrl()}/customer/#/store/${s.id}`;
+}
+
+// ---------------- layer 1: instant intents ----------------
+const has = (t, re) => re.test(t);
+const NEG = /(شكو|شكي|مشكل|زعلان|زهجان|اتاخر|تاخر|متاخر|ناقص|غلط|خطا|سيئ|ردي|بارد|خربان|ما وصل|ماوصل|لم يصل|استرجاع|استرداد|ترجيع|فلوسي|احتيال|نصب|حرامي|مزعج|وقح|تعامل سي)/;
+export function detectIntent(raw) {
+  const t = norm(raw);
+  const n = /^\s*([1-6])\s*[.)-]?\s*$/.exec(t)?.[1];
+  if (n) return ['order', 'complaint', 'join', 'ads', 'account', 'human'][Number(n) - 1];
+  if (/^(0|منيو|القائمه|قائمه|ابدا|من جديد|رجوع)$/.test(t)) return 'menu';
+  if (has(t, /(شكرا|مشكور|تسلم|يديك العافيه|ربنا يخليك|جزاك الله|ممتاز|تمام شكرا)/) && t.length < 40) return 'thanks';
+  if (has(t, /(نسيت (كلمه|الباس|كلمة)|كلمه السر|كلمه المرور|الباسورد|باسوورد|password)/)) return 'account';
+  if (has(t, NEG)) return 'complaint';
+  if (has(t, /(موظف|بشري|زول حقيقي|انسان|اكلم|اتكلم مع|ادارة|الاداره|مسؤول|مدير)/)) return 'human';
+  if (has(t, /(الغي|الغاء|كنسل|cancel)/)) return 'cancel';
+  if (has(t, /(طلبي|اوردري|اوردر|الطلب حقي|طلب رقم|حاله الطلب|وين الطلب|وين طلبي|طلبي وين|متين يصل|متين بيصل|بيصل متين|tw\s?\d{6})/)) return 'order';
+  if (has(t, /(رسوم التوصيل|سعر التوصيل|حق التوصيل|التوصيل بكم|التوصيل كم|كم التوصيل|تكلفه التوصيل|الترحيل|قروش التوصيل|بكم التوصيل)/)) return 'fee';
+  if (has(t, /((بتوصلو|توصلو|بتوصلوا|توصلوا|شغالين|متوفرين|موجودين) ?(وين|لوين|في وين|في ياتو)|المدن|مدن|مناطق التوصيل|بتغطو|التغطيه|وين متوفرين|ياتو مدن)/)) return 'cities';
+  if (has(t, /(كيف ادفع|طريقه الدفع|طرق الدفع|الدفع كيف|بنكك|تحويل|كاش|نقدا|فوري|ادفع)/)) return 'payment';
+  if (has(t, /(كيف اطلب|طريقه الطلب|اطلب كيف|عايز اطلب|داير اطلب|ابغي اطلب|كيف استخدم|التطبيق كيف)/)) return 'howto';
+  if (has(t, /(انضم|سجل متجر|تسجيل متجر|افتح متجر|عندي مطعم|عندي صيدليه|عندي سوبر|اشتغل مندوب|اشتغل معاكم|مندوب توصيل|سواق|شغل)/)) return 'join';
+  if (has(t, /(اعلان|ترويج|اروج|تميز|مميز|باقه|بانر)/)) return 'ads';
+  if (has(t, /(فاتح|مفتوح|شغال|قافل|مقفول|مغلق|ساعات العمل|بيفتح|بيقفل|الدوام)/)) return 'open';
+  if (has(t, /^(السلام|سلام|مرحب|هلا|اهلا|صباح|مساء|كيفك|كيف الحال|ازيك|ازيكم|الو|هاي|hi|hello)/)) return 'greet';
   return null;
 }
 
-/** Sarah's record of each routed conversation in the AI office (completed task, visible to the owner). */
-function record(dept, summary, refs) {
+// ---------------- tickets + office records ----------------
+function record(dept, summary, refs, assignee = 'sarah') {
   try {
-    const id = createTask({ title: `واتساب: ${DEPT_AR[dept]}`, description: summary, assignee: 'sarah', requestedBy: 'system', kind: 'whatsapp_support', refs, source: 'whatsapp' });
-    postMessage({ thread: `task:${id}`, taskId: id, sender: 'sarah', kind: 'text', body: summary });
+    const id = createTask({ title: `واتساب: ${DEPT_AR[dept] || dept}`, description: summary, assignee, requestedBy: 'system', kind: 'whatsapp_support', refs, source: 'whatsapp' });
+    postMessage({ thread: `task:${id}`, taskId: id, sender: assignee, kind: 'text', body: summary });
     setTaskStatus(id, 'completed', { result: { summary } });
     return id;
   } catch (e) { console.error('[wasupport] office record failed', e.message); return null; }
 }
-
 function staffNotify(title, body, link) {
   const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'orders.view')))`);
   for (const s of staff) notify(s.id, title, body, link);
   publish('admin', 'badges', {});
 }
-
 function openTicket(from, dept, body, user) {
   const today = q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE wa_phone = ? AND julianday(created_at) > julianday('now','-1 day')", from).n;
   if (today >= 10) return null;
@@ -87,82 +130,201 @@ function openTicket(from, dept, body, user) {
   staffNotify(`💬 رسالة واتساب: ${DEPT_AR[dept]}`, `${code} — ${String(body).slice(0, 90)}`, '#/complaints?tab=whatsapp');
   return { id, code };
 }
+function createComplaint(from, cust, body) {
+  const m = ORDER_RE.exec(body);
+  const order = m ? q.get('SELECT * FROM orders WHERE code = ? AND customer_id = ?', `TW${m[1]}`, cust.id) : null;
+  if (order) {
+    const open = q.get("SELECT code FROM complaints WHERE order_id = ? AND status IN ('open','investigating','waiting_info')", order.id);
+    if (open) return `عندك شكوى مفتوحة على الطلب ${order.code} (${open.code}) — فريقنا شغال عليها وحنرد عليك في التطبيق (صفحة الشكاوى) أو هنا.\n${SIGN.omar}`;
+  }
+  const code = `CMP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  q.run('INSERT INTO complaints(code, order_id, customer_id, store_id, courier_id, category, subject, body) VALUES (?,?,?,?,?,?,?,?)',
+    code, order?.id || null, cust.id, order?.store_id || null, order?.courier_id || null, 'other', order ? `شكوى عبر واتساب — الطلب ${order.code}` : 'شكوى عبر واتساب', String(body).slice(0, 2000));
+  publish('admin', 'badges', {});
+  record('complaint', `استلمت شكوى من …${String(from).slice(-4)} عبر واتساب (${code}${order ? ` — الطلب ${order.code}` : ''}) وسجّلتها، وحوّلتها لعمر للتحقيق.`, { complaint: code }, 'sarah');
+  return `تم تسجيل شكواك برقم ${code} ✅\nأنا عمر من قسم حل النزاعات، استلمت شكواك وحراجع سجل الطلب والإيصالات وأرد عليك في التطبيق (صفحة الشكاوى) أو هنا.\nشكراً لصبرك 🙏\n${SIGN.omar}`;
+}
+
+// ---------------- layer 2: grounded AI ----------------
+function factsFor(from, cust, text) {
+  const city = cityIn(text) || (cust ? q.get('SELECT c.* FROM addresses a JOIN cities c ON c.id = a.city_id WHERE a.user_id = ? ORDER BY a.id DESC LIMIT 1', cust.id) : null) || activeCities()[0];
+  const stores = city ? q.all("SELECT * FROM stores WHERE approval_status = 'approved' AND city_id = ? ORDER BY (rating_sum * 1.0 / MAX(rating_count, 1)) DESC LIMIT 25", city.id).map((s) => {
+    const a = storeAvailability(s); return { name: s.name, type: { restaurant: 'مطعم', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت' }[s.vertical] || s.vertical, open: a.open, hours: `${s.open_time}-${s.close_time}` };
+  }) : [];
+  return {
+    platform: 'توصيلة — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت). الطلب من التطبيق فقط.',
+    appLink: `${publicUrl()}/customer/`,
+    cities: activeCities().map((c) => ({ name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
+    comingSoon: soonCities(),
+    cityInQuestion: city?.name_ar || null, storesInThatCity: stores,
+    payment: 'العميل يحوّل قيمة الطلب كاملة (الأصناف + التوصيل) لحساب المتجر البنكي الظاهر عند إتمام الطلب، ويكتب رقم العملية ويرفع صورة الإيصال، والمتجر يؤكد الاستلام. ما في رسوم خدمة على العميل.',
+    cancel: 'العميل يقدر يلغي الطلب من التطبيق قبل قبول المتجر. بعد القبول يتواصل مع خدمة العملاء.',
+    customer: cust ? { name: firstName(cust.name), lastOrders: q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id).map((o) => ({ code: o.code, store: o.store, status: STATUS_AR[o.status] || o.status })) } : null,
+  };
+}
+const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء تطبيق «توصيلة» على واتساب. ردّي بالعربي بلهجة سودانية مهذبة وواضحة، باختصار (حتى 5 أسطر).
+قواعد صارمة:
+- جاوبي فقط من «الحقائق» أدناه. أي رقم أو اسم أو حالة لازم يكون موجود فيها حرفياً. ممنوع تخمين أو وعود أو أرقام من عندك.
+- لو السؤال ما عنده إجابة في الحقائق، أو محتاج تدخل بشري (استرداد فلوس، مشكلة حساب، تعويض)، اختاري route المناسب وما تجاوبي من عندك.
+- ممنوع روابط غير رابط التطبيق في الحقائق، وممنوع أرقام هواتف.
+- ما تطلبي من العميل كلمة مرور أو رمز تحقق أبداً.
+أعيدي JSON فقط بالشكل: {"reply":"...","route":"none|complaint|order|join|ads|account|human"}
+route=complaint لو العميل بيشتكي، human لو محتاج موظف أو ما متأكدة، none لو جاوبتي من الحقائق.
+الحقائق:
+${JSON.stringify(facts)}`;
+
+function safeAiReply(text, facts) {
+  let t = String(text || '').trim();
+  if (!t || t.length > 900) return null;
+  const allowed = facts.appLink;
+  if (/(https?:\/\/|www\.)/i.test(t.replace(new RegExp(allowed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), ''))) return null;
+  if (/(\+?\d[\d\s-]{8,}\d)/.test(t)) return null;
+  if (/(كلمه المرور|كلمة المرور|رمز التحقق|الباسورد).{0,15}(ارسل|أرسل|اكتب|ابعث)/.test(t)) return null;
+  // every TW order code in the answer must be one of this customer's orders
+  for (const m of t.matchAll(/TW\d{6}/g)) if (!facts.customer?.lastOrders?.some((o) => o.code === m[0])) return null;
+  return t;
+}
+async function aiAnswer(from, cust, text) {
+  if (!llmEnabled()) return null;
+  const facts = factsFor(from, cust, text);
+  const history = recentLog(from, 6).map((m) => ({ role: m.dir === 'in' ? 'user' : 'assistant', content: m.body.slice(0, 400) }));
+  try {
+    const r = await chat({ employee: 'sarah', messages: [{ role: 'system', content: AI_SYSTEM(facts) }, ...history.slice(0, -1), { role: 'user', content: String(text).slice(0, 800) }], fast: true, timeoutMs: 7000, maxTokens: 400 });
+    const raw = String(r.message?.content || '').replace(/^```(json)?|```$/g, '').trim();
+    let out;
+    try { out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); } catch { return null; }
+    const route = ['none', 'complaint', 'order', 'join', 'ads', 'account', 'human'].includes(out.route) ? out.route : 'human';
+    return { route, reply: route === 'none' ? safeAiReply(out.reply, facts) : null, provider: r.provider };
+  } catch { return null; }
+}
+
+// ---------------- the desk ----------------
+function instant(intent, from, cust, accounts, text) {
+  const name = firstName((cust || accounts[0])?.name);
+  const masked = `…${String(from).slice(-4)}`;
+  switch (intent) {
+    case 'menu': case 'greet': setSession(from, 'menu'); return MENU(name);
+    case 'thanks': return `العفو${name ? ` يا ${name}` : ''} 🌷 نحن في الخدمة دايماً. لو احتجت أي حاجة اكتب لينا هنا.\n${SIGN.sarah}`;
+    case 'account': clearSession(from); return handleResetRequest(from);
+    case 'order': {
+      clearSession(from);
+      if (!cust) return `الرقم ده ما مسجّل بحساب عميل. تابع طلبك من التطبيق ← «طلباتي»: ${publicUrl()}/customer/#/orders\nلو عندك مشكلة في طلب اكتب 2.\n${SIGN.sarah}`;
+      const m = ORDER_RE.exec(text);
+      const orders = m ? q.all('SELECT o.*, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? AND o.code = ?', cust.id, `TW${m[1]}`)
+        : q.all('SELECT o.*, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id);
+      record('order', `${masked} سأل عن طلباته، ورديت بحالة ${orders.length} طلب من السجل.`, { phone: masked });
+      if (!orders.length) return m ? `ما لقيت الطلب TW${m[1]} في حسابك. تأكد من الرقم أو شوف «طلباتي» في التطبيق.\n${SIGN.sarah}` : `أهلاً ${name}، ما عندك طلبات لسه. اطلب من التطبيق وتابع طلبك لحظة بلحظة 🛵\n${SIGN.sarah}`;
+      return `أهلاً ${name}، حالة ${orders.length > 1 ? 'آخر طلباتك' : 'طلبك'}:\n${orders.map((o) => `• ${o.code} — ${o.store}: ${STATUS_AR[o.status] || o.status}`).join('\n')}\n\nللتتبع على الخريطة: التطبيق ← «طلباتي». لو في مشكلة اكتب 2.\n${SIGN.sarah}`;
+    }
+    case 'fee': {
+      const c = cityIn(text);
+      if (c && !c.active) return `توصيلة لسه ما وصلت ${c.name_ar} 🙏 قريباً إن شاء الله.\nالمدن المتاحة الآن: ${activeCities().map((x) => x.name_ar).join('، ')}.\n${SIGN.sarah}`;
+      const list = c ? [c] : activeCities();
+      return `💰 رسوم التوصيل حسب المسافة:\n${list.map(feeLine).join('\n')}\nالرسوم الدقيقة تظهر لك في التطبيق قبل تأكيد الطلب، وما في رسوم خدمة إضافية.\n${SIGN.sarah}`;
+    }
+    case 'cities': {
+      const soon = soonCities();
+      return `📍 توصيلة متاحة الآن في: ${activeCities().map((x) => x.name_ar).join('، ')}.${soon.length ? `\nقريباً: ${soon.join('، ')}.` : ''}\n${SIGN.sarah}`;
+    }
+    case 'payment': return `💳 طريقة الدفع:\nبعد ما تختار طلبك، التطبيق بيعرض ليك حساب المتجر البنكي. حوّل المبلغ كامل (الأصناف + التوصيل)، اكتب رقم العملية وارفع صورة الإيصال، والمتجر بيأكد ويبدأ التجهيز.\nما في رسوم خدمة إضافية على العميل.\n${SIGN.sarah}`;
+    case 'howto': return `🛵 الطلب من توصيلة في 4 خطوات:\n1. افتح التطبيق: ${publicUrl()}/customer/\n2. اختار المطعم أو الصيدلية أو السوبر ماركت\n3. أضف الأصناف للسلة وحدد عنوانك\n4. حوّل المبلغ لحساب المتجر وارفع الإيصال — وتابع طلبك لحظة بلحظة\n${SIGN.sarah}`;
+    case 'cancel': return `تقدر تلغي الطلب من التطبيق ← «طلباتي» ← الطلب ← «إلغاء» قبل ما المتجر يقبله.\nلو المتجر قبل الطلب وعايز تلغي، اكتب 6 وموظف حيساعدك فوراً.\n${SIGN.sarah}`;
+    case 'join':
+      clearSession(from);
+      record('join', `${masked} سأل عن الانضمام — أرسلت روابط تسجيل المتجر والمندوب.`, { phone: masked }, 'noura');
+      return `يسعدنا انضمامك لتوصيلة 🤝\n🏪 تسجيل متجر (مطعم، صيدلية، سوبر ماركت): ${publicUrl()}/merchant/#/register\n🛵 التسجيل كمندوب: ${publicUrl()}/courier/#/register\nبعد التسجيل بنراجع المستندات خلال 24 ساعة.\n${SIGN.noura}`;
+    case 'ads':
+      clearSession(from);
+      record('ads', `${masked} سأل عن الإعلانات والترويج — أرسلت دليل «روّج متجرك».`, { phone: masked }, 'lian');
+      return `📣 ترويج متجرك في توصيلة:\n• باقات أسبوعية (فضية، ذهبية، بلاتينية)\n• حجز مساحات إعلانية في الصفحة الرئيسية\n• «ادفع على النتيجة»: تدفع بس عن الطلبات اللي جات من الإعلان\nمن بوابة التاجر ← «روّج متجرك»: ${publicUrl()}/merchant/#/promote\n${SIGN.lian}`;
+    case 'open': {
+      const s = storeIn(text);
+      if (s) return `${storeCard(s)}\n${SIGN.sarah}`;
+      setSession(from, 'await_store');
+      return `اكتب لي اسم المتجر أو المطعم أو الصيدلية، وأقول ليك هل فاتح الآن وساعات عمله 🙂\n${SIGN.sarah}`;
+    }
+    case 'complaint':
+      if (cust && text.length > 25) { clearSession(from); return createComplaint(from, cust, text); } // already described the problem
+      setSession(from, 'await_details', 'complaint');
+      return cust ? `آسفين جداً على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة، ورقم الطلب (يبدأ بـ TW) لو موجود، وأنا أحوّلها فوراً لقسم حل النزاعات.\n${SIGN.sarah}`
+        : `آسفين على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة (ورقم الطلب لو موجود)، وحنسجلها وموظف يرد عليك هنا.\n${SIGN.sarah}`;
+    case 'human':
+      setSession(from, 'await_details', 'other');
+      return `أكيد 👍 اكتب رسالتك في رسالة واحدة، وأوصلها للموظف المختص ويرد عليك هنا في واتساب في أقرب وقت.\n${SIGN.sarah}`;
+    default: return null;
+  }
+}
 
 /**
- * Handle one WhatsApp text from `from` (digits with country code). Returns Sarah's reply (or null for no reply).
- * Never throws.
+ * Handle one WhatsApp text from `from` (digits with country code). Returns Sarah's reply: a string for instant
+ * answers, or a Promise<string> when the smart (AI) layer is consulted. Never throws / never rejects.
  */
 export function handleSupportMessage(from, text) {
+  const body = String(text || '').trim();
   try {
-    const masked = `…${String(from).slice(-4)}`;
+    logMsg(from, 'in', body);
     const accounts = accountsForWhatsApp(from).filter((u) => u.status === 'active');
     const cust = accounts.find((u) => u.role === 'customer');
-    const name = firstName((cust || accounts[0])?.name);
     const s = sessionOf(from);
-    const body = String(text || '').trim();
+    const done = (reply, layer) => { if (reply) logMsg(from, 'out', reply, layer); return reply; };
 
-    // Waiting for the details of a complaint / question → open the ticket.
-    if (s?.state === 'await_details' && body) {
+    // Waiting for something specific
+    if (s?.state === 'await_store' && body) {
+      const st = storeIn(body);
       clearSession(from);
-      if (s.dept === 'complaint' && cust) {
-        const m = ORDER_RE.exec(body);
-        const order = m ? q.get('SELECT * FROM orders WHERE code = ? AND customer_id = ?', `TW${m[1]}`, cust.id) : null;
-        if (order && q.get("SELECT code FROM complaints WHERE order_id = ? AND status IN ('open','investigating','waiting_info')", order.id)) {
-          return `عندك شكوى مفتوحة على الطلب ${order.code} — فريقنا شغال عليها وحنرد عليك في التطبيق (صفحة الشكاوى).`;
-        }
-        const code = `CMP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-        q.run('INSERT INTO complaints(code, order_id, customer_id, store_id, courier_id, category, subject, body) VALUES (?,?,?,?,?,?,?,?)',
-          code, order?.id || null, cust.id, order?.store_id || null, order?.courier_id || null, 'other', order ? `شكوى عبر واتساب — الطلب ${order.code}` : 'شكوى عبر واتساب', body.slice(0, 2000));
-        publish('admin', 'badges', {});
-        record('complaint', `استلمت شكوى من ${masked} عبر واتساب (${code}${order ? ` — الطلب ${order.code}` : ''}). سجّلتها في الشكاوى وحوّلتها لعمر (حل النزاعات) بعد التصنيف.`, { phone: masked, complaint: code });
-        return `تم تسجيل شكواك برقم ${code} ✅\nحوّلتها لقسم حل النزاعات، وحيتواصلوا معاك في التطبيق (صفحة الشكاوى) أو هنا.\nشكراً لصبرك 🙏`;
-      }
+      if (st) return done(`${storeCard(st)}\n${SIGN.sarah}`, 'rules');
+    }
+    if (s?.state === 'await_details' && body && !/^\s*[1-6]\s*$/.test(norm(body))) {
+      clearSession(from);
+      if (s.dept === 'complaint' && cust) return done(createComplaint(from, cust, body), 'rules');
       const t = openTicket(from, s.dept, body, cust || accounts[0]);
-      if (!t) return 'استلمنا رسائلك اليوم، وفريقنا حيرد عليك قريباً.';
-      record(s.dept, `رسالة واتساب من ${masked} (${DEPT_AR[s.dept]}) سجّلتها برقم ${t.code} وحوّلتها لـ ${DEPT_EMP[s.dept][1]}، والإدارة حترد عليه في واتساب.`, { phone: masked, ticket: t.code });
-      return `تم تسجيل طلبك برقم ${t.code} ✅\nحوّلته لـ ${DEPT_EMP[s.dept][1].split(' (')[0]} في القسم المختص، وموظف حيرد عليك هنا في واتساب في أقرب وقت.`;
+      if (!t) return done('استلمنا رسائلك اليوم، وفريقنا حيرد عليك قريباً.', 'rules');
+      record(s.dept, `رسالة واتساب من …${String(from).slice(-4)} (${DEPT_AR[s.dept]}) سجّلتها برقم ${t.code} وحوّلتها لـ ${DEPT_EMP[s.dept][1]}.`, { ticket: t.code });
+      return done(`تم تسجيل طلبك برقم ${t.code} ✅\nحوّلته لـ ${DEPT_EMP[s.dept][1].split(' (')[0]}، وموظف حيرد عليك هنا في واتساب في أقرب وقت (عادةً خلال دقائق في أوقات العمل).\n${SIGN.sarah}`, 'rules');
     }
 
-    const dept = pickDept(body);
-    if (!dept) {
+    // Layer 1: instant, rule-based answers from real data
+    const intent = detectIntent(body) || (storeIn(body) ? 'open' : null) || (cityIn(body) && /(توصيل|رسوم|كم|بكم)/.test(norm(body)) ? 'fee' : null);
+    if (intent) return done(instant(intent, from, cust, accounts, body), 'rules');
+
+    // Layer 2: smart answer (fast AI, grounded in facts), with a safe fallback
+    const name = firstName((cust || accounts[0])?.name);
+    return aiAnswer(from, cust, body).then((a) => {
+      if (a?.reply) return done(`${a.reply}\n${SIGN.sarah}`, `ai:${a.provider}`);
+      if (a && a.route !== 'none') { const r = instant(a.route === 'human' ? 'human' : a.route, from, cust, accounts, body); if (r) return done(r, `ai-route:${a.route}`); }
       setSession(from, 'menu');
-      return MENU(name);
-    }
-    if (dept === 'account') { clearSession(from); return handleResetRequest(from); }
-    if (dept === 'order') {
-      clearSession(from);
-      if (!cust) return 'الرقم ده ما مسجّل بحساب عميل. افتح التطبيق ← «طلباتي» عشان تتابع طلبك لحظة بلحظة، أو أرسل لينا من رقمك المسجّل.\nلو عندك مشكلة في طلب اكتب 2.';
-      const orders = q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id);
-      record('order', `${masked} سأل عن طلباته عبر واتساب، ورديت عليه بحالة آخر ${orders.length} طلب من السجل.`, { phone: masked });
-      if (!orders.length) return `أهلاً ${name}، ما عندك طلبات لسه. اطلب من التطبيق وتابع طلبك لحظة بلحظة 🛵`;
-      return `أهلاً ${name}، دي حالة آخر طلباتك:\n${orders.map((o) => `• ${o.code} — ${o.store}: ${STATUS_AR[o.status] || o.status}`).join('\n')}\n\nللتفاصيل والتتبع: التطبيق ← «طلباتي».\nلو في مشكلة اكتب 2.`;
-    }
-    if (dept === 'join') {
-      clearSession(from);
-      record('join', `${masked} سأل عن الانضمام عبر واتساب — أرسلت روابط تسجيل المتجر والمندوب (متابعة نورة وخالد).`, { phone: masked });
-      return `يسعدنا انضمامك لتوصيلة 🤝\n🏪 تسجيل متجر (مطعم، صيدلية، سوبر ماركت): ${publicUrl()}/merchant/#/register\n🛵 التسجيل كمندوب: ${publicUrl()}/courier/#/register\nبعد التسجيل فريقنا بيراجع المستندات خلال 24 ساعة.`;
-    }
-    if (dept === 'ads') {
-      clearSession(from);
-      record('ads', `${masked} سأل عن الإعلانات والترويج عبر واتساب — أرسلت دليل «روّج متجرك» (متابعة ليان).`, { phone: masked });
-      return `📣 ترويج متجرك في توصيلة:\n• باقات أسبوعية (فضية، ذهبية، بلاتينية)\n• حجز مساحات إعلانية في الصفحة الرئيسية\n• «ادفع على النتيجة»: تدفع بس عن الطلبات اللي جات من الإعلان\nكل ده من بوابة التاجر ← «روّج متجرك»: ${publicUrl()}/merchant/#/promote\nلو عندك سؤال تاني اكتب 6.`;
-    }
-    // complaint / other → ask for the details in one message
-    setSession(from, 'await_details', dept);
-    if (dept === 'complaint') {
-      return cust ? 'آسفين على الإزعاج 🙏 اكتب تفاصيل الشكوى في رسالة واحدة، ورقم الطلب (يبدأ بـ TW) لو موجود.'
-        : 'آسفين على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة (ورقم الطلب لو موجود)، وحنسجلها ونرد عليك هنا.';
-    }
-    return 'اكتب رسالتك في رسالة واحدة، وحوصلها للقسم المختص وموظف حيرد عليك هنا 👍';
+      return done(`ما فهمت سؤالك تماماً${name ? ` يا ${name}` : ''} 🙏\n${MENU('').split('\n').slice(2).join('\n')}`, 'fallback');
+    }).catch(() => done(MENU(name), 'fallback'));
   } catch (e) {
     console.error('[wasupport] failed', e.message);
     return null;
   }
 }
 
+// ---------------- SLA: tickets nobody answered ----------------
+/** Tickets open for 15+ minutes alert the owner once (called by the AI worker every minute). Returns how many. */
+export function slaCheck() {
+  const late = q.all("SELECT * FROM support_tickets WHERE status = 'open' AND sla_alerted_at IS NULL AND (julianday('now') - julianday(created_at)) * 1440 >= 15 LIMIT 20");
+  if (!late.length) return 0;
+  for (const t of late) q.run("UPDATE support_tickets SET sla_alerted_at = datetime('now') WHERE id = ?", t.id);
+  const owners = q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
+  for (const o of owners) notify(o.id, `⏰ ${late.length} رسالة واتساب بدون رد منذ 15 دقيقة`, `${late.map((t) => t.code).join('، ')} — افتح «رسائل واتساب» للرد`, '#/complaints?tab=whatsapp');
+  record('other', `نبّهت المدير العام: ${late.length} رسالة واتساب بدون رد منذ 15 دقيقة (${late.map((t) => t.code).join('، ')}).`, { tickets: late.map((t) => t.code) }, 'ahmed');
+  return late.length;
+}
+
 // ---------------- Admin ----------------
 export const TICKET_STATUS_AR = { open: 'جديدة', handled: 'تم الرد', closed: 'مغلقة' };
 export function listTickets(status = 'open') {
   const rows = q.all(`SELECT t.*, u.name AS user_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${status === 'all' ? '' : 'WHERE t.status = ?'} ORDER BY t.id DESC LIMIT 200`, ...(status === 'all' ? [] : [status]));
-  return rows.map((t) => ({ ...t, dept_ar: DEPT_AR[t.dept], status_ar: TICKET_STATUS_AR[t.status], assignee_ar: DEPT_EMP[t.dept]?.[1] }));
+  return rows.map((t) => ({ ...t, dept_ar: DEPT_AR[t.dept], status_ar: TICKET_STATUS_AR[t.status], assignee_ar: DEPT_EMP[t.dept]?.[1],
+    transcript: q.all("SELECT dir, body, by_layer, created_at FROM wa_messages WHERE wa_phone = ? AND julianday(created_at) BETWEEN julianday(?) - 0.05 AND julianday(?) + 0.02 ORDER BY id LIMIT 12", t.wa_phone, t.created_at, t.created_at) }));
+}
+/** Support desk numbers for the AI office (answered instantly / by AI / handed off). */
+export function deskStats(days = 7) {
+  const r = q.all(`SELECT by_layer, COUNT(*) AS n FROM wa_messages WHERE dir = 'out' AND julianday(created_at) > julianday('now', ?) GROUP BY by_layer`, `-${days} days`);
+  const sum = (f) => r.filter((x) => f(x.by_layer || '')).reduce((a, x) => a + x.n, 0);
+  return { instant: sum((l) => l === 'rules'), ai: sum((l) => l.startsWith('ai:')), routedByAi: sum((l) => l.startsWith('ai-route')), fallback: sum((l) => l === 'fallback'),
+    inbound: q.get(`SELECT COUNT(*) AS n FROM wa_messages WHERE dir = 'in' AND julianday(created_at) > julianday('now', ?)`, `-${days} days`).n,
+    openTickets: q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n };
 }

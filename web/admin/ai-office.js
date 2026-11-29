@@ -97,7 +97,11 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         <div class="card"><h3>حالة الأتمتة</h3>
           <p class="small">الوضع: ${o.controls.readOnly ? badge('amber', 'مراقبة فقط') : badge('green', 'تنفيذ مسموح ضمن الصلاحيات')} · المحفّزات الآلية: ${o.controls.automation ? badge('green', 'مفعّلة') : badge('', 'متوقفة')} · المالية: ${o.controls.financeSuspended ? badge('red', 'موقوفة') : badge('green', 'تعمل')}</p>
           <p class="small muted">الذكاء الاصطناعي: ${o.llm.enabled ? `مفعّل (${(o.llm.providers || []).map((p) => p.name).join(' ← ')} ← القواعد)` : 'غير مفعّل — القواعد تعمل'} · الصوت: مؤجل</p></div>
-      </div>`);
+      </div>
+      ${o.desk ? html`<div class="card" style="margin-top:1rem"><div class="row between wrap"><h3>🎧 مكتب دعم واتساب (آخر 7 أيام)</h3><a class="small orange bold" href="#/complaints?tab=whatsapp">رسائل واتساب ←</a></div>
+        <div class="grid grid-4 stack-sm adstats" style="margin-top:.6rem"><div><span>رسائل العملاء</span><b class="num">${o.desk.inbound}</b></div><div><span>⚡ ردود فورية</span><b class="num">${o.desk.instant}</b></div>
+          <div><span>🤖 ردود ذكية</span><b class="num">${o.desk.ai + o.desk.routedByAi}</b></div><div><span>تذاكر بانتظار موظف</span><b class="num ${o.desk.openTickets ? 'orange' : ''}">${o.desk.openTickets}</b></div></div>
+        <p class="tiny muted" style="margin-top:.5rem">الردود الفورية من بيانات التطبيق مباشرة (أقل من ثانية). الذكية لما السؤال غير مألوف، ومقيّدة بالبيانات المتحققة. أي تذكرة بدون رد 15 دقيقة تنبّهك تلقائياً.</p></div>` : ''}`);
     bind(el, { daily: async () => { try { await api.post('/api/ai/reports/daily'); toast('أحمد بدأ يجهّز التقرير — سيظهر في المحادثة والتقارير', 'success'); router.go('#/ai/chat'); } catch (e) { errorToast(e); } } });
   }
 

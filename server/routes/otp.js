@@ -197,7 +197,7 @@ export function registerOtp(r) {
       }
     }
     // Replies are free inside the 24h window the user just opened; never block the webhook on them.
-    for (const [to, text] of replies) sendText(to, text).catch(() => {});
+    for (const [to, text] of replies) Promise.resolve(text).then((t) => (t ? sendText(to, t) : null)).catch(() => {});
     return { ok: true };
   });
 }

@@ -1,5 +1,6 @@
 // AI Office API — owner (General Manager) only. Sensitive changes (permissions, controls, approvals, AI provider)
 // require a fresh re-authentication. Every list here is read from recorded activity; nothing is simulated.
+import { deskStats } from '../lib/wasupport.js';
 import { q, arNorm } from '../db.js';
 import { HttpError, notFound, bad } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
@@ -19,7 +20,7 @@ const turnQueues = new Map();
 export function chatTurn(to, text, thread) {
   const run = async () => {
     if (llmEnabled()) {
-      try { const r = await runAgent({ employeeKey: to, thread, prompt: text }); return { mode: 'ai', provider: r.provider, taskId: r.taskId }; } catch (e) {
+      try { const r = await runAgent({ employeeKey: to, thread, prompt: text, fast: true }); return { mode: 'ai', provider: r.provider, taskId: r.taskId }; } catch (e) {
         postMessage({ thread, sender: 'system', kind: 'system', body: `تعذّر الوصول لمزوّدي الذكاء الاصطناعي (${String(e.message).slice(0, 120)}) — تم التحويل للتنفيذ بالقواعد.` });
       }
     }
@@ -65,7 +66,7 @@ export function registerAi(r) {
     const lastCall = q.get('SELECT MAX(created_at) AS t FROM ai_tool_calls').t;
     return {
       employees: EMPLOYEE_KEYS.map(employeeCard), counts, pendingApprovals: q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n,
-      controls: controls(), llm: llmUsage(), lastReport, mode: 'rules',
+      controls: controls(), llm: llmUsage(), lastReport, mode: 'rules', desk: deskStats(7),
       health: { lastActivityAt: lastCall, deadLetters: counts.failed || 0, dbBytes: q.get('SELECT page_count * page_size AS b FROM pragma_page_count(), pragma_page_size()').b, voice: 'disabled' },
     };
   });

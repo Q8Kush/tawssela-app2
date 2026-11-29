@@ -916,6 +916,7 @@ async function pageSupportTickets(c, query) {
     <div class="col gap-lg" style="margin-top:1rem">${d.tickets.length ? d.tickets.map((t) => html`<div class="card">
       <div class="row between wrap"><div class="row wrap"><b class="num">${t.code}</b><span class="badge">${t.dept_ar}</span><span class="badge ${CLS[t.status]}">${t.status_ar}</span></div><span class="tiny muted">${timeAgo(t.created_at)}</span></div>
       <p class="small" style="white-space:pre-line;overflow-wrap:anywhere;margin:.5rem 0">${t.body}</p>
+      ${t.transcript?.length > 1 ? html`<details class="small"><summary class="muted">💬 المحادثة (${t.transcript.length} رسالة)</summary><div class="wa-log">${t.transcript.map((m) => html`<div class="wa-msg ${m.dir}"><span>${m.body}</span><small>${m.dir === 'out' ? (m.by_layer?.startsWith('ai') ? '🤖 ذكي' : m.by_layer === 'rules' ? '⚡ فوري' : '') : ''} ${timeAgo(m.created_at)}</small></div>`)}</div></details>` : ''}
       <div class="tiny muted">${t.user_name ? `العميل: ${t.user_name} · ` : 'رقم غير مسجّل · '}<span class="num" dir="ltr">+${t.wa_phone}</span> · محوّل إلى: ${t.assignee_ar}</div>
       ${t.note ? html`<div class="alert small" style="margin-top:.4rem">${t.note}</div>` : ''}
       <div class="row wrap" style="margin-top:.6rem"><a class="btn btn-sm btn-success" target="_blank" rel="noopener" href="${wa(t.wa_phone, t.code)}">💬 رد عبر واتساب</a>
