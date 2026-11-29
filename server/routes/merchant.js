@@ -134,6 +134,7 @@ export function registerMerchant(r) {
     const b = parse({ ref: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
     const s = myStore(user);
     if (!['pending_payment', 'rejected'].includes(s.reg_fee_status)) throw bad('لا توجد رسوم تسجيل مطلوبة حالياً');
+    ads.assertRefUnused(b.ref);
     const f = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' });
     submitFeeReceipt(s, b.ref.trim(), f.fileName);
     audit(user, 'store.reg_fee_submitted', 'store', s.id, { ref: b.ref.trim(), amount: s.reg_fee_amount });

@@ -88,3 +88,23 @@
 .rate-stars button { background: none; border: 0; font-size: 2rem; color: var(--gray-200); cursor: pointer; padding: 0; }
 .rate-stars button.on { color: var(--orange); }
 .receipt { font-size: .9rem; } .receipt .line { display: flex; justify-content: space-between; padding: .2rem 0; }
+
+/* Install button (top bar) */
+.install-btn { display: inline-flex; align-items: center; gap: .25rem; border: 1px solid var(--orange); background: var(--orange-50); color: var(--orange); font-weight: 800; font-size: .72rem; padding: .28rem .55rem; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.install-btn:hover { background: var(--orange); color: #fff; }
+@media (max-width: 360px) { .install-btn span { display: none; } }
+.install-step { flex: 0 0 28px; height: 28px; border-radius: 50%; background: var(--orange); color: #fff; display: grid; place-items: center; font-weight: 800; }
+/* Free promotion spaces */
+.slide.ad-space { background: repeating-linear-gradient(135deg, #1b1b20 0 14px, #222228 14px 28px); border: 2px dashed rgba(255,138,61,.7); text-decoration: none; }
+.slide.ad-space .cta { background: var(--orange); color: #fff; }
+.ad-space-card .cover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; border: 2px dashed var(--orange); background: var(--orange-50); color: var(--orange); }
+.ad-space-card .cover span { font-size: 1.8rem; } .ad-space-card .cover small { color: var(--gray-500); font-weight: 700; }
+/* Footer */
+.site-footer { margin: 2rem -1rem 0; background: #0f0f11; color: #d6d6db; padding: 1.6rem 1.2rem calc(1.2rem + 70px); text-align: center; border-radius: 22px 22px 0 0; }
+.site-footer h3 { color: #fff; font-size: 1.05rem; } .site-footer p { font-size: .82rem; color: #9a9aa3; margin: .3rem 0 .9rem; }
+.wa-btn { display: inline-flex; align-items: center; gap: .5rem; background: #25D366; color: #fff; font-weight: 800; padding: .65rem 1.2rem; border-radius: 999px; text-decoration: none; box-shadow: 0 8px 22px rgba(37,211,102,.35); transition: transform .15s; }
+.wa-btn:hover { transform: translateY(-2px); }
+.f-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem 1rem; margin: 1.3rem 0 1rem; padding-top: 1rem; border-top: 1px solid #26262c; }
+.f-links a { color: #c9c9cf; font-size: .8rem; font-weight: 700; text-decoration: none; } .f-links a:hover { color: var(--orange); }
+.f-bottom { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-size: .74rem; color: #77777f; }
+.f-bottom .brand { transform: scale(.85); }

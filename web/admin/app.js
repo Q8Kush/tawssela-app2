@@ -905,6 +905,32 @@ function promoForm(p = null) {
   }));
 }
 
+// ---------------- WhatsApp support tickets (routed by Sarah) ----------------
+async function pageSupportTickets(c, query) {
+  const status = query.status || 'open';
+  const d = await api.get(`/api/admin/support-tickets?status=${status}`);
+  const CLS = { open: 'amber', handled: 'green', closed: '' };
+  const wa = (n, code) => `https://wa.me/${n}?text=${encodeURIComponent(`مرحباً، معك فريق خدمة عملاء توصيلة بخصوص طلبك ${code}`)}`;
+  mount(c, html`<div class="tabs"><a href="#/complaints">← الشكاوى</a>${[['open', 'جديدة'], ['handled', 'تم الرد'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/complaints?tab=whatsapp&status=${k}" class="${status === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+    <div class="alert info small">💬 رسائل وصلت لواتساب توصيلة، وسارة صنّفتها وحوّلتها للقسم المختص. الشكاوى من العملاء المسجلين تتحول تلقائياً لقائمة الشكاوى، وهنا يظهر الباقي. اضغط «رد عبر واتساب» ثم «تم الرد».</div>
+    <div class="col gap-lg" style="margin-top:1rem">${d.tickets.length ? d.tickets.map((t) => html`<div class="card">
+      <div class="row between wrap"><div class="row wrap"><b class="num">${t.code}</b><span class="badge">${t.dept_ar}</span><span class="badge ${CLS[t.status]}">${t.status_ar}</span></div><span class="tiny muted">${timeAgo(t.created_at)}</span></div>
+      <p class="small" style="white-space:pre-line;overflow-wrap:anywhere;margin:.5rem 0">${t.body}</p>
+      <div class="tiny muted">${t.user_name ? `العميل: ${t.user_name} · ` : 'رقم غير مسجّل · '}<span class="num" dir="ltr">+${t.wa_phone}</span> · محوّل إلى: ${t.assignee_ar}</div>
+      ${t.note ? html`<div class="alert small" style="margin-top:.4rem">${t.note}</div>` : ''}
+      <div class="row wrap" style="margin-top:.6rem"><a class="btn btn-sm btn-success" target="_blank" rel="noopener" href="${wa(t.wa_phone, t.code)}">💬 رد عبر واتساب</a>
+        ${t.status === 'open' ? html`<button class="btn btn-sm btn-primary" data-act="st" data-id="${t.id}" data-s="handled">✓ تم الرد</button>` : ''}
+        ${t.status !== 'closed' ? html`<button class="btn btn-sm btn-ghost" data-act="st" data-id="${t.id}" data-s="closed">إغلاق</button>` : html`<button class="btn btn-sm btn-ghost" data-act="st" data-id="${t.id}" data-s="open">إعادة فتح</button>`}</div></div>`)
+      : html`<div class="empty"><div class="big">💬</div>لا توجد رسائل في هذا القسم</div>`}</div>`);
+  bind(c, {
+    st: async (el) => {
+      let note = '';
+      if (el.dataset.s === 'handled') { note = await confirmDialog({ title: 'تم الرد على العميل', message: 'ملاحظة داخلية مختصرة عن الرد (اختياري).', confirmText: 'حفظ', input: { label: 'الملاحظة', required: false } }); if (note === false) return; }
+      await busy(el, async () => { await api.post(`/api/admin/support-tickets/${el.dataset.id}`, { status: el.dataset.s, note: note || '' }); toast('تم', 'success'); refreshBadges(); router.run(); });
+    },
+  });
+}
+
 // ---------------- Promotions (packages, slots, pay-on-results) ----------------
 const ADS_CLS = { submitted: 'amber', scheduled: 'orange', active: 'green', paused: '', rejected: 'red', expired: '', cancelled: '' };
 const adPreview = (b) => html`<div class="adprev ${b.image ? 'has-img' : `grad-${b.theme || 'orange'}`}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}"><span class="chip">إعلان</span><div><h3>${b.title}</h3><p>${b.subtitle || ''}</p></div><span class="cta">اطلب الآن ←</span></div>`;
@@ -1409,11 +1435,12 @@ async function pageSecurity() {
 async function pageComplaints({ query }) {
   const c = shell('complaints', 'الشكاوى والنزاعات');
   if (!can('orders.view')) return denied(c);
+  if (query.tab === 'whatsapp') return pageSupportTickets(c, query);
   const status = query.status ?? 'active';
   const { complaints } = await api.get(`/api/admin/complaints?${qs({ status })}`);
   const ST = { open: 'amber', investigating: 'blue', waiting_info: 'amber', resolved: 'green', rejected: 'red' };
   const PR = { low: 'منخفضة', normal: 'عادية', high: 'عالية', urgent: 'عاجلة' };
-  mount(c, html`<div class="tabs">${[['active', 'المفتوحة'], ['resolved', 'المحلولة'], ['rejected', 'المرفوضة'], ['', 'الكل']].map(([k, t]) => html`<a href="#/complaints?${qs({ status: k })}" class="${status === k ? 'active' : ''}">${t}</a>`)}</div>
+  mount(c, html`<div class="tabs">${[['active', 'المفتوحة'], ['resolved', 'المحلولة'], ['rejected', 'المرفوضة'], ['', 'الكل']].map(([k, t]) => html`<a href="#/complaints?${qs({ status: k })}" class="${status === k ? 'active' : ''}">${t}</a>`)}<a href="#/complaints?tab=whatsapp">💬 رسائل واتساب ${st.badges.support ? html`<span class="n num">${st.badges.support}</span>` : ''}</a></div>
     <div class="table-wrap" style="margin-top:1rem"><table class="table"><thead><tr><th>الرمز</th><th>العميل</th><th>الطلب / المتجر</th><th>التصنيف</th><th>الأولوية</th><th>الحالة</th><th>الوقت</th><th></th></tr></thead><tbody>
     ${complaints.length ? complaints.map((x) => html`<tr><td class="num">${x.code}</td><td>${x.customer_name}</td><td class="small"><span class="num">${x.order_code || '—'}</span><div class="tiny muted">${x.store_name || ''}</div></td><td>${x.category_ar}</td><td class="tiny">${PR[x.priority]}</td>
       <td><span class="badge ${ST[x.status]}">${x.status_ar}</span></td><td class="tiny">${timeAgo(x.created_at)}</td><td><button class="btn btn-sm btn-outline" data-act="open" data-id="${x.id}">عرض</button></td></tr>`) : html`<tr><td colspan="8" class="muted small">لا توجد شكاوى</td></tr>`}</tbody></table></div>`);

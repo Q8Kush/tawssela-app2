@@ -2,7 +2,8 @@
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability } from '../lib/geo.js';
-import { cityPromotions, adLabel, track } from '../lib/ads.js';
+import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
+import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { limit } from '../lib/security.js';
 
 export const VERTICALS = [
@@ -44,12 +45,15 @@ export function registerPublic(r) {
     demo: getSetting('demo_mode', false),
     currency: 'ج.س',
     support: getSetting('support_phone', '0912345678'),
+    whatsapp: waConfigured() ? businessNumber() : '',
   }));
 
   // Views and taps on promotions (counts only; no personal data).
-  r.post('/api/ads/track', ({ body, ip }) => {
+  r.post('/api/ads/track', ({ body, ip, user }) => {
     limit(`adtrack:${ip}`, 240, 60e3);
-    track({ impressions: Array.isArray(body?.impressions) ? body.impressions : [], click: body?.click || null });
+    const customer = user?.role === 'customer' ? user : null;
+    if (customer && body?.click) limit(`adclick:${customer.id}`, 60, 3600e3);
+    track({ impressions: Array.isArray(body?.impressions) ? body.impressions : [], click: body?.click || null }, { viewer: customer ? `u${customer.id}` : `ip${ip}`, userId: customer?.id || null });
     return { ok: true };
   });
 
@@ -89,6 +93,8 @@ export function registerPublic(r) {
         { key: 'near', title: 'الأقرب إليك 📍', stores: [...stores].sort((a, b) => openFirst(a, b) || a.distanceKm - b.distanceKm).slice(0, 10) },
       ].filter((s) => s.stores.length) : [],
       counts: Object.fromEntries(VERTICALS.map((v) => [v.key, stores.filter((s) => s.vertical === v.key).length])),
+      // Free promotion spaces (shown as a tasteful «أعلن هنا» invitation linking stores to «روّج متجرك»).
+      adSpaces: (() => { const c = adsConfig(); return c.enabled && city.active ? { banner: Math.max(0, c.slots.banner.capacity - promo.banner.length), featured: Math.max(0, c.slots.home_featured.capacity - featuredRow.length) } : null; })(),
     };
   });
 

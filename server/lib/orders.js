@@ -152,7 +152,7 @@ export function placeOrder({ user, input, address, rxFile }) {
     // Keep the account the customer was shown, even if the store changes its bank details later.
     q.run('UPDATE orders SET pay_bank_name = ?, pay_account_no = ?, pay_account_name = ? WHERE id = ?', qt.store.bank_name || null, qt.store.bank_account_no || null, qt.store.bank_account_name || null, orderId);
     // Order that came from a promotion (the customer tapped the ad): pay-on-results fee owed by the store on delivery.
-    const ad = attributeOrder(qt.store.id, input.adCampaignId, qt.subtotal);
+    const ad = attributeOrder(qt.store.id, input.adCampaignId, qt.subtotal, user.id);
     if (ad.campaignId) q.run('UPDATE orders SET ad_campaign_id = ?, ad_fee = ? WHERE id = ?', ad.campaignId, ad.fee, orderId);
     for (const l of qt.lines) {
       q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, exclusions, note, line_total) VALUES (?,?,?,?,?,?,?,?,?)',

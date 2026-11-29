@@ -89,7 +89,8 @@ export function registerAdmin(r) {
         .filter((c) => courierCodLocked(c.user_id, c.city_id).locked).length,
       statements: q.get("SELECT (SELECT COUNT(*) FROM statement_payments WHERE status = 'pending_verification') + (SELECT COUNT(*) FROM statements WHERE status IN ('disputed','pending_review')) AS n").n,
       review: q.get(`SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1 AND ${cs.sql}`, ...cs.params).n,
-      complaints: q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n,
+      complaints: q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n + q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
+      support: q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
     };
   });

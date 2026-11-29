@@ -12,6 +12,7 @@ import { subscribe, publish, notify } from '../lib/events.js';
 import { vapidKeys } from '../lib/push.js';
 import { findReset, resetPublicInfo, recordResetDone, RESET_POLICY } from '../lib/pwreset.js';
 import { regFeeConfig, priceRegistration, applyRegistrationFee } from '../lib/regfee.js';
+import { assertRefUnused } from '../lib/ads.js';
 import { sendText, toWhatsAppNumber, businessNumber, waConfigured } from '../lib/whatsapp.js';
 
 // The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
@@ -133,6 +134,7 @@ export function registerAuth(r) {
     activeCity(b.store.cityId);
     const fee = priceRegistration(b.regCoupon || null); // a wrong coupon is reported before anything is created
     const paidNow = fee.finalFee > 0 && String(b.regFeeRef || '').trim().length >= 4 && b.regFeeReceipt;
+    if (paidNow) assertRefUnused(String(b.regFeeRef).trim());
     const feeReceipt = paidNow ? saveDataUrl(b.regFeeReceipt, { visibility: 'private', field: 'regFeeReceipt' }).fileName : null;
     return tx(() => {
       consumePhoneTicket(b.phone, 'merchant', b.phoneVerification);

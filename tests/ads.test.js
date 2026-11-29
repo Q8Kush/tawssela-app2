@@ -25,7 +25,8 @@ async function api(method, url, { token, body } = {}) {
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal } }))).token;
-const pay = { ref: 'AD123456', receiptDataUrl: PNG };
+let refN = 100000;
+const payObj = () => ({ ref: `AD${++refN}`, receiptDataUrl: PNG });
 
 before(async () => {
   openDb(path.join(dir, 'test.db'));
@@ -45,12 +46,24 @@ before(async () => {
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+test('security: reused transfer numbers and banner links/phones are refused', async () => {
+  await ok(api('PUT', '/api/admin/reg-fee', { token: admin, body: { fee: 0, bankName: 'بنكك', accountNo: '55556666', accountName: 'شركة توصيلة' } }));
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { enabled: true } }));
+  const later = ads.addDays(ads.today(), 70);
+  await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: later, ref: 'DUP998877', receiptDataUrl: PNG } }));
+  const again = await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: later, ref: 'DUP998877', receiptDataUrl: PNG } });
+  assert.equal(again.status, 409);
+  for (const t of ['اطلب من www.example.com', 'اتصل 0912345678', 'راسلنا wa.me/123']) {
+    assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'slot', placement: 'banner', position: 1, weeks: 1, startsAt: later, bannerTitle: t, ...payObj() } })).status, 400, t);
+  }
+  q.run("UPDATE ad_campaigns SET status = 'cancelled' WHERE pay_ref = 'DUP998877'");
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { enabled: false } }));
+});
+
 test('owner configures promotions (off by default; needs Tawseela bank account)', async () => {
   const p0 = await ok(api('GET', '/api/merchant/promote', { token: mBurger }));
   assert.equal(p0.enabled, false);
-  assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, ...pay } })).status, 400);
-  assert.equal((await api('PUT', '/api/admin/ads/config', { token: admin, body: { enabled: true } })).status, 400, 'bank required');
-  await ok(api('PUT', '/api/admin/reg-fee', { token: admin, body: { fee: 0, bankName: 'بنكك', accountNo: '55556666', accountName: 'شركة توصيلة' } }));
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, ...payObj() } })).status, 400);
   const c = (await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: {
     enabled: true, packages: { silver: 10000, gold: 20000, platinum: 40000 }, slots: { banner: { capacity: 2, price: 30000 }, section_top: { capacity: 2 } },
     performance: { enabled: true, pct: 5 }, cityFactors: { [city]: 1.5 },
@@ -72,8 +85,8 @@ test('pricing: city factor and position discount', async () => {
 });
 
 test('package: receipt → admin approves → shown on home, in listing, with label; platinum notifies city once', async () => {
-  assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, ...pay } })).status, 400, 'banner title required');
-  const a = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, bannerTitle: 'خصم 20% على البرجر', bannerTheme: 'fastfood', ...pay } }))).campaign;
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, ...payObj() } })).status, 400, 'banner title required');
+  const a = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, bannerTitle: 'خصم 20% على البرجر', bannerTheme: 'fastfood', ...payObj() } }))).campaign;
   assert.equal(a.status, 'submitted');
   assert.equal(a.price, 60000);
   assert.equal((await ok(api('GET', '/api/admin/badges', { token: admin }))).ads, 1);
@@ -97,7 +110,7 @@ test('package: receipt → admin approves → shown on home, in listing, with la
 
 test('slots: capacity and positions are enforced; reject needs reason; merchant can cancel before approval', async () => {
   // banner capacity is 2 and burger's platinum holds one this week
-  const s1 = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'banner', position: 1, weeks: 1, bannerTitle: 'بيتزا طازجة', ...pay } }))).campaign;
+  const s1 = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'banner', position: 1, weeks: 1, bannerTitle: 'بيتزا طازجة', ...payObj() } }))).campaign;
   const av = await ok(api('GET', '/api/merchant/promote/availability?placement=banner', { token: mPizza }));
   assert.equal(av.weeks[0].used, 2);
   assert.equal(av.weeks[0].positions.every((p) => !p.free), true, 'full');
@@ -105,23 +118,23 @@ test('slots: capacity and positions are enforced; reject needs reason; merchant 
   // a third store can't book the full week
   const other = q.get("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved' AND id NOT IN (?, ?) LIMIT 1", city, burger.id, pizza.id);
   const mOther = await login(q.get('SELECT phone FROM users WHERE id = ?', other.owner_id).phone, 'merchant');
-  assert.equal((await api('POST', '/api/merchant/promote', { token: mOther, body: { kind: 'slot', placement: 'banner', position: 2, weeks: 1, bannerTitle: 'عرض', ...pay } })).status, 409);
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mOther, body: { kind: 'slot', placement: 'banner', position: 2, weeks: 1, bannerTitle: 'عرض', ...payObj() } })).status, 409);
   // same position later → position taken
   const later = ads.addDays(ads.today(), 14);
-  await ok(api('POST', '/api/merchant/promote', { token: mOther, body: { kind: 'slot', placement: 'home_featured', position: 1, weeks: 1, startsAt: later, ...pay } }));
-  assert.equal((await api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'home_featured', position: 1, weeks: 1, startsAt: later, ...pay } })).status, 409);
+  await ok(api('POST', '/api/merchant/promote', { token: mOther, body: { kind: 'slot', placement: 'home_featured', position: 1, weeks: 1, startsAt: later, ...payObj() } }));
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'home_featured', position: 1, weeks: 1, startsAt: later, ...payObj() } })).status, 409);
   // reject without reason fails; with reason works
   assert.equal((await api('POST', `/api/admin/ads/${s1.id}/decide`, { token: admin, body: { action: 'reject' } })).status, 400);
   await ok(api('POST', `/api/admin/ads/${s1.id}/decide`, { token: admin, body: { action: 'reject', note: 'الإيصال غير واضح' } }));
   // merchant cancels a pending one
-  const s2 = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: later, ...pay } }))).campaign;
+  const s2 = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: later, ...payObj() } }))).campaign;
   assert.equal((await ok(api('POST', `/api/merchant/promote/${s2.id}/cancel`, { token: mPizza }))).campaign.status, 'cancelled');
   assert.equal((await api('POST', '/api/merchant/promote/999999/cancel', { token: mPizza })).status, 404);
 });
 
 test('scheduled campaign starts on its date and expires after its last day', async () => {
   const start = ads.addDays(ads.today(), 21);
-  const a = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'gold', weeks: 1, startsAt: start, ...pay } }))).campaign;
+  const a = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'gold', weeks: 1, startsAt: start, ...payObj() } }))).campaign;
   await ok(api('POST', `/api/admin/ads/${a.id}/decide`, { token: admin, body: { action: 'approve' } }));
   assert.equal(ads.getCampaign(a.id).status, 'scheduled');
   q.run("UPDATE ad_campaigns SET starts_at = ?, ends_at = ? WHERE id = ?", ads.today(), ads.addDays(ads.today(), 6), a.id);
@@ -141,11 +154,15 @@ test('pay-on-results: fee only for orders from the ad, posted to the ledger and 
   assert.ok(sug && sug.stores.some((s) => s.id === pizza.id && s.adLabel === 'إعلان'));
   // tracking
   await ok(api('POST', '/api/ads/track', { body: { impressions: [perf.id, perf.id], click: perf.id } }));
-  assert.deepEqual([ads.getCampaign(perf.id).impressions, ads.getCampaign(perf.id).clicks], [1, 1]);
+  await ok(api('POST', '/api/ads/track', { body: { impressions: [perf.id], click: perf.id } }));
+  assert.deepEqual([ads.getCampaign(perf.id).impressions, ads.getCampaign(perf.id).clicks], [1, 1], 'repeat views/taps from the same viewer are not counted');
   // order from the ad vs. organic order
   const prod = q.get('SELECT id FROM products WHERE store_id = ? AND active = 1 AND in_stock = 1 AND requires_rx = 0 AND id NOT IN (SELECT product_id FROM modifier_groups WHERE min_select > 0) ORDER BY price DESC LIMIT 1', pizza.id);
   const req = [];
   const place = async (extra) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pizza.id, addressId, items: [{ productId: prod.id, qty: 3, optionIds: req }], paymentMethod: 'direct_store', paymentRef: 'TRX778899', receiptDataUrl: PNG, ...extra } }))).order;
+  const noTap = await place({ adCampaignId: perf.id });
+  assert.equal(q.get('SELECT ad_campaign_id FROM orders WHERE id = ?', noTap.id).ad_campaign_id, null, 'no fee without a recorded tap by this customer');
+  await ok(api('POST', '/api/ads/track', { token: customer, body: { click: perf.id } }));
   const fromAd = await place({ adCampaignId: perf.id });
   const organic = await place({});
   const forged = await place({ adCampaignId: 99999 });
@@ -173,7 +190,7 @@ test('pay-on-results: fee only for orders from the ad, posted to the ledger and 
 });
 
 test('free activation and cancel are owner-only actions; admins see receipts', async () => {
-  const a = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: ads.addDays(ads.today(), 35), ...pay } }))).campaign;
+  const a = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: ads.addDays(ads.today(), 35), ...payObj() } }))).campaign;
   const r = await ok(api('POST', `/api/admin/ads/${a.id}/decide`, { token: admin, body: { action: 'free', note: 'فترة الإطلاق' } }));
   assert.equal(r.campaign.price, 0);
   assert.equal((await api('GET', `/api/files/${a.receipt}`, { token: mBurger })).status, 403, 'another store cannot open the receipt');
@@ -216,7 +233,7 @@ test('go-live: monitoring off, automation creates role tasks; reminders, payment
   const st = q.get("SELECT * FROM stores WHERE approval_status = 'approved' AND id NOT IN (?, ?) ORDER BY id DESC LIMIT 1", burger.id, pizza.id);
   q.run("UPDATE stores SET approval_status = 'pending', reg_fee_status = 'pending_payment', reg_fee_amount = 20000, created_at = datetime('now','-3 days') WHERE id = ?", st.id);
   // a promotion payment waiting 8 hours
-  const pend = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: ads.addDays(ads.today(), 50), ...pay } }))).campaign;
+  const pend = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: ads.addDays(ads.today(), 50), ...payObj() } }))).campaign;
   q.run("UPDATE ad_campaigns SET submitted_at = datetime('now','-8 hours') WHERE id = ?", pend.id);
   // a live campaign with weak click-through
   const live = q.get("SELECT id, store_id FROM ad_campaigns WHERE status = 'active' AND kind <> 'performance' LIMIT 1");

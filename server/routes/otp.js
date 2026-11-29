@@ -1,9 +1,10 @@
 // Phone verification by WhatsApp OTP for every new registration (customer, merchant, courier) + Meta webhook.
+import { handleSupportMessage, isSupportText } from '../lib/wasupport.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { v, parse, phone } from '../lib/validate.js';
 import { err, hmac, randomToken, sha256, limit, safeEqual } from '../lib/security.js';
-import { isResetRequest, handleResetRequest, helpReplyFor } from '../lib/pwreset.js';
+import { isResetRequest, handleResetRequest } from '../lib/pwreset.js';
 import { waConfigured, toWhatsAppNumber, sendOtpMessage, verifyWebhookSignature, waConfig, otpMode, businessNumber, sendText, noteReplyStatus } from '../lib/whatsapp.js';
 
 export const OTP_POLICY = {
@@ -162,12 +163,14 @@ export function registerOtp(r) {
         // Inbound verification messages from users (reverse OTP).
         for (const m of ch.value?.messages || []) {
           const from = String(m.from || '').replace(/\D/g, '');
-          const found = /(\d{6})/.exec(m.text?.body || m.button?.text || '');
+          const text0 = m.text?.body || m.button?.text || '';
+          // A customer in a support conversation (or quoting an order code like TW123456) is not sending a verification code.
+          const found = isSupportText(from, text0) ? null : /(\d{6})/.exec(text0);
           console.log(`[whatsapp] inbound message from …${from.slice(-4)} (${found ? 'has code' : 'no code'})`);
           if (!from) continue;
           if (!found) {
-            // Not a verification code: password help goes to Sarah (customer service); anything else gets a short guide.
-            const reply = isResetRequest(m.text?.body || m.button?.text || '') ? handleResetRequest(from) : helpReplyFor(from);
+            // Not a verification code: password help and every other message go to Sarah's support desk (menu → department).
+            const reply = isResetRequest(text0) && !isSupportText(from, text0) ? handleResetRequest(from) : handleSupportMessage(from, text0);
             if (reply) replies.push([from, reply]);
             continue;
           }

@@ -144,6 +144,24 @@ export function quoteCampaign(store, input) {
   return { ...cmp, weekPrice: week, price: week * weeks, needsBanner: cmp.kind === 'package' ? cmp.package === 'platinum' : cmp.placement === 'banner' };
 }
 
+/** Banner text: no links, phone numbers or e-mails (orders must go through the app; also blocks phishing). */
+export function assertCleanBannerText(...texts) {
+  for (const t of texts) {
+    const x = String(t || '');
+    if (/(https?:|www\.|\.com|\.net|\.sd\b|@|wa\.me|t\.me)/i.test(x)) throw bad('نص البانر لا يقبل روابط أو بريد إلكتروني');
+    if (/(\+?\d[\d\s-]{7,}\d)|([٠-٩][٠-٩\s-]{7,}[٠-٩])/.test(x)) throw bad('نص البانر لا يقبل أرقام هواتف — العملاء يطلبون من التطبيق مباشرة');
+  }
+}
+/** A transfer number already used for another payment (promotion, registration fee or order) is refused. */
+export function assertRefUnused(ref, { exceptCampaign = 0 } = {}) {
+  const r = String(ref || '').trim();
+  if (!r) return;
+  const used = q.get("SELECT 1 FROM ad_campaigns WHERE pay_ref = ? AND id <> ? AND status NOT IN ('rejected','cancelled')", r, exceptCampaign)
+    || q.get("SELECT 1 FROM stores WHERE reg_fee_ref = ? AND reg_fee_status IN ('submitted','paid')", r)
+    || q.get("SELECT 1 FROM orders WHERE payment_ref = ? AND status NOT IN ('CANCELLED','REJECTED')", r);
+  if (used) throw conflict('رقم العملية مستخدم في دفعة سابقة — أرفق إيصال التحويل الخاص بهذا الطلب');
+}
+
 /** Merchant books a package or slot and sends the payment receipt. */
 export function createPaidCampaign(store, input, { ref, receiptFile }) {
   if (store.approval_status !== 'approved') throw bad('متجرك لازم يكون معتمد قبل الترويج');
@@ -152,6 +170,8 @@ export function createPaidCampaign(store, input, { ref, receiptFile }) {
     assertCapacity(store, qt);
     if (qt.needsBanner && String(input.bannerTitle || '').trim().length < 3) throw bad('اكتب عنوان البانر');
     if (qt.price > 0 && (!ref || !receiptFile)) throw bad('أرفق رقم عملية التحويل وصورة الإيصال');
+    if (qt.needsBanner) assertCleanBannerText(input.bannerTitle, input.bannerSubtitle);
+    if (qt.price > 0) assertRefUnused(ref);
     const id = Number(q.run(`INSERT INTO ad_campaigns(store_id, city_id, kind, package, placement, position, weeks, starts_at, ends_at, price, status,
         pay_ref, pay_receipt, submitted_at, banner_title, banner_subtitle, banner_theme, banner_image)
       VALUES (?,?,?,?,?,?,?,?,?,?, 'submitted', ?,?, datetime('now'), ?,?,?,?)`,
@@ -231,6 +251,9 @@ export function adsHousekeeping() {
     q.run("UPDATE ad_campaigns SET reminded_at = datetime('now') WHERE id = ?", a.id);
     notify(a.owner_id, 'حملتك تنتهي بعد يومين ⏳', 'جدّد من «روّج متجرك» عشان تحافظ على مكانك', '#/promote');
   }
+  // A store that is suspended / no longer approved loses its live placements until reinstated.
+  q.run(`UPDATE ad_campaigns SET status = 'paused', note = 'أُوقفت تلقائياً: المتجر غير معتمد حالياً'
+    WHERE status IN ('active','scheduled') AND store_id IN (SELECT id FROM stores WHERE approval_status <> 'approved')`);
   // Platinum: one promotional notification to the city's customers, at most one per city per day.
   for (const a of q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id
       WHERE a.status = 'active' AND a.kind = 'package' AND a.package = 'platinum' AND a.push_sent_at IS NULL ORDER BY a.id`)) {
@@ -261,20 +284,37 @@ export function cityPromotions(cityId) {
 /** Label for a store card. */
 export const adLabel = (a) => (a.kind === 'performance' ? 'إعلان' : '⭐ مميز');
 
-/** Validate the campaign a customer's order is attributed to (clicked within 24h, same store, live or just ended). */
-export function attributeOrder(storeId, campaignId, subtotal) {
-  if (!campaignId) return { campaignId: null, fee: 0 };
+/**
+ * Validate the campaign a customer's order is attributed to: the campaign belongs to that store, is live (or just
+ * ended), and THIS customer tapped it in the last 24h (recorded server-side). Without a recorded tap nothing is
+ * charged — so nobody can push fees onto a store by sending a campaign number with an order.
+ */
+export function attributeOrder(storeId, campaignId, subtotal, userId) {
+  if (!campaignId || !userId) return { campaignId: null, fee: 0 };
+  if (!q.get("SELECT 1 FROM ad_clicks WHERE user_id = ? AND campaign_id = ? AND julianday(created_at) > julianday('now','-1 day')", userId, campaignId)) return { campaignId: null, fee: 0 };
   const a = q.get(`SELECT * FROM ad_campaigns WHERE id = ? AND store_id = ? AND status IN ('active','expired','paused','cancelled') AND starts_at <= ? AND ends_at >= ?`,
     campaignId, storeId, today(), addDays(today(), -1));
   if (!a) return { campaignId: null, fee: 0 };
   return { campaignId: a.id, fee: a.kind === 'performance' ? Math.round((subtotal * (a.pct || 0)) / 100) : 0 };
 }
 
-/** Count views and taps (batched from the customer app). */
-export function track({ impressions = [], click = null }) {
-  const ids = [...new Set(impressions.map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 40);
+/** Count views and taps (batched from the customer app). One view per viewer per campaign per hour; one tap per minute. */
+const seen = new Map();
+function firstIn(key, ms) {
+  const now = Date.now(), last = seen.get(key) || 0;
+  if (now - last < ms) return false;
+  seen.set(key, now);
+  if (seen.size > 50000) for (const [k, t] of seen) { if (now - t > 3600e3) seen.delete(k); if (seen.size < 40000) break; }
+  return true;
+}
+export function track({ impressions = [], click = null }, { viewer = 'anon', userId = null } = {}) {
+  const ids = [...new Set(impressions.map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 40).filter((id) => firstIn(`v:${viewer}:${id}`, 3600e3));
   if (ids.length) q.run(`UPDATE ad_campaigns SET impressions = impressions + 1 WHERE id IN (${ids.map(() => '?').join(',')}) AND status = 'active'`, ...ids);
-  if (click) q.run("UPDATE ad_campaigns SET clicks = clicks + 1 WHERE id = ? AND status = 'active'", Number(click));
+  const cid = Number(click);
+  if (Number.isInteger(cid) && cid > 0 && q.get("SELECT 1 FROM ad_campaigns WHERE id = ? AND status = 'active'", cid)) {
+    if (firstIn(`c:${viewer}:${cid}`, 60e3)) q.run('UPDATE ad_campaigns SET clicks = clicks + 1 WHERE id = ?', cid);
+    if (userId) q.run('INSERT INTO ad_clicks(campaign_id, user_id) VALUES (?,?)', cid, userId);
+  }
 }
 
 // ---------------- Reading ----------------

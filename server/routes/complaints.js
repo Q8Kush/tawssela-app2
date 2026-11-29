@@ -9,6 +9,7 @@ import { saveDataUrl } from '../lib/files.js';
 import { notify, publish } from '../lib/events.js';
 import { limit } from '../lib/security.js';
 import { CATEGORY_AR } from '../ai/tools.js';
+import { listTickets } from '../lib/wasupport.js';
 
 const customer = requireRole('customer');
 const STATUS_AR = { open: 'مفتوحة', investigating: 'قيد المراجعة', waiting_info: 'بانتظار معلومات', resolved: 'تم الحل', rejected: 'مرفوضة' };
@@ -63,6 +64,20 @@ export function registerComplaints(r) {
       complaints: q.all(`SELECT c.*, o.code AS order_code, u.name AS customer_name, s.name AS store_name FROM complaints c LEFT JOIN orders o ON o.id = c.order_id
         JOIN users u ON u.id = c.customer_id LEFT JOIN stores s ON s.id = c.store_id WHERE ${where.join(' AND ')} ORDER BY c.id DESC LIMIT 200`, ...p).map(view),
     };
+  });
+  // WhatsApp support tickets routed by Sarah (answered by staff on WhatsApp).
+  r.get('/api/admin/support-tickets', requirePerm('orders.view'), ({ query }) => ({
+    tickets: listTickets(['open', 'handled', 'closed', 'all'].includes(query.status) ? query.status : 'open'),
+    counts: Object.fromEntries(q.all('SELECT status, COUNT(*) AS n FROM support_tickets GROUP BY status').map((x) => [x.status, x.n])),
+  }));
+  r.post('/api/admin/support-tickets/:id', requirePerm('orders.view'), ({ user, params, body }) => {
+    const b = parse({ status: v.oneOf(['handled', 'closed', 'open']), note: v.str({ max: 500, optional: true }) }, body);
+    const t = q.get('SELECT * FROM support_tickets WHERE id = ?', Number(params.id));
+    if (!t) throw notFound('الرسالة غير موجودة');
+    q.run("UPDATE support_tickets SET status = ?, note = COALESCE(?, note), handled_by = ?, handled_at = datetime('now') WHERE id = ?", b.status, b.note || null, user.id, t.id);
+    audit(user, `support.${b.status}`, 'support_ticket', t.id, { code: t.code, note: b.note || null });
+    publish('admin', 'badges', {});
+    return { ok: true };
   });
   r.post('/api/admin/complaints/:id/decide', requirePerm('orders.intervene'), ({ user, params, body }) => {
     const b = parse({ status: v.oneOf(['resolved', 'rejected']), resolution: v.str({ min: 3, max: 600 }) }, body);

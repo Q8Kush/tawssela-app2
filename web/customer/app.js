@@ -62,6 +62,48 @@ const currentAddress = () => state.addresses.find((a) => a.id === state.addressI
 const pointQs = () => { const a = currentAddress(); return a ? `&lat=${a.lat}&lng=${a.lng}` : ''; };
 const requireLogin = () => { if (!api.token) { sessionStorage.setItem('tw_after_login', location.hash); location.hash = '#/login'; return false; } return true; };
 
+// ---- Install the app (PWA): small button in the top bar, hidden once installed ----
+let installPrompt = null;
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canOfferInstall = () => !isStandalone() && localStorage.getItem('tw_installed') !== '1';
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+window.addEventListener('appinstalled', () => { try { localStorage.setItem('tw_installed', '1'); } catch { /* ignore */ } top.querySelector('.install-btn')?.remove(); toast('تم تثبيت توصيلة على جهازك 🎉', 'success'); });
+async function installApp() {
+  if (installPrompt) {
+    installPrompt.prompt();
+    const r = await installPrompt.userChoice.catch(() => null);
+    installPrompt = null;
+    if (r?.outcome === 'accepted') top.querySelector('.install-btn')?.remove();
+    return;
+  }
+  const steps = isIOS()
+    ? [['1', 'اضغط زر المشاركة', 'المربع الذي فيه سهم ⬆️ أسفل متصفح Safari'], ['2', 'اختر «إضافة إلى الشاشة الرئيسية»', 'مرّر القائمة للأسفل حتى تظهر'], ['3', 'اضغط «إضافة»', 'ستجد أيقونة توصيلة على شاشتك مثل أي تطبيق']]
+    : [['1', 'افتح قائمة المتصفح', 'النقاط الثلاث ⋮ أعلى الشاشة'], ['2', 'اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»', ''], ['3', 'اضغط «تثبيت»', 'ستجد أيقونة توصيلة على شاشتك مثل أي تطبيق']];
+  sheet({ title: '📲 تحميل تطبيق توصيلة', body: html`<p class="small muted" style="margin-bottom:.8rem">ثبّت توصيلة على جوالك: أسرع، يفتح بضغطة، وتوصلك الإشعارات. مجاني وبدون متجر تطبيقات.</p>
+    <div class="col">${steps.map(([n, t, d]) => html`<div class="row" style="align-items:flex-start;gap:.7rem"><span class="install-step">${n}</span><div><b>${t}</b>${d ? html`<div class="tiny muted">${d}</div>` : ''}</div></div>`)}</div>` });
+}
+
+// ---- Footer (home page): contact on WhatsApp — Sarah routes the customer to the right department ----
+function siteFooter() {
+  const wa = state.meta?.whatsapp;
+  const year = new Date().getFullYear();
+  return html`<footer class="site-footer">
+    <div class="f-contact">
+      <h3>للاستفسار أو الشكوى تواصل معنا</h3>
+      <p>فريق خدمة العملاء يرد عليك ويحوّلك للقسم المختص</p>
+      ${wa ? html`<a class="wa-btn" href="https://wa.me/${wa}?text=${encodeURIComponent('مرحباً توصيلة')}" target="_blank" rel="noopener" aria-label="تواصل معنا عبر واتساب">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg>
+        <span>تواصل عبر واتساب</span></a>` : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>${state.meta?.support || ''}</span></a>`}
+    </div>
+    <div class="f-links">
+      <a href="/merchant/#/register">🏪 سجّل متجرك</a><a href="/courier/#/register">🛵 انضم كمندوب</a><a href="/merchant/#/promote">📣 أعلن معنا</a>
+      <a href="/legal/terms.html">الشروط والأحكام</a><a href="/legal/privacy.html">سياسة الخصوصية</a>
+    </div>
+    <div class="f-bottom">${brand(true)}<span>© ${year} توصيلة — جميع الحقوق محفوظة</span></div>
+  </footer>`;
+}
+
 function renderTop({ search = true, title = null, back = null } = {}) {
   top.classList.remove('hidden');
   const a = currentAddress();
@@ -70,6 +112,7 @@ function renderTop({ search = true, title = null, back = null } = {}) {
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">
+        ${canOfferInstall() ? html`<button class="install-btn" data-act="install" aria-label="تحميل التطبيق">📲 <span>تحميل التطبيق</span></button>` : ''}
         ${api.token ? html`<a class="icon-btn" href="#/notifications" aria-label="الإشعارات">🔔<span class="dot hidden" id="notif-dot"></span></a>` : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
         <a class="icon-btn" href="#/cart" aria-label="السلة">🛒${cart.count() ? html`<span class="dot num">${cart.count()}</span>` : ''}</a>
       </div>
@@ -112,6 +155,8 @@ document.addEventListener('click', (e) => {
   }
 }, true);
 
+const adSpaceCard = () => html`<a class="scard ad-space-card" href="/merchant/#/promote"><div class="cover"><span>⭐</span><b>مكان مميز متاح</b><small>أعلن متجرك هنا</small></div><div class="body"><h4>هل عندك متجر؟</h4><div class="meta"><span class="orange bold">اعرض متجرك هنا ←</span></div></div></a>`;
+
 function storeCard(s) {
   return html`<a class="scard" href="#/store/${s.id}" ${s.ad ? raw(`data-ad="${Number(s.ad)}" data-store="${Number(s.id)}"`) : ''}>
     ${media(s.cover, { cls: 'cover', emoji: s.logo })}
@@ -138,13 +183,13 @@ async function pageHome() {
   const d = await api.get(`/api/home?cityId=${state.cityId}${pointQs()}`);
   state.home = d;
   mount(view, html`
-    ${d.banners.length ? html`<div class="hero-slider"><div class="slides" id="slides">${d.banners.map((b) => html`
+    ${d.banners.length || d.adSpaces?.banner ? html`<div class="hero-slider"><div class="slides" id="slides">${d.banners.map((b) => html`
       <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''}>
         ${b.sponsored ? html`<span class="ad-chip">إعلان</span>` : ''}
         <div><h2>${b.title}</h2><p>${b.subtitle}</p></div>
         ${b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
         ${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}
-      </div>`)}</div><div class="dots" id="dots">${d.banners.map((_, i) => html`<i class="${i === 0 ? 'on' : ''}"></i>`)}</div></div>` : ''}
+      </div>`)}${d.adSpaces?.banner ? html`<a class="slide ad-space" href="/merchant/#/promote"><div><h2>مساحتك الإعلانية هنا 📣</h2><p>اعرض متجرك لكل عملاء المدينة في الواجهة الرئيسية</p></div><span class="cta">أعلن معنا ←</span></a>` : ''}</div><div class="dots" id="dots">${[...d.banners, ...(d.adSpaces?.banner ? [1] : [])].map((_, i) => html`<i class="${i === 0 ? 'on' : ''}"></i>`)}</div></div>` : ''}
     ${!d.city.active ? html`<div class="alert warn" style="margin-top:1rem">⏳ خدمة التوصيل غير متاحة حالياً في ${d.city.name_ar}. قريباً جداً! يمكنك اختيار مدينة أخرى.</div>` : ''}
     <div class="verticals">
       <a class="vtile" href="#/v/restaurant"><span class="e">🍽️</span><div><h3>المطاعم</h3><span class="tiny"><span class="num">${d.counts.restaurant}</span> مطعم</span></div></a>
@@ -154,16 +199,19 @@ async function pageHome() {
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
       <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
-    ${d.sections.map((s) => html`<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}</div></div>`)}
+    ${d.adSpaces?.featured && !d.sections.some((s) => s.key === 'featured') ? html`<div class="section sponsored"><div class="section-head"><h3>مميز في توصيلة ⭐</h3></div><div class="hscroll">${adSpaceCard()}</div></div>` : ''}
+    ${d.sections.map((s) => html`<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}${s.key === 'featured' && d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>`)}
     ${d.city.active && !d.sections.length ? html`<div class="empty"><div class="big">🏪</div>لا توجد متاجر في هذه المدينة بعد</div>` : ''}
+    ${siteFooter()}
   `);
   trackAds(view);
   // Auto-rotating hero
   const slides = $('#slides');
-  if (slides && d.banners.length > 1) {
+  const slideCount = d.banners.length + (d.adSpaces?.banner ? 1 : 0);
+  if (slides && slideCount > 1) {
     let i = 0;
     const dots = $$('#dots i');
-    const go = (n) => { i = (n + d.banners.length) % d.banners.length; const el = slides.children[i]; slides.scrollTo({ left: el.offsetLeft - slides.offsetLeft - (slides.clientWidth - el.clientWidth) / 2, behavior: 'smooth' }); };
+    const go = (n) => { i = (n + slideCount) % slideCount; const el = slides.children[i]; slides.scrollTo({ left: el.offsetLeft - slides.offsetLeft - (slides.clientWidth - el.clientWidth) / 2, behavior: 'smooth' }); };
     slides.addEventListener('scroll', debounce(() => {
       const center = slides.scrollLeft + slides.clientWidth / 2;
       let best = 0, dist = Infinity;
@@ -822,7 +870,7 @@ function authPage(mode) {
 }
 
 // ---------------- Boot ----------------
-bindActions(top, { location: openLocation });
+bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout],
   ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],

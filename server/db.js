@@ -564,6 +564,36 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Taps on promotions by signed-in customers: an order is attributed to an ad only if THIS customer tapped it (24h).
+CREATE TABLE IF NOT EXISTS ad_clicks (
+  id INTEGER PRIMARY KEY,
+  campaign_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- WhatsApp support desk (lib/wasupport.js): short-lived menu state per number, and tickets for the staff.
+CREATE TABLE IF NOT EXISTS wa_sessions (
+  wa_phone TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  dept TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  wa_phone TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id),
+  dept TEXT NOT NULL CHECK (dept IN ('order','complaint','join','ads','account','other')),
+  body TEXT NOT NULL,
+  assignee TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','handled','closed')),
+  note TEXT,
+  handled_by INTEGER,
+  handled_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Self-service password resets proven by a WhatsApp message from the account's own number. Links are stored as hashes only.
 CREATE TABLE IF NOT EXISTS password_resets (
   id INTEGER PRIMARY KEY,
@@ -798,6 +828,9 @@ CREATE INDEX IF NOT EXISTS idx_ads_city_status ON ad_campaigns(city_id, status, 
 CREATE INDEX IF NOT EXISTS idx_ads_store ON ad_campaigns(store_id, status);
 CREATE INDEX IF NOT EXISTS idx_ads_receipt ON ad_campaigns(pay_receipt);
 CREATE INDEX IF NOT EXISTS idx_orders_ad ON orders(ad_campaign_id);
+CREATE INDEX IF NOT EXISTS idx_ad_clicks ON ad_clicks(user_id, campaign_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, id);
+CREATE INDEX IF NOT EXISTS idx_support_phone ON support_tickets(wa_phone, created_at);
 `;
 
 /**
