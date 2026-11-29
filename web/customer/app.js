@@ -68,7 +68,7 @@ const requireLogin = () => { if (!api.token) { sessionStorage.setItem('tw_after_
 let installPrompt = null;
 const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const canOfferInstall = () => !isStandalone() && localStorage.getItem('tw_installed') !== '1';
+const canOfferInstall = () => { try { return !isStandalone() && localStorage.getItem('tw_installed') !== '1'; } catch { return !isStandalone(); } };
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
 window.addEventListener('appinstalled', () => { try { localStorage.setItem('tw_installed', '1'); } catch { /* ignore */ } top.querySelector('.install-btn')?.remove(); toast('تم تثبيت توصيلة على جهازك 🎉', 'success'); });
 async function installApp() {
@@ -97,7 +97,7 @@ function siteFooter() {
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg><span>واتساب</span></a>`
       : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>اتصل بنا</span></a>`}
     </div>
-    <div class="f-links"><a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
+    <div class="f-links">${canOfferInstall() ? html`<a href="#" data-act="install">📲 تحميل التطبيق</a>` : ''}<a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
     <div class="f-bottom">© ${year} توصيلة — جميع الحقوق محفوظة</div>
   </footer>`;
 }
@@ -144,6 +144,9 @@ document.addEventListener('click', (e) => {
     const cid = Number(el.dataset.ad), sid = Number(el.dataset.store);
     if (cid && sid) { const a = adAttr(); a[sid] = { cid, at: Date.now() }; try { localStorage.setItem(AD_KEY, JSON.stringify(a)); } catch { /* ignore */ } api.post('/api/ads/track', { click: cid }).catch(() => {}); }
   }
+  // Install buttons in the page body (account page card, footer link); the top-bar button has its own handler.
+  const inst = e.target.closest?.('.install-card, .site-footer [data-act="install"]');
+  if (inst) { e.preventDefault(); e.stopPropagation(); installApp(); return; }
   const b = e.target.closest?.('[data-act="banner"]');
   if (b) {
     const t = b.dataset.type, v = b.dataset.value;
@@ -743,7 +746,7 @@ function receipt(o) {
 async function pageAccount() {
   renderTop({ search: false, title: 'حسابي' });
   if (!api.token) {
-    mount(view, html`<div class="empty"><div class="big">👤</div><h3>مرحباً بك في توصيلة</h3><p class="muted small" style="margin:.4rem 0 1rem">سجّل دخولك لتتبع طلباتك وحفظ عناوينك</p><a class="btn btn-primary" href="#/login">تسجيل الدخول</a> <a class="btn btn-outline" href="#/register">حساب جديد</a></div>
+    mount(view, html`${canOfferInstall() ? html`<button class="install-card" data-act="install" style="margin-top:.8rem"><span>📲</span><div><b>حمّل تطبيق توصيلة على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}<div class="empty"><div class="big">👤</div><h3>مرحباً بك في توصيلة</h3><p class="muted small" style="margin:.4rem 0 1rem">سجّل دخولك لتتبع طلباتك وحفظ عناوينك</p><a class="btn btn-primary" href="#/login">تسجيل الدخول</a> <a class="btn btn-outline" href="#/register">حساب جديد</a></div>
       <div class="section card flat col"><a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr><a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a></div>`);
     return;
   }
@@ -753,6 +756,7 @@ async function pageAccount() {
     <div class="card card-dark row" style="margin-top:.8rem"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">👤</span></div><div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
     <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
+    ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق توصيلة على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
     <div class="section card flat col">
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
       <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span>←</span></a><hr>

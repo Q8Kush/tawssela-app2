@@ -10,6 +10,10 @@
   --shadow-lg: 0 12px 40px rgba(15,15,17,.18);
   --font: 'Cairo', 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, system-ui, sans-serif;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* iPhone notch / status bar / rounded corners: nothing may sit under them (installed app, landscape) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -105,7 +109,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 .grad-supermarket { background: radial-gradient(circle at 30% 30%, #FFE2D1 0, transparent 50%), linear-gradient(135deg, #FFB27A, #FF5A00); }
 
 /* Toasts */
-#toasts { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: .5rem; width: min(92vw, 420px); pointer-events: none; }
+#toasts { position: fixed; top: calc(14px + var(--safe-top)); left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: .5rem; width: min(92vw, 420px); pointer-events: none; }
 .toast { white-space: pre-line; background: var(--black); color: #fff; padding: .75rem 1rem; border-radius: 14px; box-shadow: var(--shadow-lg); font-weight: 700; animation: toastIn .25s ease; pointer-events: auto; display: flex; gap: .5rem; align-items: center; }
 .toast.error { background: var(--red); } .toast.success { background: var(--green); } .toast.orange { background: var(--orange); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
@@ -122,7 +126,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 .modal-body { padding: 1.15rem; overflow-y: auto; }
 .modal-foot { padding: .85rem 1.15rem; border-top: 1px solid var(--gray-100); display: flex; gap: .5rem; justify-content: flex-start; background: #fff; }
 .overlay.sheet { align-items: flex-end; }
-.sheet-panel { background: #fff; width: 100%; max-width: 640px; margin: 0 auto; border-radius: 24px 24px 0 0; max-height: 92vh; display: flex; flex-direction: column; animation: up .25s ease; overflow: hidden; padding-bottom: var(--safe-bottom); }
+.sheet-panel { background: #fff; width: 100%; max-width: 640px; margin: 0 auto; border-radius: 24px 24px 0 0; max-height: calc(92vh - var(--safe-top)); max-height: calc(92dvh - var(--safe-top)); display: flex; flex-direction: column; animation: up .25s ease; overflow: hidden; padding-bottom: var(--safe-bottom); }
 @keyframes up { from { transform: translateY(40px); opacity: .4; } }
 .sheet-grip { width: 44px; height: 5px; border-radius: 99px; background: var(--gray-200); margin: .55rem auto .2rem; }
 .overlay.drawer { justify-content: flex-end; }
@@ -228,3 +232,7 @@ td .media .emoji { font-size: 1.4rem; }
 
 /* A button whose action is still running (see bindActions): visibly busy, not clickable again */
 [data-act][aria-busy="true"] { opacity: .6; pointer-events: none; cursor: progress; }
+
+/* Safe areas: overlays and side insets */
+.overlay { padding-top: var(--safe-top); padding-left: var(--safe-left); padding-right: var(--safe-right); }
+html, body { max-width: 100%; overflow-x: hidden; }

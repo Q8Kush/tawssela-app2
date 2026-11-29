@@ -1,7 +1,7 @@
 /* Shared layout for Merchant / Admin / Courier portals */
 .shell { display: grid; grid-template-columns: 264px 1fr; min-height: 100vh; }
 .shell.collapsed { grid-template-columns: 76px 1fr; }
-.sidebar { background: var(--black); color: #C9CAD0; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; padding: 1rem .75rem; gap: .25rem; z-index: 70; }
+.sidebar { background: var(--black); color: #C9CAD0; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; padding: calc(1rem + var(--safe-top)) .75rem calc(1rem + var(--safe-bottom)); gap: .25rem; z-index: 70; }
 .sidebar .brand { padding: .25rem .4rem 1rem; }
 .sidebar .grp { font-size: .7rem; font-weight: 800; color: #6B6E76; padding: .9rem .6rem .35rem; letter-spacing: .02em; }
 .sidebar a.nav { display: flex; align-items: center; gap: .7rem; padding: .62rem .7rem; border-radius: 12px; font-weight: 700; font-size: .9rem; color: #C9CAD0; position: relative; }
@@ -15,9 +15,9 @@
 .shell.collapsed .sidebar a.nav { justify-content: center; } .shell.collapsed .sidebar a.nav .cnt { position: absolute; top: 2px; left: 4px; }
 .me-box { margin-top: auto; background: rgba(255,255,255,.05); border-radius: 14px; padding: .75rem; font-size: .82rem; }
 .main { min-width: 0; background: var(--canvas-2); }
-.topbar { position: sticky; top: 0; z-index: 60; background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gray-100); padding: .7rem 1.25rem; display: flex; align-items: center; gap: .75rem; min-height: 64px; }
+.topbar { position: sticky; top: 0; z-index: 60; background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gray-100); padding: calc(.7rem + var(--safe-top)) 1.25rem .7rem; display: flex; align-items: center; gap: .75rem; min-height: calc(64px + var(--safe-top)); }
 .topbar h1 { font-size: 1.15rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 400px) { .topbar { padding: .55rem .7rem; gap: .4rem; } .topbar h1 { font-size: 1rem; } }
+@media (max-width: 400px) { .topbar { padding: calc(.55rem + var(--safe-top)) .7rem .55rem; gap: .4rem; } .topbar h1 { font-size: 1rem; } }
 .content { padding: 1.25rem; max-width: 1400px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .page-head p { color: var(--gray-500); font-size: .88rem; }
@@ -98,3 +98,7 @@
 .table.stats-t tfoot td { background: var(--gray-50); border-top: 2px solid var(--gray-200); }
 .wa-bar { height: 10px; background: var(--gray-100); border-radius: 999px; overflow: hidden; margin-top: .6rem; }
 .wa-bar i { display: block; height: 100%; background: #25D366; border-radius: 999px; } .wa-bar i.warn { background: #f59f00; } .wa-bar i.full { background: #e03131; }
+
+/* Safe areas for the portals */
+.main { padding-left: var(--safe-left); padding-right: var(--safe-right); }
+.content { padding-bottom: calc(1.5rem + var(--safe-bottom)); }

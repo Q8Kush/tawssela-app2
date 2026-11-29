@@ -1,7 +1,7 @@
 /* Customer app (Keeta-style, mobile-first) */
 .c-app { max-width: 760px; margin: 0 auto; min-height: 100vh; background: var(--white); position: relative; padding-bottom: calc(76px + var(--safe-bottom)); }
 @media (min-width: 761px) { body { background: var(--gray-50); } .c-app { box-shadow: 0 0 0 1px var(--gray-100); } }
-.c-top { position: sticky; top: 0; z-index: 50; background: #fff; padding: .7rem 1rem .6rem; border-bottom: 1px solid transparent; transition: border .2s, box-shadow .2s; }
+.c-top { position: sticky; top: 0; z-index: 50; background: #fff; padding: calc(.7rem + var(--safe-top)) calc(1rem + var(--safe-right)) .6rem calc(1rem + var(--safe-left)); border-bottom: 1px solid transparent; transition: border .2s, box-shadow .2s; }
 .c-top.scrolled { border-bottom-color: var(--gray-100); box-shadow: 0 6px 20px rgba(0,0,0,.04); }
 .loc-btn { display: flex; align-items: center; gap: .45rem; border: 0; background: none; cursor: pointer; padding: 0; text-align: right; min-width: 0; }
 .loc-btn .pin { width: 38px; height: 38px; border-radius: 12px; background: var(--orange-50); display: grid; place-items: center; font-size: 1.1rem; flex-shrink: 0; }
@@ -107,3 +107,11 @@
 .f-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem .8rem; margin: .7rem 0 .4rem; padding-top: .6rem; border-top: 1px solid #26262c; }
 .f-links a { color: #b9b9c0; font-size: .7rem; font-weight: 700; text-decoration: none; } .f-links a:hover { color: var(--orange); }
 .f-bottom { text-align: center; font-size: .66rem; color: #6f6f78; }
+
+/* Safe areas (installed app on iPhone, landscape) */
+.c-view { padding-left: calc(1rem + var(--safe-left)); padding-right: calc(1rem + var(--safe-right)); }
+.c-nav { padding-left: var(--safe-left); padding-right: var(--safe-right); }
+
+.install-card { width: 100%; display: flex; align-items: center; gap: .7rem; text-align: right; border: 1px solid var(--orange); background: linear-gradient(135deg, #fff4ec, #fff); border-radius: 16px; padding: .75rem .9rem; cursor: pointer; font: inherit; color: inherit; margin-top: .8rem; }
+.install-card > span:first-child { font-size: 1.6rem; } .install-card div { flex: 1; display: flex; flex-direction: column; } .install-card small { color: var(--gray-500); font-size: .74rem; }
+.install-card .go { background: var(--orange); color: #fff; font-weight: 800; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px; }
