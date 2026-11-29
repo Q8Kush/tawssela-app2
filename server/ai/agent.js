@@ -183,8 +183,10 @@ export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, 
       const left = deadline - Date.now();
       if (left < 2500) throw Object.assign(new Error('time_budget'), { ar: 'استغرق الرد وقتاً أطول من المسموح' });
       const last = step === steps - 1 || left < 9000; // near the limit: answer now with what is known
-      if (last && step > 0) messages.push({ role: 'system', content: 'أجب الآن مباشرة في رسالة مختصرة بما جمعته من بيانات، بدون استدعاء أدوات إضافية.' });
-      const r = await chat({ employee: employeeKey, taskId, messages, tools: last ? null : tools, fast, timeoutMs: fast ? Math.min(8000, left - 500) : null, maxTokens: fast ? 700 : 1200 });
+      // Final step: keep the tool declarations (providers reject tool history without them) but forbid new calls,
+      // and ask for the answer as a user turn (Gemini accepts system messages only at the start).
+      if (last && step > 0) messages.push({ role: 'user', content: '(تعليمات النظام) أجب الآن مباشرة في رسالة مختصرة بما جمعته من بيانات، بدون استدعاء أدوات إضافية.' });
+      const r = await chat({ employee: employeeKey, taskId, messages, tools, toolChoice: last ? 'none' : 'auto', fast, timeoutMs: fast ? Math.min(8000, left - 500) : null, maxTokens: fast ? 700 : 1200 });
       provider = r.providerName; model = r.model;
       const msg = r.message;
       const calls = msg.tool_calls || [];

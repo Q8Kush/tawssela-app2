@@ -287,7 +287,7 @@ test('AI mode: real conversation with tool use through the engine; Gemini rate-l
     assert.equal(f.mode, 'rules');
     drain();
     const ch = (await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }))).messages;
-    assert.ok(ch.some((m) => m.sender === 'system' && /التحويل للتنفيذ بالقواعد/.test(m.body)));
+    assert.ok(ch.some((m) => m.sender === 'system' && /ردّيت بالقواعد/.test(m.body)));
     assert.equal(ch.at(-1).sender, 'ahmed');
   } finally {
     delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; L.resetLlmState();
@@ -400,4 +400,29 @@ test('admin complaint handling and audit trail; existing workflows untouched', a
   const audit = await ok(api('GET', '/api/ai/audit', { token: owner }));
   assert.ok(audit.calls.length > 10);
   assert.ok(W.pruneAiLogs(90) >= 0);
+});
+
+test('strict provider (Gemini rules): single leading system message, tool history needs declarations — chat still answers by AI', async () => {
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  delete process.env.GROQ_API_KEY;
+  L.resetLlmState();
+  let calls = 0;
+  L.setLlmTransport(async (p, body, path) => {
+    if (path === '/models') return { data: [{ id: 'models/gemini-3.5-flash-lite' }, { id: 'models/gemini-3.5-flash' }] };
+    const bad = (m) => { throw Object.assign(new Error(`gemini 400: Request contains an invalid argument (${m})`), { httpStatus: 400 }); };
+    if (body.messages.some((m, i) => m.role === 'system' && i > 0)) bad('system not first');
+    if (body.messages.some((m) => m.role === 'tool') && !body.tools?.length) bad('tool history without tools');
+    if (body.reasoning_effort === 'none') bad('reasoning none');
+    calls++;
+    // a model that keeps calling tools until it is told not to
+    if (body.tool_choice !== 'none') return { choices: [{ message: { content: '', tool_calls: [{ id: `c${calls}`, type: 'function', function: { name: 'ops__snapshot', arguments: '{}' } }] } }] };
+    return { choices: [{ message: { content: 'يا مدير، دي الصورة العامة للعمليات اليوم من البيانات.' } }] };
+  });
+  try {
+    const r = await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'أحمد، أديني صورة سريعة عن العمليات' } }));
+    assert.equal(r.mode, 'ai', JSON.stringify(r));
+    const msgs = (await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }))).messages;
+    assert.match(msgs.at(-1).body, /الصورة العامة/);
+    assert.doesNotMatch(msgs.at(-1).body, /all_providers_failed/);
+  } finally { L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
 });

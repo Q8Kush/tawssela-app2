@@ -95,20 +95,39 @@ async function fastModelsFor(p) {
   return s.fast;
 }
 
+/** Merge system messages into the first one (Gemini accepts a single leading system message). */
+function cleanMessages(msgs) {
+  const sys = msgs.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const rest = msgs.filter((m) => m.role !== 'system');
+  return sys ? [{ role: 'system', content: sys }, ...rest] : rest;
+}
+/** Turn tool calls/results into plain text turns (for a request sent without tool declarations). */
+function flattenTools(msgs) {
+  return msgs.map((m) => {
+    if (m.role === 'tool') return { role: 'user', content: `(نتيجة أداة) ${String(m.content).slice(0, 3000)}` };
+    if (m.role === 'assistant' && m.tool_calls?.length) return { role: 'assistant', content: `${m.content || ''}\n(استدعيت: ${m.tool_calls.map((c) => c.function?.name).join('، ')})`.trim() };
+    return m;
+  });
+}
+
 /** One provider, its first available model(s), with a short timeout. Throws on failure (and cools the model). */
-async function tryProvider(p, { messages, tools, maxTokens, fast, timeoutMs, employee, taskId }) {
+async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens, fast, timeoutMs, employee, taskId }) {
   const s = st(p.id);
   const t0 = Date.now();
   const list = (fast ? await fastModelsFor(p) : await modelsFor(p)).filter((m) => !cooling(p, m));
   if (!list.length) throw new Error(`${p.id}: all models cooling`);
   let lastErr;
   for (const model of list.slice(0, fast ? 2 : 4)) {
-    const body = { model, messages, max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) };
+    const body = { model, messages: cleanMessages(messages), max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: toolChoice } : {}) };
     try {
       const reasoning = p.id === 'gemini' || /gpt-oss/.test(model);
       let res;
-      try { res = await http(p, '/chat/completions', reasoning ? { ...body, reasoning_effort: fast ? 'none' : 'low' } : body, timeoutMs); } catch (e) {
-        if (reasoning && e.httpStatus === 400 && /reasoning/i.test(e.message)) res = await http(p, '/chat/completions', body, timeoutMs); else throw e;
+      try { res = await http(p, '/chat/completions', reasoning ? { ...body, reasoning_effort: 'low' } : body, timeoutMs); } catch (e) {
+        if (e.httpStatus !== 400) throw e;
+        // A provider rejected an option it does not support: retry once with the plainest valid request.
+        const plain = { ...body };
+        if (plain.tool_choice === 'none') { delete plain.tools; delete plain.tool_choice; plain.messages = flattenTools(plain.messages); }
+        res = await http(p, '/chat/completions', plain, timeoutMs);
       }
       const message = res.choices?.[0]?.message;
       if (!message) throw new Error(`${p.id}: empty response`);
@@ -133,11 +152,11 @@ async function tryProvider(p, { messages, tools, maxTokens, fast, timeoutMs, emp
  * One chat completion with tool support. Tries providers in order; a provider that errors or rate-limits is cooled
  * down (exponential, max 15 min) and the next is used. Returns { message, provider, model }.
  */
-export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200, fast = false, timeoutMs = null }) {
+export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200, fast = false, timeoutMs = null, toolChoice = 'auto' }) {
   if (!llmEnabled()) throw Object.assign(new Error('llm_disabled'), { ar: 'الذكاء الاصطناعي غير مفعّل' });
   const u = usage();
   if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
-  const opts = { messages, tools, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId };
+  const opts = { messages, tools, toolChoice, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId };
   const live = providers().filter((p) => st(p.id).coolUntil <= Date.now());
   const pool = live.length ? live : providers(); // never give up without trying at least once
   const errors = [];

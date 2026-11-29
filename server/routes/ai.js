@@ -21,7 +21,10 @@ export function chatTurn(to, text, thread) {
   const run = async () => {
     if (llmEnabled()) {
       try { const r = await runAgent({ employeeKey: to, thread, prompt: text, fast: true }); return { mode: 'ai', provider: r.provider, taskId: r.taskId }; } catch (e) {
-        postMessage({ thread, sender: 'system', kind: 'system', body: `تعذّر الوصول لمزوّدي الذكاء الاصطناعي (${String(e.message).slice(0, 120)}) — تم التحويل للتنفيذ بالقواعد.` });
+        console.error('[ai] chat fell back to rules:', String(e.message).slice(0, 300)); // details stay in logs + «صحة النظام»
+        postMessage({ thread, sender: 'system', kind: 'system', body: /all_providers_failed/.test(e.message) && /429|quota|rate/i.test(e.message)
+          ? 'خدمة الذكاء الاصطناعي المجانية وصلت حدها المؤقت — ردّيت بالقواعد الآن، والذكاء يرجع تلقائياً خلال دقائق.'
+          : 'الذكاء الاصطناعي ما ردّ في الوقت المحدد — ردّيت بالقواعد، والتفاصيل في «صحة النظام والطوارئ».' });
       }
     }
     const id = createTask({ title: ALL_PLAYBOOKS['agent.chat'].title({ text }), assignee: to, requestedBy: 'owner', kind: 'agent.chat', refs: { text, thread }, priority: 'high', source: 'chat' });
