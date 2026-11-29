@@ -1,4 +1,5 @@
 // Order engine: pricing/quotes, promo validation, placement, and an atomic state machine.
+import { attributeOrder } from './ads.js';
 import crypto from 'node:crypto';
 import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound, forbidden } from './http.js';
@@ -150,6 +151,9 @@ export function placeOrder({ user, input, address, rxFile }) {
     const orderId = Number(r.lastInsertRowid);
     // Keep the account the customer was shown, even if the store changes its bank details later.
     q.run('UPDATE orders SET pay_bank_name = ?, pay_account_no = ?, pay_account_name = ? WHERE id = ?', qt.store.bank_name || null, qt.store.bank_account_no || null, qt.store.bank_account_name || null, orderId);
+    // Order that came from a promotion (the customer tapped the ad): pay-on-results fee owed by the store on delivery.
+    const ad = attributeOrder(qt.store.id, input.adCampaignId, qt.subtotal);
+    if (ad.campaignId) q.run('UPDATE orders SET ad_campaign_id = ?, ad_fee = ? WHERE id = ?', ad.campaignId, ad.fee, orderId);
     for (const l of qt.lines) {
       q.run('INSERT INTO order_items(order_id, product_id, name, unit_price, qty, modifiers, exclusions, note, line_total) VALUES (?,?,?,?,?,?,?,?,?)',
         orderId, l.productId, l.name, l.unitPrice, l.qty, JSON.stringify(l.modifiers), l.exclusions, l.note, l.lineTotal);

@@ -51,6 +51,10 @@
 .scard .body.with-logo { padding-top: 1.25rem; }
 .scard .meta { display: flex; flex-wrap: wrap; gap: .25rem .6rem; font-size: .76rem; color: var(--gray-500); font-weight: 600; margin-top: .15rem; }
 .scard .promo { position: absolute; top: 10px; right: 10px; }
+.scard .adtag { position: absolute; top: 10px; left: 10px; background: rgba(15,15,17,.72); color: #fff; border: 0; backdrop-filter: blur(4px); }
+.scard .adtag.gold { background: linear-gradient(135deg, #f59f00, #e8590c); }
+.slide .ad-chip { position: absolute; top: .7rem; left: .8rem; z-index: 2; font-size: .68rem; font-weight: 800; background: rgba(0,0,0,.35); color: #fff; padding: .12rem .5rem; border-radius: 999px; }
+.section.sponsored .section-head h3 { background: linear-gradient(90deg, #e8590c, #f59f00); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .scard .closed { position: absolute; inset: 0; height: 124px; background: rgba(15,15,17,.62); border-radius: 16px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: .9rem; text-align: center; padding: .5rem; }
 .slist { display: flex; flex-direction: column; gap: 1.1rem; }
 .slist .scard .cover { height: 150px; } .slist .scard .closed { height: 150px; } .slist .scard .logo { top: 118px; }

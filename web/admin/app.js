@@ -27,7 +27,7 @@ const NAV = [
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
     ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
-  ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
+  ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
 function shell(active, title, actions = '') {
@@ -113,8 +113,9 @@ async function pageOverview({ query }) {
       <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
       <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
     </div>
-    ${st.badges.merchants || st.badges.regFees || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
+    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
       ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
+      ${st.badges.ads && can('content.view') ? html`<a class="alert warn" href="#/ads">📣 <b class="num">${st.badges.ads}</b> طلب ترويج بانتظار التأكيد ←</a>` : ''}
       ${st.badges.regFees && can('merchants.view') ? html`<a class="alert warn" href="#/reg-fees">💳 <b class="num">${st.badges.regFees}</b> إيصال رسوم تسجيل بانتظار التأكيد ←</a>` : ''}
       ${st.badges.couriers && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=pending">🛵 <b class="num">${st.badges.couriers}</b> مندوب بانتظار الاعتماد ←</a>` : ''}
       ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
@@ -557,7 +558,7 @@ async function statementDrawer(id) {
         <dt>الطلبات المسلّمة</dt><dd class="num">${s.orders_count}</dd>
         ${isStore ? html`<dt>قيمة الطلبات (استلمها المتجر)</dt><dd>${money(s.orders_value)}</dd>
           <dt>ملغاة / متعثّرة</dt><dd class="num">${s.cancelled_count} / ${s.failed_count}</dd>
-          <dt>رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>رسوم الخدمة</dt><dd>${money(s.service_fees)}</dd><dt>العمولات</dt><dd>${money(s.commissions)}</dd>
+          <dt>رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>رسوم الخدمة</dt><dd>${money(s.service_fees)}</dd><dt>العمولات</dt><dd>${money(s.commissions)}</dd>${s.ad_fees ? html`<dt>رسوم الإعلانات (ادفع على النتيجة)</dt><dd>${money(s.ad_fees)}</dd>` : ''}
           <dt>الإكراميات</dt><dd>${money(s.tips)}</dd><dt>خصومات تتحملها توصيلة</dt><dd>− ${money(s.discounts)}</dd>` : html`<dt>نصيب رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>الإكراميات</dt><dd>${money(s.tips)}</dd>`}
         <dt>التعديلات</dt><dd>${money(s.adjustments_total)}</dd>
         ${s.previous_balance ? html`<dt>أرصدة سابقة (للعلم)</dt><dd class="muted">${money(s.previous_balance)}</dd>` : ''}
@@ -902,6 +903,99 @@ function promoForm(p = null) {
     if (p) await api.put(`/api/admin/promos/${p.id}`, body); else await api.post('/api/admin/promos', body);
     m.close(); toast('تم الحفظ', 'success'); router.run();
   }));
+}
+
+// ---------------- Promotions (packages, slots, pay-on-results) ----------------
+const ADS_CLS = { submitted: 'amber', scheduled: 'orange', active: 'green', paused: '', rejected: 'red', expired: '', cancelled: '' };
+const adPreview = (b) => html`<div class="adprev ${b.image ? 'has-img' : `grad-${b.theme || 'orange'}`}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}"><span class="chip">إعلان</span><div><h3>${b.title}</h3><p>${b.subtitle || ''}</p></div><span class="cta">اطلب الآن ←</span></div>`;
+
+async function pageAds({ query }) {
+  const gm = isGM();
+  const c = shell('ads', 'الإعلانات والتميز');
+  if (!can('content.view')) return denied(c);
+  const status = query.status || 'submitted';
+  const d = await api.get(`/api/admin/ads?status=${status}`);
+  const cfg = d.config, sm = d.summary, cnt = sm.counts;
+  const manage = can('content.manage');
+  const tabs = [['submitted', 'بانتظار التأكيد', cnt.submitted || 0], ['live', 'الجارية', (cnt.active || 0) + (cnt.scheduled || 0) + (cnt.paused || 0)], ['all', 'الكل', null]];
+  const dis = gm ? '' : 'disabled';
+  mount(c, html`
+    <div class="alert info small">📣 ثلاث طرق للترويج: <b>باقات</b> (سعر أسبوعي ثابت) · <b>حجز مساحات</b> (عدد محدود لكل مدينة، والمركز الأول أغلى) · <b>ادفع على النتيجة</b> (نسبة من الطلبات القادمة من الإعلان، تُضاف لكشف التسوية). كل إعلان يظهر للعميل بعلامة «مميز» أو «إعلان».</div>
+    <div class="grid grid-4 stack-sm" style="margin-top:1rem">
+      <div class="stat accent"><span class="k">إيراد الإعلانات (30 يوم)</span><span class="v">${money(sm.total)}</span></div>
+      <div class="stat"><span class="k">باقات ومساحات مدفوعة</span><span class="v">${money(sm.paidRevenue)}</span><span class="tiny muted"><span class="num">${sm.paidCampaigns}</span> حملة</span></div>
+      <div class="stat"><span class="k">رسوم «ادفع على النتيجة»</span><span class="v">${money(sm.performanceFees)}</span><span class="tiny muted"><span class="num">${sm.performanceOrders}</span> طلب</span></div>
+      <div class="stat dark"><span class="k">حملات نشطة الآن</span><span class="v num">${cnt.active || 0}</span></div></div>
+    <div class="tabs" style="margin-top:1rem">${tabs.map(([k, t, n]) => html`<a href="#/ads?status=${k}" class="${status === k ? 'active' : ''}">${t} ${n !== null ? html`<span class="n num">${n}</span>` : ''}</a>`)}</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>النوع</th><th>الفترة</th><th>المبلغ</th><th>الحالة</th><th>الأداء</th><th></th></tr></thead><tbody>
+      ${d.campaigns.length ? d.campaigns.map((a) => html`<tr>
+        <td><b>${a.storeName}</b><div class="tiny muted">${a.cityName}</div></td>
+        <td>${a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? html`${a.placementAr}<div class="tiny muted">المركز <span class="num">${a.position}</span></div>` : html`🎯 ادفع على النتيجة <span class="tiny muted num">${a.pct}%</span>`}</td>
+        <td class="small">${a.kind === 'performance' ? html`منذ <span class="num">${a.startsAt}</span>` : html`<span class="num">${a.startsAt}</span><div class="tiny muted">حتى <span class="num">${a.endsAt}</span></div>`}</td>
+        <td>${a.kind === 'performance' ? html`<span class="tiny muted">رسوم: </span>${money(a.fees)}` : html`${money(a.price)}${a.ref ? html`<div class="tiny muted num" dir="ltr">${a.ref}</div>` : ''}`}</td>
+        <td><span class="badge ${ADS_CLS[a.status]}">${a.statusAr}</span>${a.note ? html`<div class="tiny muted">${a.note}</div>` : ''}</td>
+        <td class="small">👁 <span class="num">${a.impressions}</span> · 👆 <span class="num">${a.clicks}</span> <span class="tiny muted">(${a.ctr}%)</span><div>🧾 <span class="num">${a.orders}</span> · ${money(a.ordersValue)}</div></td>
+        <td><div class="row wrap gap-xs">
+          ${a.receipt ? html`<button class="btn btn-sm btn-outline" data-act="rcpt" data-file="${a.receipt}">👁 الإيصال</button>` : ''}
+          ${a.banner ? html`<button class="btn btn-sm btn-ghost" data-act="prev" data-id="${a.id}">🖼️ البانر</button>` : ''}
+          ${manage && a.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="decide" data-a="approve" data-id="${a.id}">✓ تأكيد وتفعيل</button><button class="btn btn-sm btn-danger" data-act="decide" data-a="reject" data-id="${a.id}">✕ رفض</button>${gm && a.kind !== 'performance' ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="free" data-id="${a.id}">🎁 مجاناً</button>` : ''}` : ''}
+          ${manage && ['active', 'scheduled'].includes(a.status) ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="pause" data-id="${a.id}">⏸ إيقاف</button>` : ''}
+          ${manage && a.status === 'paused' ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="resume" data-id="${a.id}">▶ استئناف</button>` : ''}
+          ${gm && ['active', 'scheduled', 'paused'].includes(a.status) ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="cancel" data-id="${a.id}">🗑 إلغاء</button>` : ''}</div></td></tr>`)
+      : html`<tr><td colspan="7"><div class="empty">لا توجد حملات في هذا القسم</div></td></tr>`}</tbody></table></div>
+
+    <h3 style="margin:1.4rem 0 .6rem">⚙️ إعدادات الإعلانات ${gm ? '' : html`<span class="tiny muted">(للمدير العام فقط)</span>`}</h3>
+    <form id="adf" class="card" style="max-width:900px">
+      ${!d.bank ? html`<div class="alert warn small">أضف حساب توصيلة البنكي من <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a> قبل تفعيل الباقات — المتاجر بتحوّل له.</div>` : ''}
+      <label class="check"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} ${dis}> <b>تفعيل الباقات وحجز المساحات</b></label>
+      <h4 style="margin:.8rem 0 .4rem">🎁 أسعار الباقات (لكل أسبوع)</h4>
+      <div class="grid grid-3 stack-sm">${Object.entries(d.packages).map(([k, p]) => html`<div class="field"><label>${p.icon} ${p.ar}</label><input class="input" type="number" min="0" name="pkg_${k}" value="${cfg.packages[k]}" ${dis}><span class="hint">${p.perks.slice(-1)[0]}</span></div>`)}</div>
+      <h4 style="margin:.8rem 0 .4rem">📅 المساحات (لكل مدينة)</h4>
+      <div class="grid grid-3 stack-sm">${Object.entries(d.placements).map(([k, p]) => html`<div class="card flat"><b>${p.icon} ${p.ar}</b>
+        <div class="field" style="margin-top:.4rem"><label>عدد الأماكن</label><input class="input" type="number" min="1" max="20" name="cap_${k}" value="${cfg.slots[k].capacity}" ${dis}></div>
+        <div class="field"><label>سعر المركز الأول / أسبوع</label><input class="input" type="number" min="0" name="price_${k}" value="${cfg.slots[k].price}" ${dis}></div></div>`)}</div>
+      <div class="grid grid-2 stack-sm" style="margin-top:.6rem">
+        <div class="field"><label>تخفيض كل مركز أقل %</label><input class="input" type="number" min="0" max="30" name="positionStep" value="${cfg.positionStep}" ${dis}><span class="hint">مثال 15: المركز الثاني أرخص 15%، والثالث 30%… (الحد الأدنى نصف السعر)</span></div>
+        <div class="field"><label>أقصى مدة حجز (أسابيع)</label><input class="input" type="number" min="1" max="52" name="maxWeeks" value="${cfg.maxWeeks}" ${dis}></div></div>
+      <h4 style="margin:.8rem 0 .4rem">🎯 ادفع على النتيجة</h4>
+      <div class="grid grid-3 stack-sm">
+        <label class="check"><input type="checkbox" name="perf_enabled" ${cfg.performance.enabled ? 'checked' : ''} ${dis}> تفعيل الخدمة</label>
+        <div class="field"><label>النسبة من قيمة الأصناف %</label><input class="input" type="number" step="0.5" min="0.5" max="30" name="perf_pct" value="${cfg.performance.pct}" ${dis}></div>
+        <div class="field"><label>أقصى عدد متاجر في «مقترح لك»</label><input class="input" type="number" min="1" max="20" name="perf_homeMax" value="${cfg.performance.homeMax}" ${dis}></div></div>
+      <label class="check"><input type="checkbox" name="perf_auto" ${cfg.performance.autoApprove ? 'checked' : ''} ${dis}> تفعيل تلقائي بدون مراجعة (المتجر يبدأ فوراً)</label>
+      <h4 style="margin:.8rem 0 .4rem">🏙️ معامل السعر حسب المدينة</h4>
+      <p class="hint" style="margin-bottom:.4rem">1 = السعر الأساسي. مثال: الخرطوم 1.5 (أغلى 50%)، المدن الصغيرة 0.6.</p>
+      <div class="grid grid-4 stack-sm">${st.meta.cities.filter((x) => x.active).map((x) => html`<div class="field"><label>${x.name_ar}</label><input class="input" type="number" step="0.1" min="0.2" max="5" name="cf_${x.id}" value="${cfg.cityFactors[x.id] ?? 1}" ${dis}></div>`)}</div>
+      ${gm ? html`<button class="btn btn-primary" style="margin-top:.8rem" id="adsave">حفظ إعدادات الإعلانات</button>` : ''}</form>`);
+  bind(c, {
+    rcpt: (el) => viewFile(el.dataset.file, /\.pdf$/i.test(el.dataset.file) ? 'application/pdf' : 'image/*'),
+    prev: (el) => { const a = d.campaigns.find((x) => x.id === Number(el.dataset.id)); modal({ title: `بانر ${a.storeName}`, body: adPreview(a.banner) }); },
+    decide: async (el) => {
+      const act = el.dataset.a, id = el.dataset.id;
+      const a = d.campaigns.find((x) => x.id === Number(id));
+      let note = '';
+      if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب توصيلة ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
+      else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب توصيلة', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
+      else if (act === 'cancel') { note = await confirmDialog({ title: 'إلغاء الحملة', message: 'سيتوقف ظهورها فوراً. أي استرداد يتم خارج التطبيق.', confirmText: 'إلغاء الحملة', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
+      else if (act === 'free') { note = await confirmDialog({ title: 'تفعيل مجاني', message: 'الحملة تتفعّل بدون دفع (مثلاً خلال فترة الإطلاق).', confirmText: 'تفعيل مجاناً', input: { label: 'ملاحظة', required: false } }); if (note === false || note === null) return; }
+      await busy(el, async () => { await api.post(`/api/admin/ads/${id}/decide`, { action: act, note: typeof note === 'string' ? note : '' }); toast('تم', 'success'); refreshBadges(); router.run(); });
+    },
+  });
+  $('#adf').addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#adsave'), async () => {
+      const f = $('#adf'); const g = (n) => f.querySelector(`[name="${n}"]`);
+      const num = (n) => Number(g(n).value);
+      const body = {
+        enabled: g('enabled').checked, positionStep: num('positionStep'), maxWeeks: num('maxWeeks'),
+        packages: Object.fromEntries(Object.keys(d.packages).map((k) => [k, num(`pkg_${k}`)])),
+        slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, { capacity: num(`cap_${k}`), price: num(`price_${k}`) }])),
+        performance: { enabled: g('perf_enabled').checked, pct: num('perf_pct'), homeMax: num('perf_homeMax'), autoApprove: g('perf_auto').checked },
+        cityFactors: Object.fromEntries(st.meta.cities.filter((x) => x.active).map((x) => [x.id, num(`cf_${x.id}`) || 1])),
+      };
+      await api.put('/api/admin/ads/config', body); toast('تم حفظ إعدادات الإعلانات', 'success'); router.run();
+    });
+  });
 }
 
 // ---------------- Settings ----------------
@@ -1346,7 +1440,7 @@ const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
-  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
 let booted = false;

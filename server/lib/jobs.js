@@ -10,6 +10,7 @@ import { createBackup, listBackups } from './backup.js';
 import { sendOffsiteBackup } from './offsite.js';
 import { runDispatch } from './dispatch.js';
 import { weeklyStatementJob } from './statements.js';
+import { adsHousekeeping } from './ads.js';
 
 function notifyStaff(perm, title, body, link) {
   const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin'
@@ -100,7 +101,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping, weeklyOffsite]) {
+    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

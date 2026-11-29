@@ -16,6 +16,7 @@ import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, c
 import { REQUIRED_DOCS } from './auth.js';
 import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
+import * as ads from '../lib/ads.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
 const staff = requireRole('staff', 'super_admin');
@@ -81,6 +82,7 @@ export function registerAdmin(r) {
     return {
       merchants: q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       regFees: q.get(`SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status='submitted' AND ${cs.sql}`, ...cs.params).n,
+      ads: q.get(`SELECT COUNT(*) AS n FROM ad_campaigns WHERE status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
@@ -201,6 +203,50 @@ export function registerAdmin(r) {
     audit(user, 'reg_coupon.updated', 'reg_coupon', c.id, b);
     return { coupon: c };
   });
+  // ---- Promotions: packages, slots, pay-on-results ----
+  r.get('/api/admin/ads', P('content.view'), ({ user, query }) => {
+    const cs = citySql(user, 'a.city_id');
+    const status = query.status || 'submitted';
+    const where = status === 'all' ? '1=1' : status === 'live' ? "a.status IN ('active','scheduled','paused')" : 'a.status = ?';
+    const rows = q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
+      ...(['all', 'live'].includes(status) ? [] : [status]), ...cs.params);
+    return { config: ads.adsConfig(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id) })),
+      packages: ads.PACKAGES, placements: ads.PLACEMENTS, statusAr: ads.STATUS_AR };
+  });
+  const cityName0 = (id) => q.get('SELECT name_ar FROM cities WHERE id = ?', id)?.name_ar || '';
+  r.put('/api/admin/ads/config', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const money0 = v.int({ min: 0, max: 100_000_000, optional: true });
+    const b = parse({
+      enabled: v.bool({ optional: true }), maxWeeks: v.int({ min: 1, max: 52, optional: true }), positionStep: v.int({ min: 0, max: 30, optional: true }),
+      packages: v.obj({ silver: money0, gold: money0, platinum: money0 }, { optional: true }),
+      slots: v.obj({ banner: v.obj({ capacity: v.int({ min: 1, max: 12, optional: true }), price: money0 }, { optional: true }), home_featured: v.obj({ capacity: v.int({ min: 1, max: 20, optional: true }), price: money0 }, { optional: true }), section_top: v.obj({ capacity: v.int({ min: 1, max: 10, optional: true }), price: money0 }, { optional: true }) }, { optional: true }),
+      performance: v.obj({ enabled: v.bool({ optional: true }), pct: v.num({ min: 0.5, max: 30, optional: true }), autoApprove: v.bool({ optional: true }), homeMax: v.int({ min: 1, max: 20, optional: true }) }, { optional: true }),
+      cityFactors: (val) => val ?? null,
+    }, body);
+    if (b.cityFactors && (typeof b.cityFactors !== 'object' || Object.entries(b.cityFactors).some(([k, f]) => !/^\d+$/.test(k) || !(Number(f) >= 0.2 && Number(f) <= 5)))) throw bad('معامل سعر المدينة بين 0.2 و 5');
+    if (b.enabled && !ads.adsBank()) throw bad('أضف حساب توصيلة البنكي أولاً من صفحة «رسوم التسجيل والأكواد» — المتاجر بتحوّل له قيمة الإعلان');
+    const before = ads.adsConfig();
+    const c = ads.setAdsConfig(b);
+    audit(user, 'settings.ads', 'setting', null, { before: { enabled: before.enabled, packages: before.packages, performance: before.performance }, after: { enabled: c.enabled, packages: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors } });
+    return { config: c };
+  });
+  r.post('/api/admin/ads/:id/decide', P('content.manage'), ({ user, params, body }) => {
+    const b = parse({ action: v.oneOf(['approve', 'reject', 'free', 'pause', 'resume', 'cancel']), note: v.str({ max: 200, optional: true }) }, body);
+    const a0 = q.get('SELECT * FROM ad_campaigns WHERE id = ?', Number(params.id));
+    if (!a0) throw notFound('الحملة غير موجودة');
+    assertCity(user, a0.city_id);
+    if (['free', 'cancel'].includes(b.action) && user.role !== 'super_admin') throw forbidden('هذا الإجراء للمدير العام فقط');
+    const a = ads.decideCampaign(a0.id, b.action, user.id, b.note || '');
+    audit(user, `ads.${b.action}`, 'ad_campaign', a.id, { store: a.storeName, price: a0.price, ref: a0.pay_ref, note: b.note || null });
+    const owner = q.get('SELECT owner_id FROM stores WHERE id = ?', a0.store_id).owner_id;
+    const msg = { approve: ['تم تفعيل حملتك 📣', a.status === 'active' ? 'حملتك ظاهرة للعملاء الآن' : `تبدأ حملتك يوم ${a.startsAt}`], free: ['تم تفعيل حملتك مجاناً 🎁', 'هدية من توصيلة'],
+      reject: ['طلب الترويج مرفوض', `السبب: ${b.note || ''}`], pause: ['تم إيقاف حملتك مؤقتاً', b.note || ''], resume: ['تم استئناف حملتك', ''], cancel: ['تم إلغاء حملتك', b.note || ''] }[b.action];
+    notify(owner, msg[0], msg[1], '#/promote');
+    if (['approve', 'free'].includes(b.action)) ads.adsHousekeeping(); // platinum notification goes out right away when due
+    publish('admin', 'badges', {});
+    return { campaign: a };
+  });
+
   r.post('/api/admin/merchants/:id/documents/:docId', P('merchants.approve'), ({ user, params, body }) => {
     const s = storeOr404(params.id);
     assertCity(user, s.city_id);

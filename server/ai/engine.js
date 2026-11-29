@@ -38,7 +38,8 @@ export function ensureEmployees() {
     q.run('INSERT OR IGNORE INTO ai_employees(key, tools) VALUES (?, ?)', key, JSON.stringify(EMPLOYEES[key].tools));
   }
   // One-time grant of tools added after an employee already existed (the owner can still remove them afterwards).
-  const GRANTS = { reg_fee_tools_v1: { ahmed: ['stores.reg_fees', 'regcoupons.list'], noura: ['stores.reg_fees', 'regcoupons.list'], maryam: ['stores.reg_fees', 'regcoupons.list'], youssef: ['stores.reg_fees'], lian: ['regcoupons.list'] } };
+  const GRANTS = { reg_fee_tools_v1: { ahmed: ['stores.reg_fees', 'regcoupons.list'], noura: ['stores.reg_fees', 'regcoupons.list'], maryam: ['stores.reg_fees', 'regcoupons.list'], youssef: ['stores.reg_fees'], lian: ['regcoupons.list'] },
+    ads_tools_v1: { ahmed: ['ads.overview'], maryam: ['ads.overview'], lian: ['ads.overview'], youssef: ['ads.overview'] } };
   for (const [flag, grant] of Object.entries(GRANTS)) {
     if (getSetting(`ai_grant_${flag}`, false)) continue;
     for (const [key, add] of Object.entries(grant)) {
@@ -178,6 +179,8 @@ export function executeTool(employeeKey, toolName, rawArgs = {}, { taskId = null
   if (rateLimited(employeeKey)) return deny('blocked', 'rate_limited', 'تجاوز الحد المسموح من العمليات في الدقيقة');
   let args;
   try { args = parse(tool.shape, rawArgs || {}); } catch (e) { return deny('invalid', e.message, 'مدخلات غير صالحة'); }
+  // Optional inputs that were not given come back as null; drop them so each tool's defaults (e.g. "last 14 days") apply.
+  args = Object.fromEntries(Object.entries(args).filter(([, x]) => x !== null && x !== undefined));
 
   if (idemKey) {
     const prev = q.get("SELECT result FROM ai_tool_calls WHERE idem_key = ? AND status = 'ok'", idemKey);

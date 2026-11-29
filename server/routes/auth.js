@@ -277,11 +277,13 @@ export function registerAuth(r) {
     const rxDraft = q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%${n}%`);
     const receipt = q.get('SELECT o.customer_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
     const feeRcpt = q.get('SELECT owner_id FROM stores WHERE reg_fee_receipt = ?', n);
+    const adRcpt = q.get('SELECT s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.pay_receipt = ?', n);
     const ok = (doc && (doc.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || (cour && (cour.user_id === user.id || hasPerm(user, 'couriers.view')))
       || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || hasPerm(user, 'orders.view')))
       || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || hasPerm(user, 'orders.view')))
       || (feeRcpt && (feeRcpt.owner_id === user.id || hasPerm(user, 'merchants.view')))
+      || (adRcpt && (adRcpt.owner_id === user.id || hasPerm(user, 'content.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });

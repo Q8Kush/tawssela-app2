@@ -64,12 +64,12 @@ export function generateStoreStatement(storeId, { periodStart, periodEnd, by = n
       FROM orders WHERE store_id = ? AND julianday(created_at) >= julianday(?) AND julianday(created_at) < julianday(?)`, storeId, periodStart, periodEnd);
     const sum = (f) => orders.reduce((a, o) => a + f(o), 0);
     const r = q.run(`INSERT INTO statements(party_type, party_id, segment, period_start, period_end, orders_count, orders_value, cancelled_count, failed_count, delivery_fees, service_fees,
-        commissions, tips, discounts, subsidies, adjustments_total, previous_balance, period_net, closing_balance, details, created_by)
-      VALUES ('store',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        commissions, tips, discounts, subsidies, adjustments_total, previous_balance, period_net, closing_balance, details, created_by, ad_fees)
+      VALUES ('store',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     storeId, store.vertical, periodStart, periodEnd, orders.length, sum((o) => o.subtotal), counts.cancelled || 0, counts.failed || 0,
     sum((o) => o.courier_fee), sum((o) => o.service_fee), sum((o) => o.commission_amount), sum((o) => o.tip), sum((o) => o.discount), sum((o) => o.courier_fee - o.delivery_fee),
     adjustments.reduce((a, x) => a + x.amount, 0), previous, periodNet + legacy, periodNet + legacy,
-    JSON.stringify({ legacyBalance: legacy, orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id), legacyOrders: orders.filter((o) => ['cod', 'bankak'].includes(o.payment_method)).length }), by);
+    JSON.stringify({ legacyBalance: legacy, orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id), legacyOrders: orders.filter((o) => ['cod', 'bankak'].includes(o.payment_method)).length }), by, sum((o) => o.ad_fee || 0));
     const id = Number(r.lastInsertRowid);
     if (orders.length) q.run(`UPDATE orders SET statement_id = ? WHERE id IN (${orders.map(() => '?').join(',')}) AND statement_id IS NULL`, id, ...orders.map((o) => o.id));
     if (adjustments.length) q.run(`UPDATE adjustments SET statement_id = ? WHERE id IN (${adjustments.map(() => '?').join(',')})`, id, ...adjustments.map((a) => a.id));
@@ -128,7 +128,7 @@ export function getStatement(id) {
 
 export function statementLines(s) {
   const ids = s.details.orderIds || [];
-  const orders = ids.length ? q.all(`SELECT id, code, status, subtotal, delivery_fee, courier_fee, service_fee, tip, discount, commission_amount, courier_share, platform_delivery_share, payment_method, delivered_at
+  const orders = ids.length ? q.all(`SELECT id, code, status, subtotal, delivery_fee, courier_fee, service_fee, tip, discount, commission_amount, ad_fee, courier_share, platform_delivery_share, payment_method, delivered_at
     FROM orders WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY delivered_at`, ...ids) : [];
   const adj = (s.details.adjustmentIds || []).length ? q.all(`SELECT * FROM adjustments WHERE id IN (${s.details.adjustmentIds.map(() => '?').join(',')})`, ...s.details.adjustmentIds) : [];
   return { orders, adjustments: adj };

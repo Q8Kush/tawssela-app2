@@ -1,7 +1,7 @@
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
-  bindActions, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
+  bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { pickLocation } from '/shared/map.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
@@ -17,7 +17,7 @@ const REJECT_REASONS = ['المبلغ لم يصل لحسابنا', 'رقم ال�
 // ---------------- Shell ----------------
 function shell(active, content, title) {
   const s = st.store;
-  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['documents', '📄', 'المستندات والتراخيص']];
+  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص']];
   mount(root, html`<div class="shell" id="shell">
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
@@ -401,7 +401,7 @@ async function statementModal(id) {
     body: html`<div class="row between"><span class="small">${fmtDay(s.period_start)} – ${fmtDay(new Date(new Date(s.period_end).getTime() - 1))}</span>${statementBadge(s.status)}</div>
       <div class="grid grid-2 stack-sm" style="margin-top:.8rem">
         <div class="card flat"><h4 style="margin-bottom:.4rem">المبيعات (ملككم)</h4>${row('الطلبات المكتملة', s.orders_count)}${row('قيمة المنتجات', money(s.orders_value))}${row('طلبات ملغاة (لا تُحتسب)', s.cancelled_count)}${row('تعذّر توصيلها', s.failed_count)}</div>
-        <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص توصيلة</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${row('خصومات أكواد توصيلة (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
+        <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص توصيلة</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${s.ad_fees ? row('رسوم «ادفع على النتيجة» (طلبات جاءت من إعلانك)', money(s.ad_fees)) : ''}${row('خصومات أكواد توصيلة (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
       <div class="card ${s.closing_balance > 0 ? '' : 'card-dark'}" style="margin-top:.8rem;${s.closing_balance > 0 ? 'background:var(--orange);color:#fff' : ''}">
         <div class="small">${s.closing_balance > 0 ? 'المبلغ المستحق منكم لتوصيلة' : s.closing_balance < 0 ? 'المبلغ المستحق لكم من توصيلة' : 'لا يوجد مبلغ مستحق'}</div><div style="font-size:1.6rem;font-weight:800">${money(Math.abs(s.closing_balance))}</div>
         <div class="small">المسدّد والمؤكَّد: ${money(s.verified_paid)} · المتبقي: ${money(Math.abs(s.remaining))}${s.previous_balance ? html` · أرصدة كشوف سابقة مفتوحة: ${money(s.previous_balance)}` : ''}</div></div>
@@ -419,6 +419,142 @@ async function statementModal(id) {
     const reason = await confirmDialog({ title: 'اعتراض على الكشف', message: 'اذكر سبب الاعتراض بالتفصيل وأرقام الطلبات المعنية.', confirmText: 'إرسال الاعتراض', danger: true, input: { label: 'سبب الاعتراض', required: true, min: 5 } });
     if (reason) { try { await api.post(`/api/merchant/statements/${id}/dispute`, { reason }); m.close(); toast('تم إرسال الاعتراض للإدارة'); router.run(); } catch (err) { errorToast(err); } }
   });
+}
+
+// ---------------- Promote your store («روّج متجرك») ----------------
+const AD_STATUS_CLS = { submitted: 'amber', scheduled: 'orange', active: 'green', paused: '', rejected: 'red', expired: '', cancelled: '' };
+const THEME_AR = { orange: 'برتقالي', black: 'أسود فاخر', sudanese: 'سوداني', fastfood: 'وجبات سريعة', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت' };
+const adBanner = (b, logoEmoji) => html`<div class="adprev ${b.image ? 'has-img' : `grad-${b.theme || 'orange'}`}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}">
+  <span class="chip">إعلان</span><div><h3>${b.title || 'عنوان البانر'}</h3><p>${b.subtitle || ''}</p></div><span class="cta">اطلب الآن ←</span>${!b.image && logoEmoji && isEmoji(logoEmoji) ? html`<span class="art">${logoEmoji}</span>` : ''}</div>`;
+
+async function pagePromote({ query }) {
+  const d = await api.get('/api/merchant/promote');
+  const tab = query.tab || 'packages';
+  const c = shell('promote', '', '📣 روّج متجرك');
+  const live = d.campaigns.filter((a) => ['active', 'scheduled', 'submitted', 'paused'].includes(a.status));
+  const tot = d.campaigns.reduce((a, x) => ({ v: a.v + x.impressions, k: a.k + x.clicks, o: a.o + x.orders, val: a.val + x.ordersValue }), { v: 0, k: 0, o: 0, val: 0 });
+  const tabs = [['packages', '🎁 الباقات'], ['slots', '📅 احجز مساحة'], ['performance', '🎯 ادفع على النتيجة'], ['mine', `📊 حملاتي${live.length ? ` (${live.length})` : ''}`]];
+  const body = {
+    packages: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">سعر أسبوعي ثابت. اختر الباقة والمدة، حوّل القيمة لحساب توصيلة، وتبدأ حملتك فور تأكيد الدفع.</p>
+      <div class="grid grid-3 stack-sm">${d.packages.map((p) => html`<div class="card pkg pkg-${p.key}">
+        <div class="pkg-head"><span class="pkg-ico">${p.icon}</span><h3>${p.ar}</h3>${p.key === 'gold' ? html`<span class="badge orange">الأكثر طلباً</span>` : ''}</div>
+        <div class="pkg-price">${money(p.weekPrice)} <span class="tiny muted">/ أسبوع</span></div>
+        <ul class="pkg-perks">${p.perks.map((x) => html`<li>✓ ${x}</li>`)}</ul>
+        <button class="btn ${p.key === 'gold' ? 'btn-primary' : 'btn-dark'} btn-block" data-act="buy" data-kind="package" data-pkg="${p.key}" ${d.approved ? '' : 'disabled'}>اختيار ${p.ar.replace('الباقة ', '')}</button></div>`)}</div>`
+      : html`<div class="alert info">الباقات وحجز المساحات ستكون متاحة قريباً. جرّب الآن «ادفع على النتيجة» إن كانت مفعّلة.</div>`,
+    slots: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">مساحات محدودة في مدينتك. المركز الأول أغلى والأكثر ظهوراً. اضغط على خانة متاحة لحجزها.</p>
+      <div class="row wrap" style="margin-bottom:.8rem">${d.placements.map((p) => html`<button class="btn btn-sm ${query.placement === p.key || (!query.placement && p.key === 'banner') ? 'btn-primary' : 'btn-outline'}" data-act="place" data-p="${p.key}">${p.icon} ${p.ar} <span class="tiny">(${p.capacity} أماكن)</span></button>`)}</div>
+      <div id="avail"><div class="center"><div class="spinner"></div></div></div>`
+      : html`<div class="alert info">حجز المساحات سيكون متاحاً قريباً.</div>`,
+    performance: () => {
+      const pf = d.performance;
+      if (!pf.enabled && !pf.active) return html`<div class="alert info">خدمة «ادفع على النتيجة» ستكون متاحة قريباً.</div>`;
+      const ex = 40000;
+      return html`<div class="card perf">
+        <h3>🎯 ادفع على النتيجة — لا طلب = لا دفع</h3>
+        <ul class="pkg-perks" style="margin:.7rem 0">
+          <li>✓ متجرك يظهر مجاناً في صف «مقترح لك 🔥» بالصفحة الرئيسية وفي أعلى قائمة قسمك</li>
+          <li>✓ تدفع <b class="orange">${pf.active?.pct ?? pf.pct}%</b> من قيمة الأصناف <b>فقط</b> عن الطلبات التي جاءت من الإعلان وتم توصيلها</li>
+          <li>✓ المبلغ يُضاف تلقائياً لكشف التسوية الأسبوعي — بدون تحويل منفصل</li>
+          <li>✓ تقدر توقف الخدمة في أي وقت بضغطة</li></ul>
+        <div class="alert small">مثال: طلب أصنافه ${money(ex)} جاء من الإعلان ← تدفع ${money(Math.round(ex * (pf.active?.pct ?? pf.pct) / 100))} فقط. الطلبات العادية مجانية.</div>
+        ${pf.active ? html`<div class="row between wrap" style="margin-top:.8rem"><span class="badge ${AD_STATUS_CLS[pf.active.status]}">${pf.active.statusAr}</span>
+            <span class="small">👁 <b class="num">${pf.active.impressions}</b> · 👆 <b class="num">${pf.active.clicks}</b> · 🧾 <b class="num">${pf.active.orders}</b> طلب · رسوم <b>${money(pf.active.fees)}</b></span></div>
+          <button class="btn btn-outline" style="margin-top:.8rem" data-act="perf" data-on="0">⏸ إيقاف الخدمة</button>`
+        : html`<button class="btn btn-primary btn-lg" style="margin-top:.8rem" data-act="perf" data-on="1" ${d.approved ? '' : 'disabled'}>🚀 تفعيل «ادفع على النتيجة»</button>`}</div>`;
+    },
+    mine: () => d.campaigns.length ? html`<div class="col gap-lg">${d.campaigns.map((a) => html`<div class="card">
+        <div class="row between wrap"><b>${a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? `${a.placementAr} — المركز ${a.position}` : 'ادفع على النتيجة'}</b><span class="badge ${AD_STATUS_CLS[a.status]}">${a.statusAr}</span></div>
+        <div class="small muted" style="margin-top:.2rem">${a.kind === 'performance' ? `منذ ${a.startsAt} · ${a.pct}% عن طلبات الإعلان` : html`<span class="num">${a.startsAt}</span> ← <span class="num">${a.endsAt}</span> · <span class="num">${a.weeks}</span> أسبوع · ${money(a.price)}`}</div>
+        ${a.banner ? html`<div style="margin-top:.6rem">${adBanner(a.banner, d.logo)}</div>` : ''}
+        <div class="grid grid-4 stack-sm adstats" style="margin-top:.7rem"><div><span>مشاهدات</span><b class="num">${a.impressions}</b></div><div><span>ضغطات</span><b class="num">${a.clicks}</b> <span class="tiny muted">${a.ctr}%</span></div><div><span>طلبات من الإعلان</span><b class="num">${a.orders}</b></div><div><span>قيمتها</span><b>${money(a.ordersValue)}</b></div></div>
+        ${a.note && ['rejected', 'cancelled', 'paused'].includes(a.status) ? html`<div class="alert danger small" style="margin-top:.5rem">${a.note}</div>` : ''}
+        <div class="row" style="margin-top:.6rem">${a.status === 'submitted' && a.kind !== 'performance' ? html`<button class="btn btn-sm btn-ghost" data-act="cancel" data-id="${a.id}">إلغاء الطلب</button>` : ''}
+          ${['expired', 'rejected', 'cancelled'].includes(a.status) && a.kind !== 'performance' ? html`<a class="btn btn-sm btn-outline" href="#/promote?tab=${a.kind === 'package' ? 'packages' : 'slots'}">🔁 احجز من جديد</a>` : ''}</div></div>`)}</div>`
+      : html`<div class="empty"><div class="big">📣</div>لا توجد حملات بعد — ابدأ من «الباقات» أو «ادفع على النتيجة»</div>`,
+  };
+  mount(c, html`
+    ${!d.approved ? html`<div class="alert warn">الترويج متاح بعد اعتماد متجرك.</div>` : ''}
+    <div class="grid grid-4 stack-sm"><div class="stat accent"><span class="k">حملات جارية</span><span class="v num">${live.length}</span></div><div class="stat"><span class="k">مشاهدات</span><span class="v num">${tot.v}</span></div>
+      <div class="stat"><span class="k">ضغطات</span><span class="v num">${tot.k}</span></div><div class="stat dark"><span class="k">طلبات من الإعلانات</span><span class="v num">${tot.o}</span></div></div>
+    <div class="tabs" style="margin-top:1rem">${tabs.map(([k, t]) => html`<a href="#/promote?tab=${k}" class="${tab === k ? 'active' : ''}">${t}</a>`)}</div>
+    ${body[tab] ? body[tab]() : ''}`);
+  const loadAvail = async (placement) => {
+    const el = $('#avail'); if (!el) return;
+    const av = await api.get(`/api/merchant/promote/availability?placement=${placement}`);
+    mount(el, html`<div class="table-wrap"><table class="table slots"><thead><tr><th>الأسبوع</th>${Array.from({ length: av.capacity }, (_, i) => html`<th>المركز ${i + 1}</th>`)}</tr></thead><tbody>
+      ${av.weeks.map((w) => html`<tr><td class="small"><b class="num">${w.from}</b><div class="tiny muted">حتى <span class="num">${w.to}</span></div>${w.mine ? html`<div class="tiny green bold">✓ عندك حملة هنا</div>` : ''}</td>${w.positions.map((p) => p.mine ? html`<td><span class="badge green">حجزك</span></td>`
+        : p.free ? html`<td><button class="slot-btn" data-act="buy" data-kind="slot" data-placement="${placement}" data-pos="${p.position}" data-start="${w.from}" ${d.approved ? '' : 'disabled'}>${money(p.price)}<span class="tiny">احجز</span></button></td>`
+        : html`<td><span class="badge">محجوز</span></td>`)}</tr>`)}</tbody></table></div>
+      <p class="tiny muted" style="margin-top:.4rem">السعر لكل أسبوع. تقدر تحجز أكثر من أسبوع متتالي من شاشة الدفع.</p>`);
+  };
+  if (tab === 'slots' && d.enabled) loadAvail(query.placement || 'banner').catch(errorToast);
+  bind(c, {
+    place: (el) => router.go(`#/promote?tab=slots&placement=${el.dataset.p}`),
+    buy: (el) => promoCheckout(d, { kind: el.dataset.kind, package: el.dataset.pkg, placement: el.dataset.placement, position: Number(el.dataset.pos) || undefined, startsAt: el.dataset.start }),
+    perf: async (el) => {
+      const on = el.dataset.on === '1';
+      if (!on && !(await confirmDialog({ title: 'إيقاف «ادفع على النتيجة»', message: 'متجرك سيختفي من صف «مقترح لك». الطلبات السابقة تظل محسوبة.', confirmText: 'إيقاف', danger: true }))) return;
+      await busy(el, async () => { await api.post('/api/merchant/promote/performance', { on }); toast(on ? 'تم التفعيل — متجرك ظاهر الآن في «مقترح لك» 🚀' : 'تم الإيقاف', 'success'); router.run(); });
+    },
+    cancel: async (el) => { if (await confirmDialog({ title: 'إلغاء طلب الترويج', message: 'إذا حوّلت المبلغ، تواصل مع الإدارة لاسترداده.', confirmText: 'إلغاء الطلب', danger: true })) { await api.post(`/api/merchant/promote/${el.dataset.id}/cancel`).catch(errorToast); router.run(); } },
+  });
+}
+
+function promoCheckout(d, sel) {
+  const st0 = { weeks: 1, startsAt: sel.startsAt || d.today, title: '', subtitle: '', theme: 'orange', cover: false, receipt: null, quote: null };
+  const title = sel.kind === 'package' ? d.packages.find((p) => p.key === sel.package).ar : `${d.placements.find((p) => p.key === sel.placement).ar} — المركز ${sel.position}`;
+  const m = modal({
+    title: `📣 ${title}`, wide: true,
+    body: html`<div id="pc"></div>`,
+    foot: html`<button class="btn btn-primary" id="pc-go">إرسال طلب الترويج</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const box = m.el.querySelector('#pc');
+  const needsBanner = () => (sel.kind === 'package' ? sel.package === 'platinum' : sel.placement === 'banner');
+  const draw = () => {
+    const qt = st0.quote;
+    mount(box, html`<div class="grid grid-2 stack-sm">
+        <div class="field"><label>تاريخ البداية</label><input class="input" type="date" id="pc-start" min="${d.today}" value="${st0.startsAt}"></div>
+        <div class="field"><label>المدة</label><select class="input" id="pc-weeks">${[1, 2, 3, 4, 6, 8, 12].filter((w) => w <= d.maxWeeks).map((w) => html`<option value="${w}" ${st0.weeks === w ? 'selected' : ''}>${w === 1 ? 'أسبوع' : w === 2 ? 'أسبوعين' : `${w} أسابيع`}</option>`)}</select></div></div>
+      ${needsBanner() ? html`<h4 style="margin:.6rem 0 .4rem">🎨 صمّم البانر</h4>
+        <div class="grid grid-2 stack-sm"><div class="field"><label>العنوان (حتى 40 حرف)</label><input class="input" id="pc-title" maxlength="40" value="${st0.title}" placeholder="مثال: خصم 20% على كل الوجبات"></div>
+          <div class="field"><label>سطر إضافي (اختياري)</label><input class="input" id="pc-sub" maxlength="70" value="${st0.subtitle}" placeholder="مثال: لفترة محدودة — اطلب الآن"></div></div>
+        <div class="row wrap" style="margin-bottom:.5rem">${d.themes.map((t) => html`<button type="button" class="theme-dot grad-${t} ${st0.theme === t && !st0.cover ? 'on' : ''}" data-theme="${t}" title="${THEME_AR[t]}"></button>`)}
+          ${d.cover ? html`<label class="check small"><input type="checkbox" id="pc-cover" ${st0.cover ? 'checked' : ''}> استخدم صورة غلاف متجري</label>` : ''}</div>
+        <div id="pc-prev">${adBanner({ title: st0.title, subtitle: st0.subtitle, theme: st0.theme, image: st0.cover ? d.cover : '' }, d.logo)}</div>` : ''}
+      <div class="card flat" style="margin-top:.8rem">${qt ? html`<dl class="kv"><dt>الفترة</dt><dd><span class="num">${qt.starts_at}</span> ← <span class="num">${qt.ends_at}</span></dd><dt>السعر الأسبوعي</dt><dd>${money(qt.weekPrice)}</dd><dt>الإجمالي</dt><dd><b class="orange">${money(qt.price)}</b></dd></dl>` : html`<div class="small muted" id="pc-err">جاري حساب السعر…</div>`}</div>
+      ${qt && qt.price > 0 ? html`${d.bank ? html`<div class="alert info small" style="margin-top:.6rem">حوّل <b>${money(qt.price)}</b> إلى حساب توصيلة: <b>${d.bank.name}</b> — <b class="num" dir="ltr">${d.bank.accountNo}</b> باسم <b>${d.bank.accountName}</b></div>` : ''}
+        <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية</label><input class="input" id="pc-ref" dir="ltr" maxlength="40"></div>
+        <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="pc-rec"><span id="pc-reclbl">${st0.receipt ? '✅ تم اختيار الإيصال' : '📎 رفع الإيصال'}</span></label></div></div>
+        <p class="tiny muted">تبدأ الحملة بعد تأكيد وصول المبلغ ومراجعة البانر من إدارة توصيلة.</p>` : ''}`);
+    const ref = box.querySelector('#pc-ref');
+    box.querySelector('#pc-start').addEventListener('change', (e) => { st0.startsAt = e.target.value; requote(); });
+    box.querySelector('#pc-weeks').addEventListener('change', (e) => { st0.weeks = Number(e.target.value); requote(); });
+    const prev = () => { const p = box.querySelector('#pc-prev'); if (p) mount(p, adBanner({ title: st0.title, subtitle: st0.subtitle, theme: st0.theme, image: st0.cover ? d.cover : '' }, d.logo)); };
+    box.querySelector('#pc-title')?.addEventListener('input', (e) => { st0.title = e.target.value; prev(); });
+    box.querySelector('#pc-sub')?.addEventListener('input', (e) => { st0.subtitle = e.target.value; prev(); });
+    box.querySelector('#pc-cover')?.addEventListener('change', (e) => { st0.cover = e.target.checked; draw(); });
+    box.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => { st0.theme = b.dataset.theme; st0.cover = false; draw(); }));
+    box.querySelector('#pc-rec')?.addEventListener('change', async (e) => { try { st0.receipt = await fileToDataUrl(e.target.files[0], { allowPdf: true }); box.querySelector('#pc-reclbl').textContent = '✅ تم اختيار الإيصال'; } catch (err) { errorToast(err); } });
+    if (ref) ref.value = st0.ref || '', ref.addEventListener('input', () => { st0.ref = ref.value; });
+  };
+  const payload = () => ({ kind: sel.kind, package: sel.package, placement: sel.placement, position: sel.position, weeks: st0.weeks, startsAt: st0.startsAt,
+    ...(needsBanner() ? { bannerTitle: st0.title, bannerSubtitle: st0.subtitle, bannerTheme: st0.theme, bannerUseCover: st0.cover } : {}) });
+  const requote = async () => {
+    st0.quote = null; draw();
+    try { st0.quote = await api.post('/api/merchant/promote/quote', payload()); draw(); } catch (e) { const el = box.querySelector('#pc-err'); if (el) { el.textContent = e.message; el.classList.add('red'); } }
+  };
+  requote();
+  m.el.querySelector('#pc-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    if (!st0.quote) throw new Error('راجع التاريخ والمدة');
+    if (needsBanner() && st0.title.trim().length < 3) throw new Error('اكتب عنوان البانر');
+    if (st0.quote.price > 0) {
+      if (String(st0.ref || '').trim().length < 4) throw new Error('اكتب رقم عملية التحويل');
+      if (!st0.receipt) throw new Error('ارفع صورة إيصال التحويل');
+    }
+    await api.post('/api/merchant/promote', { ...payload(), ref: st0.ref || '', receiptDataUrl: st0.receipt || '' });
+    m.close(); toast('تم إرسال طلب الترويج — سنفعّله بعد تأكيد الدفع ✅', 'success'); router.go('#/promote?tab=mine');
+  }));
 }
 
 // ---------------- Documents / onboarding status ----------------
@@ -584,7 +720,7 @@ function pageRegister() {
 const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash = '#/login'; return undefined; } return fn(ctx); };
 const router = createRouter([
   ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
-  ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
+  ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/promote', authed(pagePromote)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
 ], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
 
 document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });

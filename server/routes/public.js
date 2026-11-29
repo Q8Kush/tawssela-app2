@@ -2,6 +2,8 @@
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability } from '../lib/geo.js';
+import { cityPromotions, adLabel, track } from '../lib/ads.js';
+import { limit } from '../lib/security.js';
 
 export const VERTICALS = [
   { key: 'restaurant', name: 'المطاعم', emoji: '🍽️' },
@@ -44,11 +46,31 @@ export function registerPublic(r) {
     support: getSetting('support_phone', '0912345678'),
   }));
 
+  // Views and taps on promotions (counts only; no personal data).
+  r.post('/api/ads/track', ({ body, ip }) => {
+    limit(`adtrack:${ip}`, 240, 60e3);
+    track({ impressions: Array.isArray(body?.impressions) ? body.impressions : [], click: body?.click || null });
+    return { ok: true };
+  });
+
   r.get('/api/home', ({ query }) => {
     const city = cityOr404(query.cityId);
     const point = pointFrom(query);
-    const banners = q.all('SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) ORDER BY sort, id', city.id);
+    const promo = cityPromotions(city.id);
     const stores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved'", city.id).map((s) => storeCard(s, city, point));
+    const byId = new Map(stores.map((s) => [s.id, s]));
+    const withAd = (a) => { const s = byId.get(a.store_id); return s ? { ...s, ad: a.id, adLabel: adLabel(a) } : null; };
+    const badge = new Map(); // every store with a live paid promotion shows its label everywhere
+    for (const a of [...promo.section_top, ...promo.home_featured, ...promo.banner]) if (!badge.has(a.store_id)) badge.set(a.store_id, a);
+    for (const s of stores) { const a = badge.get(s.id); if (a) { s.ad = a.id; s.adLabel = adLabel(a); s.featured = true; } }
+    // Sponsored banners first (clearly marked), then Tawseela's own banners.
+    const banners = [
+      ...promo.banner.filter((a) => byId.has(a.store_id)).map((a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) })),
+      ...q.all('SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) ORDER BY sort, id', city.id),
+    ];
+    const uniq = (list) => { const seen = new Set(); return list.filter((x) => x && !seen.has(x.id) && seen.add(x.id)); };
+    const featuredRow = uniq(promo.home_featured.map(withAd));
+    const suggestedRow = uniq(promo.performance.map(withAd)).filter((s) => !featuredRow.some((f) => f.id === s.id));
     const openFirst = (a, b) => Number(b.open) - Number(a.open);
     const featuredDishes = q.all(`SELECT p.id, p.name, p.price, p.image, p.store_id, s.name AS store_name, s.logo FROM products p JOIN stores s ON s.id = p.store_id
       WHERE s.city_id = ? AND s.approval_status = 'approved' AND p.featured = 1 AND p.active = 1 AND p.in_stock = 1 ORDER BY p.id LIMIT 12`, city.id);
@@ -57,6 +79,8 @@ export function registerPublic(r) {
       banners,
       featuredDishes,
       sections: city.active ? [
+        { key: 'featured', title: 'مميز في توصيلة ⭐', sponsored: true, stores: featuredRow },
+        { key: 'suggested', title: 'مقترح لك 🔥', sponsored: true, stores: suggestedRow.sort(openFirst) },
         { key: 'sudanese', title: 'أكل سوداني أصيل 🇸🇩', stores: stores.filter((s) => s.tags.includes('سوداني')).sort(openFirst) },
         { key: 'fast', title: 'الأسرع توصيلاً ⚡', stores: [...stores].sort((a, b) => openFirst(a, b) || a.etaMinutes - b.etaMinutes).slice(0, 10) },
         { key: 'fastfood', title: 'وجبات سريعة ومقرمشات 🍔', stores: stores.filter((s) => s.tags.includes('وجبات سريعة')).sort(openFirst) },
@@ -83,9 +107,16 @@ export function registerPublic(r) {
       fee: (a, b) => a.deliveryFee - b.deliveryFee,
       distance: (a, b) => a.distanceKm - b.distanceKm,
     }[sort] || (() => 0);
-    list = list.sort((a, b) => Number(b.open) - Number(a.open) || cmp(a, b));
+    // Promotions: positioned "top of section" slots first, then packages, then pay-on-results — labelled for the customer.
+    const promo = cityPromotions(city.id);
+    const rank = new Map();
+    promo.section_top.forEach((a, i) => { if (!rank.has(a.store_id)) rank.set(a.store_id, { a, r: a.kind === 'slot' ? i : 100 + i }); });
+    promo.allPerformance.forEach((a, i) => { if (!rank.has(a.store_id)) rank.set(a.store_id, { a, r: 1000 + i }); });
+    for (const s of list) { const x = rank.get(s.id); if (x) { s.ad = x.a.id; s.adLabel = adLabel(x.a); s.adRank = x.r; if (x.a.kind !== 'performance') s.featured = true; } }
+    const boosted = sort === 'recommended';
+    list = list.sort((a, b) => Number(b.open) - Number(a.open) || (boosted ? (a.adRank ?? 1e9) - (b.adRank ?? 1e9) : 0) || cmp(a, b));
     if (query.free === '1') list = list.filter((s) => s.freeDelivery);
-    return { stores: list };
+    return { stores: list.map(({ adRank, ...s }) => s) };
   });
 
   r.get('/api/stores/:id', ({ params, query }) => {

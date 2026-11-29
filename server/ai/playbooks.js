@@ -129,6 +129,21 @@ export const PLAYBOOKS = {
       return { done: { summary: `${head}. إيصالات بانتظار تأكيدك: ${c.submitted || 0}${old.length ? ` (منها ${old.length} أكتر من 24 ساعة: ${list(old.map((s) => s.name))})` : ''}، بانتظار الدفع: ${c.pending_payment || 0}، مرفوضة: ${c.rejected || 0}، مدفوعة: ${c.paid || 0} (المحصّل ${n(d.collected.total)} ج.س)، معفاة: ${c.waived || 0}. أكواد التسجيل الصالحة الآن: ${k.validNow}${k.coupons.length ? ` — ${list(k.coupons.slice(0, 5).map((x) => `${x.code} ${x.discountPct}%${x.endsAt ? ` حتى ${x.endsAt}` : ''}${x.validNow ? '' : ` (${x.problem})`}`))}` : ''}.`, ...d, coupons: k.coupons, link: '#/reg-fees' } };
     },
   },
+  'lian.ads_report': {
+    title: (r) => `تقرير الإعلانات والتميز (${r.days || 30} يوم)`,
+    run(task, ctx) {
+      const d = must(ctx, 'ads.overview', { days: task.refs.days || 30 });
+      const s = d.summary;
+      const active = d.campaigns.filter((a) => a.status === 'نشط');
+      const best = [...d.campaigns].filter((a) => a.views > 0).sort((a, b) => b.orders - a.orders || b.ctr - a.ctr).slice(0, 3);
+      const ideas = [];
+      if (!d.settings.paidEnabled) ideas.push('الباقات وحجز المساحات لسه مقفولة — تقدر تفعّلها من صفحة «الإعلانات والتميز» بعد ما تحدد الأسعار.');
+      if (!d.settings.performance.enabled) ideas.push('«ادفع على النتيجة» مقفولة — مناسبة جداً لفترة الإطلاق لأن المتجر ما بيدفع إلا لو جاه طلب.');
+      if (d.lowCtr.length) ideas.push(`حملات بنسبة ضغط أقل من 1%: ${list(d.lowCtr)} — ممكن نقترح عليهم يغيّروا عنوان البانر أو الصورة.`);
+      if (d.awaitingConfirmation) ideas.push(`${d.awaitingConfirmation} طلب ترويج بانتظار تأكيد الدفع.`);
+      return { done: { ...d, totals: d.summary, summary: `آخر ${task.refs.days || 30} يوم: إيراد الإعلانات ${n(s.total)} ج.س (باقات ومساحات ${n(s.paidRevenue)} + «ادفع على النتيجة» ${n(s.performanceFees)} من ${s.performanceOrders} طلب). حملات نشطة الآن: ${active.length}.${best.length ? ` الأفضل أداءً: ${list(best.map((a) => `${a.store} (${a.orders} طلب، ضغط ${a.ctr}%)`))}.` : ''}${ideas.length ? `\nاقتراحات (القرار ليك):\n• ${ideas.join('\n• ')}` : ''}`, ideas, link: '#/ads' } };
+    },
+  },
   'lian.reg_coupons': {
     title: () => 'أداء أكواد تسجيل المنشآت',
     run(task, ctx) {

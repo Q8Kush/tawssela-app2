@@ -9,7 +9,7 @@
 //   STORE_RECEIVABLE        (party store)    what the store owes Tawseela (debit +) or Tawseela owes the store (credit −)
 //   PLATFORM_DELIVERY_SHARE                  Tawseela's share of delivery charges (configurable, approved 60%)
 //   COURIER_PAYABLE         (party courier)  courier's share of delivery charges (approved 40%) + customer tip
-//   COMMISSION_REVENUE / SERVICE_FEE_REVENUE / PROMO_EXPENSE / ADJUSTMENTS
+//   COMMISSION_REVENUE / SERVICE_FEE_REVENUE / AD_REVENUE / PROMO_EXPENSE / ADJUSTMENTS
 // Every journal carries a segment (restaurant | pharmacy | supermarket) so each vertical's ledger can be inspected alone.
 import { q, tx } from '../db.js';
 import { bad } from './http.js';
@@ -144,7 +144,8 @@ export function splitDelivery(fee, courierPct) {
 /** Book a delivered order under the direct-to-store payment model. */
 export function postOrderDeliveredDirect(order) {
   const subsidy = order.courier_fee - order.delivery_fee; // store-funded free delivery
-  const owed = order.courier_fee + order.service_fee + order.tip + order.commission_amount - order.discount;
+  const adFee = order.ad_fee || 0; // pay-on-results promotion fee (lib/ads.js)
+  const owed = order.courier_fee + order.service_fee + order.tip + order.commission_amount + adFee - order.discount;
   return postJournal({
     type: 'order_delivered_direct', refType: 'order', refId: order.id, memo: `طلب ${order.code}${subsidy ? ' (توصيل مجاني على حساب المتجر)' : ''}`, segment: order.vertical,
     lines: [
@@ -153,6 +154,7 @@ export function postOrderDeliveredDirect(order) {
       { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: order.courier_id, amount: -(order.courier_share + order.tip) },
       { account: 'COMMISSION_REVENUE', amount: -order.commission_amount },
       { account: 'SERVICE_FEE_REVENUE', amount: -order.service_fee },
+      { account: 'AD_REVENUE', amount: -adFee },
       { account: 'PROMO_EXPENSE', amount: order.discount },
     ],
   });

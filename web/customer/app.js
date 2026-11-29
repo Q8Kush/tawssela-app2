@@ -82,10 +82,41 @@ function renderTop({ search = true, title = null, back = null } = {}) {
 }
 window.addEventListener('scroll', () => top.classList.toggle('scrolled', scrollY > 4), { passive: true });
 
+// ---- Promotions: label, view/tap counting, and remembering the ad a customer came from (24h) ----
+const AD_KEY = 'tw_ad_attr';
+const adAttr = () => { try { return JSON.parse(localStorage.getItem(AD_KEY) || '{}'); } catch { return {}; } };
+function adCampaignFor(storeId) {
+  const x = adAttr()[storeId];
+  return x && Date.now() - x.at < 24 * 3600e3 ? x.cid : null;
+}
+function trackAds(rootEl) {
+  let seen; try { seen = new Set(JSON.parse(sessionStorage.getItem('tw_ad_seen') || '[]')); } catch { seen = new Set(); }
+  const ids = [...new Set([...rootEl.querySelectorAll('[data-ad]')].map((e) => Number(e.dataset.ad)))].filter((id) => id && !seen.has(id));
+  if (!ids.length) return;
+  ids.forEach((id) => seen.add(id));
+  try { sessionStorage.setItem('tw_ad_seen', JSON.stringify([...seen].slice(-200))); } catch { /* private mode */ }
+  api.post('/api/ads/track', { impressions: ids }).catch(() => {});
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('[data-ad]');
+  if (el) {
+    const cid = Number(el.dataset.ad), sid = Number(el.dataset.store);
+    if (cid && sid) { const a = adAttr(); a[sid] = { cid, at: Date.now() }; try { localStorage.setItem(AD_KEY, JSON.stringify(a)); } catch { /* ignore */ } api.post('/api/ads/track', { click: cid }).catch(() => {}); }
+  }
+  const b = e.target.closest?.('[data-act="banner"]');
+  if (b) {
+    const t = b.dataset.type, v = b.dataset.value;
+    if (t === 'store' && v) location.hash = `#/store/${v}`;
+    else if (t === 'vertical' && v) location.hash = `#/v/${v}`;
+    else if (t === 'search' && v) location.hash = `#/search?q=${encodeURIComponent(v)}`;
+  }
+}, true);
+
 function storeCard(s) {
-  return html`<a class="scard" href="#/store/${s.id}">
+  return html`<a class="scard" href="#/store/${s.id}" ${s.ad ? raw(`data-ad="${Number(s.ad)}" data-store="${Number(s.id)}"`) : ''}>
     ${media(s.cover, { cls: 'cover', emoji: s.logo })}
     ${s.promoText ? html`<span class="badge solid promo">${s.promoText}</span>` : ''}
+    ${s.adLabel ? html`<span class="badge adtag ${s.adLabel === 'إعلان' ? '' : 'gold'}">${s.adLabel}</span>` : ''}
     ${!s.open ? html`<div class="closed">${s.closedReason || 'مغلق'}</div>` : ''}
     ${logo(s.logo)}
     <div class="body with-logo">
@@ -108,7 +139,8 @@ async function pageHome() {
   state.home = d;
   mount(view, html`
     ${d.banners.length ? html`<div class="hero-slider"><div class="slides" id="slides">${d.banners.map((b) => html`
-      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}">
+      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''}>
+        ${b.sponsored ? html`<span class="ad-chip">إعلان</span>` : ''}
         <div><h2>${b.title}</h2><p>${b.subtitle}</p></div>
         ${b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
         ${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}
@@ -122,9 +154,10 @@ async function pageHome() {
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
       <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
-    ${d.sections.map((s) => html`<div class="section"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}</div></div>`)}
+    ${d.sections.map((s) => html`<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}</div></div>`)}
     ${d.city.active && !d.sections.length ? html`<div class="empty"><div class="big">🏪</div>لا توجد متاجر في هذه المدينة بعد</div>` : ''}
   `);
+  trackAds(view);
   // Auto-rotating hero
   const slides = $('#slides');
   if (slides && d.banners.length > 1) {
@@ -163,6 +196,7 @@ async function pageVertical({ params, query }) {
       ${tags.length ? html`<div class="chips" style="margin-bottom:.55rem"><a class="chip ${!query.tag ? 'active' : ''}" href="${base}${qs({ tag: '' })}">الكل</a>${tags.map((t) => html`<a class="chip ${query.tag === t ? 'active' : ''}" href="${base}${qs({ tag: t })}">${t}</a>`)}</div>` : ''}
       <div class="chips" style="margin-bottom:1rem">${[['recommended', 'المقترح'], ['eta', 'الأسرع'], ['rating', 'الأعلى تقييماً'], ['distance', 'الأقرب'], ['fee', 'أقل رسوم']].map(([k, t]) => html`<a class="chip orange ${sort === k ? 'active' : ''}" href="${base}${qs({ sort: k })}">${t}</a>`)}<a class="chip orange ${query.free ? 'active' : ''}" href="${base}${qs({ free: query.free ? '' : '1' })}">🎁 توصيل مجاني</a></div>` : ''}
     <div class="slist">${stores.length ? stores.map(storeCard) : html`<div class="empty"><div class="big">🔎</div>لا توجد متاجر مطابقة</div>`}</div>`);
+  trackAds(view);
 }
 
 // ---------------- Search ----------------
@@ -488,7 +522,7 @@ async function pageCheckout() {
     if (!st.receipt) throw new Error('أرفق صورة إيصال التحويل');
     const d = await api.post('/api/customer/orders', {
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay,
-      paymentRef: ref, receiptDataUrl: st.receipt, notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
+      paymentRef: ref, receiptDataUrl: st.receipt, ...(adCampaignFor(cart.data.storeId) ? { adCampaignId: adCampaignFor(cart.data.storeId) } : {}), notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
     });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');

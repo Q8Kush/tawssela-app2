@@ -6,6 +6,7 @@ import { requireRole, audit, verifyPassword } from '../lib/auth.js';
 import { limit } from '../lib/security.js';
 import { regFeeConfig, feeShape, applyCouponLater, submitFeeReceipt } from '../lib/regfee.js';
 import { saveDataUrl } from '../lib/files.js';
+import * as ads from '../lib/ads.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
 import { getStatement, statementLines, partyConfirm, partyDispute } from '../lib/statements.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
@@ -138,6 +139,57 @@ export function registerMerchant(r) {
     audit(user, 'store.reg_fee_submitted', 'store', s.id, { ref: b.ref.trim(), amount: s.reg_fee_amount });
     notifyAdmins('إيصال رسوم تسجيل بانتظار التأكيد', `${s.name}: ${s.reg_fee_amount} ج.س — رقم العملية ${b.ref.trim()}`, '#/merchants');
     return { regFee: { ...feeShape(myStore(user)), bank: regFeeConfig().bank } };
+  });
+
+  // ---- Promote your store («روّج متجرك»): packages, booked slots, pay-on-results ----
+  r.get('/api/merchant/promote', guard, ({ user }) => {
+    const s = myStore(user);
+    const c = ads.adsConfig();
+    const price = (x) => ads.weeklyPrice(x, s.city_id, c);
+    return {
+      enabled: c.enabled, maxWeeks: c.maxWeeks, today: ads.today(), bank: ads.adsBank(), approved: s.approval_status === 'approved', cover: s.cover || '', logo: s.logo, storeName: s.name,
+      packages: Object.entries(ads.PACKAGES).map(([k, p]) => ({ key: k, ...p, weekPrice: price({ kind: 'package', pkg: k }) })),
+      placements: Object.entries(ads.PLACEMENTS).map(([k, p]) => ({ key: k, ...p, capacity: c.slots[k].capacity, fromPrice: price({ kind: 'slot', placement: k, position: c.slots[k].capacity }), topPrice: price({ kind: 'slot', placement: k, position: 1 }) })),
+      performance: { enabled: c.performance.enabled, pct: c.performance.pct, active: ads.storeCampaigns(s.id).find((a) => a.kind === 'performance' && ['active', 'submitted', 'paused'].includes(a.status)) || null },
+      themes: ads.THEMES, campaigns: ads.storeCampaigns(s.id),
+    };
+  });
+  r.get('/api/merchant/promote/availability', guard, ({ user, query }) => {
+    if (!ads.PLACEMENTS[query.placement]) throw bad('اختر المساحة');
+    return ads.availability(myStore(user), query.placement, 8);
+  });
+  const promoShape = {
+    kind: v.oneOf(['package', 'slot']), package: v.oneOf(['silver', 'gold', 'platinum'], { optional: true }), placement: v.oneOf(['banner', 'home_featured', 'section_top'], { optional: true }),
+    position: v.int({ min: 1, max: 20, optional: true }), weeks: v.int({ min: 1, max: 52 }), startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
+    bannerTitle: v.str({ max: 40, optional: true }), bannerSubtitle: v.str({ max: 70, optional: true }), bannerTheme: v.str({ max: 20, optional: true }), bannerUseCover: v.bool({ optional: true }),
+  };
+  r.post('/api/merchant/promote/quote', guard, ({ user, body }) => ads.quoteCampaign(myStore(user), parse(promoShape, body)));
+  r.post('/api/merchant/promote', guard, ({ user, body }) => {
+    limit(`promote:${user.id}`, 20, 3600e3);
+    const b = parse({ ...promoShape, ref: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }) }, body);
+    const s = myStore(user);
+    const qt = ads.quoteCampaign(s, b); // validate before saving the receipt
+    if (qt.price > 0 && (String(b.ref || '').trim().length < 4 || !b.receiptDataUrl)) throw bad('اكتب رقم عملية التحويل وأرفق صورة الإيصال');
+    const receipt = qt.price > 0 ? saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' }).fileName : null;
+    const a = ads.createPaidCampaign(s, b, { ref: qt.price > 0 ? String(b.ref).trim() : null, receiptFile: receipt });
+    audit(user, 'ads.submitted', 'ad_campaign', a.id, { kind: a.kind, package: a.package, placement: a.placement, position: a.position, weeks: a.weeks, price: a.price, ref: a.ref });
+    notifyAdmins('طلب ترويج بانتظار التأكيد 📣', `${s.name}: ${a.packageAr || a.placementAr} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
+    publish('admin', 'badges', {});
+    return { campaign: a };
+  });
+  r.post('/api/merchant/promote/performance', guard, ({ user, body }) => {
+    const b = parse({ on: v.bool() }, body);
+    const s = myStore(user);
+    const a = ads.setPerformance(s, b.on);
+    audit(user, b.on ? 'ads.performance_on' : 'ads.performance_off', 'ad_campaign', a.id, { pct: a.pct });
+    if (b.on && a.status === 'submitted') { notifyAdmins('متجر طلب «ادفع على النتيجة»', s.name, '#/ads'); publish('admin', 'badges', {}); }
+    return { campaign: a };
+  });
+  r.post('/api/merchant/promote/:id/cancel', guard, ({ user, params }) => {
+    const a = ads.cancelByMerchant(myStore(user), Number(params.id));
+    audit(user, 'ads.cancelled_by_store', 'ad_campaign', a.id, {});
+    publish('admin', 'badges', {});
+    return { campaign: a };
   });
 
   // Bank account customers transfer to (shown at checkout). Changing it needs the account password and alerts the
@@ -302,7 +354,7 @@ export function registerMerchant(r) {
   // ---- Analytics ----
   r.get('/api/merchant/analytics', guard, ({ user }) => {
     const s = myStore(user);
-    const day = (offset) => q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal),0) AS revenue, COALESCE(SUM(subtotal - commission_amount - (courier_fee - delivery_fee)),0) AS net
+    const day = (offset) => q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal),0) AS revenue, COALESCE(SUM(subtotal - commission_amount - ad_fee - (courier_fee - delivery_fee)),0) AS net
       FROM orders WHERE store_id = ? AND status = 'DELIVERED' AND date(created_at) = date('now', ?)`, s.id, `-${offset} day`);
     const series = Array.from({ length: 7 }, (_, i) => ({ date: q.get("SELECT date('now', ?) AS d", `-${6 - i} day`).d, ...day(6 - i) }));
     const totals = q.get(`SELECT

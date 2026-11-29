@@ -8,12 +8,13 @@ import { notify } from '../lib/events.js';
 import { REQUIRED_DOCS } from '../routes/auth.js';
 import { splitDelivery } from '../lib/ledger.js';
 import { regFeeConfig, listCoupons, FEE_STATUS_AR, FEE_CLEARED } from '../lib/regfee.js';
+import { adsSummary, adsConfig, shape as adShape, today as adToday } from '../lib/ads.js';
 
 export const maskPhone = (p) => (p ? `•••${String(p).slice(-4)}` : null);
 const sqlDate = (d) => d.toISOString().slice(0, 10);
 const daysAgo = (n) => sqlDate(new Date(Date.now() - n * 86400e3));
 const LATE_MIN = () => Number(getSetting('sla_minutes', 45));
-export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لتوصيلة؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لتوصيلة من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني).';
+export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لتوصيلة؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لتوصيلة من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني) ومن الإعلانات: باقات أسبوعية (فضية/ذهبية/بلاتينية)، حجز مساحات محدودة لكل مدينة، و«ادفع على النتيجة» (نسبة من قيمة أصناف الطلبات القادمة من الإعلان تُضاف لكشف التسوية).';
 const COMPLAINT_STATUS_AR = { open: 'مفتوحة', investigating: 'قيد التحقيق', waiting_info: 'بانتظار معلومات', resolved: 'محلولة', rejected: 'مرفوضة' };
 export const CATEGORY_AR = { late: 'تأخير', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة', payment: 'الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
 
@@ -166,6 +167,7 @@ export const TOOLS = {
       const regPending = q.get("SELECT SUM(reg_fee_status = 'submitted') AS awaitingConfirmation, SUM(reg_fee_status = 'pending_payment') AS awaitingPayment FROM stores");
       return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances,
         registrationFees: { currentFee: regFeeConfig().fee, collectedInPeriod: regFees.collected, paidStoresInPeriod: regFees.paidStores, awaitingConfirmation: regPending.awaitingConfirmation || 0, awaitingPayment: regPending.awaitingPayment || 0 },
+        promotions: (() => { const a = adsSummary(from, to); return { paidCampaignsRevenue: a.paidRevenue, payOnResultsFees: a.performanceFees, total: a.total, awaitingConfirmation: a.counts.submitted || 0 }; })(),
         model: MODEL_AR };
     },
   },
@@ -189,7 +191,18 @@ export const TOOLS = {
       for (const st0 of q.all("SELECT id, name FROM stores WHERE reg_fee_status = 'submitted' AND (julianday('now') - julianday(reg_fee_submitted_at)) * 24 > 24")) issues.push({ type: 'reg_fee_unconfirmed', storeId: st0.id, ar: `إيصال رسوم تسجيل «${st0.name}» بانتظار التأكيد أكثر من 24 ساعة` });
       for (const r of q.all("SELECT reg_fee_ref, GROUP_CONCAT(name) AS names, COUNT(*) AS n FROM stores WHERE reg_fee_ref IS NOT NULL AND TRIM(reg_fee_ref) <> '' GROUP BY reg_fee_ref HAVING n > 1")) issues.push({ type: 'reg_fee_duplicate_ref', ar: `رقم عملية رسوم تسجيل مكرر في ${r.n} منشآت`, stores: r.names.split(',') });
       for (const st0 of q.all("SELECT id, name FROM stores WHERE approval_status = 'approved' AND reg_fee_status IN ('pending_payment','submitted','rejected')")) issues.push({ type: 'approved_without_fee', storeId: st0.id, ar: `منشأة «${st0.name}» معتمدة ورسوم تسجيلها لم تُسدَّد` });
-      return { from, days, courierSharePct: pct, count: issues.length, issues: issues.slice(0, 100) };
+      for (const o of q.all(`SELECT o.id, o.code, o.subtotal, o.ad_fee, a.pct, a.kind FROM orders o JOIN ad_campaigns a ON a.id = o.ad_campaign_id WHERE date(o.created_at) >= ?`, from)) {
+        const expect = o.kind === 'performance' ? Math.round((o.subtotal * (o.pct || 0)) / 100) : 0;
+        if (o.ad_fee !== expect) issues.push({ type: 'ad_fee_mismatch', orderId: o.id, code: o.code, ar: 'رسوم «ادفع على النتيجة» على الطلب لا تطابق النسبة المسجلة للحملة', recorded: o.ad_fee, expected: expect });
+      }
+      for (const a of q.all("SELECT a.id, s.name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status = 'submitted' AND a.kind <> 'performance' AND (julianday('now') - julianday(a.submitted_at)) * 24 > 24")) issues.push({ type: 'ad_payment_unconfirmed', campaignId: a.id, ar: `دفع حملة ترويج «${a.name}» بانتظار التأكيد أكثر من 24 ساعة` });
+      for (const r of q.all("SELECT pay_ref, COUNT(*) AS n FROM ad_campaigns WHERE pay_ref IS NOT NULL AND TRIM(pay_ref) <> '' GROUP BY pay_ref HAVING n > 1")) issues.push({ type: 'ad_duplicate_ref', ar: `رقم عملية مكرر في ${r.n} طلبات ترويج` });
+      // Keep every kind of problem visible: at most 15 examples per type (counts per type are complete).
+      const byType = {};
+      for (const i of issues) byType[i.type] = (byType[i.type] || 0) + 1;
+      const seen = {};
+      const sample = issues.filter((i) => (seen[i.type] = (seen[i.type] || 0) + 1) <= 15).slice(0, 150);
+      return { from, days, courierSharePct: pct, count: issues.length, countsByType: byType, issues: sample };
     },
   },
   'stores.reg_fees': {
@@ -202,6 +215,22 @@ export const TOOLS = {
       return { status, currentFee: c.fee, bankConfigured: !!c.bank, counts, collected,
         stores: rows.map((s) => ({ storeId: s.id, name: s.name, approval: s.approval_status, hoursWaiting: s.reg_fee_submitted_at ? Math.round((Date.now() - Date.parse(`${s.reg_fee_submitted_at.replace(' ', 'T')}Z`)) / 36e5) : null, ...regFeeOf(s) })),
         rule: 'تأكيد أو رفض الإيصال يتم من الإدارة بعد مطابقة رقم العملية والمبلغ مع حساب توصيلة. الموظف الإلكتروني لا يؤكد الدفع.' };
+    },
+  },
+  'ads.overview': {
+    level: 1, ar: 'الإعلانات والتميز', finance: true, shape: { days: v.int({ min: 1, max: 90, optional: true }) },
+    run: ({ days = 30 }) => {
+      const to = adToday(), from = daysAgo(days - 1);
+      const sm = adsSummary(from, to);
+      const c = adsConfig();
+      const rows = q.all("SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status IN ('submitted','scheduled','active','paused') OR (a.status = 'expired' AND a.ends_at >= ?) ORDER BY a.id DESC LIMIT 60", from).map(adShape);
+      const lowCtr = rows.filter((a) => a.status === 'active' && a.impressions >= 200 && a.ctr < 1);
+      return { from, to, summary: sm,
+        settings: { paidEnabled: c.enabled, packagesPerWeek: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors },
+        campaigns: rows.map((a) => ({ id: a.id, store: a.storeName, kind: a.kindAr, detail: a.packageAr || a.placementAr || `${a.pct}% عن طلبات الإعلان`, status: a.statusAr, starts: a.startsAt, ends: a.endsAt, price: a.price,
+          views: a.impressions, taps: a.clicks, ctr: a.ctr, orders: a.orders, ordersValue: a.ordersValue, fees: a.fees })),
+        awaitingConfirmation: rows.filter((a) => a.status === 'submitted').length, lowCtr: lowCtr.map((a) => a.storeName),
+        rule: 'تأكيد دفع الحملات ورفضها والتفعيل المجاني والأسعار قرار الإدارة/المدير العام. الموظف الإلكتروني يقرأ ويقترح فقط.' };
     },
   },
   'regcoupons.list': {

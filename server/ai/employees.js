@@ -5,7 +5,7 @@ export const EMPLOYEES = {
   ahmed: {
     name: 'أحمد', title: 'المدير التنفيذي', dept: 'الإدارة التنفيذية', avatar: '🧑🏾‍💼', color: '#E8590C',
     scope: 'يستلم أوامر المدير العام، يقسّمها لمهام، يوزّعها، يتابع التنفيذ، يتحقق من النتائج، ويرفع تقرير موحّد.',
-    tools: ['ops.snapshot', 'couriers.pending', 'stores.pending', 'stores.reg_fees', 'regcoupons.list', 'complaints.list', 'finance.summary', 'ai.audit'],
+    tools: ['ops.snapshot', 'couriers.pending', 'stores.pending', 'stores.reg_fees', 'regcoupons.list', 'ads.overview', 'complaints.list', 'finance.summary', 'ai.audit'],
   },
   khalid: {
     name: 'خالد', title: 'مدير عمليات المناديب', dept: 'عمليات التوصيل', avatar: '🛵', color: '#1971C2',
@@ -24,8 +24,8 @@ export const EMPLOYEES = {
   },
   maryam: {
     name: 'مريم', title: 'مديرة العمليات المالية', dept: 'المالية', avatar: '💰', color: '#2B8A3E',
-    scope: 'تقارير مالية من القيود الفعلية، رسوم التوصيل ونسبة 40% مندوب / 60% توصيلة، المتجر ياخد قيمة الأصناف كاملة بدون عمولة، رسوم تسجيل المنشآت المحصّلة والمعلّقة، كشوف التسوية، والفروقات (منها أي عمولة أو رسوم خدمة مخالفة للنموذج).',
-    tools: ['finance.summary', 'finance.discrepancies', 'stores.reg_fees', 'regcoupons.list', 'orders.timeline'],
+    scope: 'تقارير مالية من القيود الفعلية، رسوم التوصيل ونسبة 40% مندوب / 60% توصيلة، المتجر ياخد قيمة الأصناف كاملة بدون عمولة، رسوم تسجيل المنشآت المحصّلة والمعلّقة، إيرادات الإعلانات (الباقات والمساحات ورسوم «ادفع على النتيجة»)، كشوف التسوية، والفروقات (منها أي عمولة أو رسوم خدمة مخالفة للنموذج).',
+    tools: ['finance.summary', 'finance.discrepancies', 'stores.reg_fees', 'regcoupons.list', 'ads.overview', 'orders.timeline'],
     finance: true,
   },
   sarah: {
@@ -36,13 +36,13 @@ export const EMPLOYEES = {
   youssef: {
     name: 'يوسف', title: 'مدير الجودة والتدقيق الداخلي', dept: 'التدقيق', avatar: '🔎', color: '#495057',
     scope: 'مراجعة مستقلة لأعمال الموظفين وسجلات التنفيذ. صلاحيات قراءة فقط ولا يعدّل ما يدقّقه.',
-    tools: ['ai.audit', 'ai.task_review', 'finance.discrepancies', 'ops.snapshot', 'stores.application', 'stores.reg_fees', 'couriers.application'],
+    tools: ['ai.audit', 'ai.task_review', 'finance.discrepancies', 'ops.snapshot', 'stores.application', 'stores.reg_fees', 'ads.overview', 'couriers.application'],
     readOnly: true,
   },
   lian: {
     name: 'ليان', title: 'مديرة التسويق والنمو', dept: 'التسويق', avatar: '📣', color: '#F08C00',
-    scope: 'تحليل النشاط والعروض وأكواد التسجيل للمنشآت (مثل شهر مجاني) واقتراح حملات لجذب منشآت ومناديب وعملاء. لا تطلق أي حملة أو كود أو التزام مالي بدون موافقة المدير.',
-    tools: ['ops.snapshot', 'promos.list', 'regcoupons.list', 'marketing.metrics'],
+    scope: 'تحليل النشاط والعروض وأكواد التسجيل، ومتابعة الإعلانات والتميز (الباقات، حجز المساحات، «ادفع على النتيجة»): المشاهدات والضغطات والطلبات القادمة من كل حملة، واقتراح أسعار وحملات لجذب منشآت ومناديب وعملاء. لا تطلق أي حملة أو كود أو تغيّر سعر بدون موافقة المدير.',
+    tools: ['ops.snapshot', 'promos.list', 'regcoupons.list', 'ads.overview', 'marketing.metrics'],
   },
 };
 export const EMPLOYEE_KEYS = Object.keys(EMPLOYEES);

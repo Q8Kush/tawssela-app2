@@ -60,3 +60,26 @@
   .kv { grid-template-columns: 110px 1fr; }
 }
 .warn-row td { background: #FFF4EE; }
+
+/* Promotions («روّج متجرك» + admin preview) */
+.pkg { display: flex; flex-direction: column; gap: .6rem; border: 2px solid transparent; }
+.pkg-gold { border-color: var(--orange); box-shadow: 0 10px 30px rgba(255,90,0,.15); }
+.pkg-platinum { background: linear-gradient(160deg, #1b1b20, #2c2c33); color: #fff; } .pkg-platinum h3, .pkg-platinum .pkg-price { color: #fff; } .pkg-platinum .muted { color: #aaa !important; }
+.pkg-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; } .pkg-ico { font-size: 1.8rem; }
+.pkg-price { font-size: 1.35rem; font-weight: 800; }
+.pkg-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; font-size: .9rem; flex: 1; }
+.perf { border: 2px dashed var(--orange); }
+.adprev { position: relative; height: 150px; border-radius: 18px; overflow: hidden; color: #fff; padding: 1rem 1.1rem; display: flex; flex-direction: column; justify-content: space-between; background-size: cover; background-position: center; }
+.adprev.has-img::after { content: ''; position: absolute; inset: 0; background: linear-gradient(270deg, rgba(15,15,17,.8), rgba(15,15,17,.1)); }
+.adprev > * { position: relative; z-index: 1; }
+.adprev h3 { color: #fff; font-size: 1.2rem; max-width: 75%; } .adprev p { font-size: .82rem; opacity: .95; max-width: 65%; margin-top: .25rem; }
+.adprev .cta { align-self: flex-start; background: #fff; color: var(--black); font-weight: 800; font-size: .78rem; padding: .3rem .7rem; border-radius: 999px; }
+.adprev .chip { position: absolute; top: .6rem; left: .7rem; font-size: .66rem; font-weight: 800; background: rgba(0,0,0,.35); padding: .1rem .5rem; border-radius: 999px; z-index: 2; }
+.adprev .art { position: absolute; left: 1rem; bottom: .6rem; font-size: 3.4rem; z-index: 1; }
+.theme-dot { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--gray-200); cursor: pointer; }
+.theme-dot.on { box-shadow: 0 0 0 3px var(--orange); }
+.slot-btn { border: 1px solid var(--orange); background: var(--orange-50); color: var(--black); border-radius: 10px; padding: .35rem .5rem; cursor: pointer; font-weight: 800; font-size: .8rem; display: flex; flex-direction: column; align-items: center; gap: .1rem; width: 100%; }
+.slot-btn:hover { background: var(--orange); color: #fff; } .slot-btn:disabled { opacity: .5; cursor: not-allowed; }
+.table.slots td, .table.slots th { text-align: center; } .table.slots td:first-child { text-align: right; }
+.adstats > div { background: var(--gray-50); border-radius: 12px; padding: .5rem .6rem; display: flex; flex-direction: column; } .adstats span { font-size: .75rem; color: var(--gray-500); font-weight: 700; } .adstats b { font-size: 1.05rem; }
+.pkg-platinum .btn { background: #fff; color: var(--black); border-color: #fff; }

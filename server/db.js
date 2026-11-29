@@ -531,6 +531,39 @@ CREATE TABLE IF NOT EXISTS reg_coupons (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Store promotion campaigns (lib/ads.js): packages, booked slots, and pay-on-results.
+CREATE TABLE IF NOT EXISTS ad_campaigns (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  city_id INTEGER NOT NULL REFERENCES cities(id),
+  kind TEXT NOT NULL CHECK (kind IN ('package','slot','performance')),
+  package TEXT CHECK (package IS NULL OR package IN ('silver','gold','platinum')),
+  placement TEXT CHECK (placement IS NULL OR placement IN ('banner','home_featured','section_top')),
+  position INTEGER,
+  weeks INTEGER NOT NULL DEFAULT 1,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  price INTEGER NOT NULL DEFAULT 0,
+  pct REAL,
+  status TEXT NOT NULL CHECK (status IN ('submitted','scheduled','active','paused','rejected','expired','cancelled')),
+  pay_ref TEXT,
+  pay_receipt TEXT,
+  submitted_at TEXT,
+  decided_at TEXT,
+  decided_by INTEGER,
+  note TEXT,
+  banner_title TEXT NOT NULL DEFAULT '',
+  banner_subtitle TEXT NOT NULL DEFAULT '',
+  banner_theme TEXT NOT NULL DEFAULT 'orange',
+  banner_image TEXT NOT NULL DEFAULT '',
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  push_sent_at TEXT,
+  push_count INTEGER NOT NULL DEFAULT 0,
+  reminded_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Self-service password resets proven by a WhatsApp message from the account's own number. Links are stored as hashes only.
 CREATE TABLE IF NOT EXISTS password_resets (
   id INTEGER PRIMARY KEY,
@@ -761,6 +794,10 @@ CREATE INDEX IF NOT EXISTS idx_phone_otps_ref ON phone_otps(ref_hash);
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_stores_reg_fee ON stores(reg_fee_status);
 CREATE INDEX IF NOT EXISTS idx_stores_reg_receipt ON stores(reg_fee_receipt);
+CREATE INDEX IF NOT EXISTS idx_ads_city_status ON ad_campaigns(city_id, status, starts_at, ends_at);
+CREATE INDEX IF NOT EXISTS idx_ads_store ON ad_campaigns(store_id, status);
+CREATE INDEX IF NOT EXISTS idx_ads_receipt ON ad_campaigns(pay_receipt);
+CREATE INDEX IF NOT EXISTS idx_orders_ad ON orders(ad_campaign_id);
 `;
 
 /**
@@ -823,6 +860,10 @@ const MIGRATIONS = [
   ['stores', 'reg_fee_verified_at', 'TEXT'],
   ['stores', 'reg_fee_verified_by', 'INTEGER'],
   ['stores', 'reg_fee_note', 'TEXT'],
+  // Promotion attribution: the campaign the order came from, and the pay-on-results fee the store owes for it.
+  ['orders', 'ad_campaign_id', 'INTEGER'],
+  ['orders', 'ad_fee', 'INTEGER NOT NULL DEFAULT 0'],
+  ['statements', 'ad_fees', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
