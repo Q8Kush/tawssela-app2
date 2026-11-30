@@ -10,6 +10,7 @@ import {
   handoverState, setHandover, pullFromSource, restartSoon,
 } from '../lib/migration.js';
 import { demoPreview, purgeDemoData } from '../lib/demo.js';
+import { opsPreview, resetOperations } from '../lib/opsreset.js';
 import { offsiteStatus, createOffsiteKey, sendOffsiteBackup } from '../lib/offsite.js';
 import { getSetting } from '../db.js';
 
@@ -83,6 +84,21 @@ export function registerMigration(r) {
     }
     audit(user, 'demo.purged', 'system', null, r0);
     alertOwner('تم حذف البيانات التجريبية', `حُذف ${r0.users} حساب تجريبي و${r0.stores} متجر و${r0.orders} طلب. نسخة احتياطية قبل الحذف: ${r0.backup}`, { ip, ua });
+    return r0;
+  });
+
+  // ---- Start from zero: wipe all operations, keep accounts/stores/menus/settings ----
+  r.get('/api/owner/ops-reset', requireOwner, () => opsPreview());
+  r.post('/api/owner/ops-reset', requireOwner, requireFreshAuth, ({ user, body, ip, ua }) => {
+    const b = parse({ confirm: v.str({ max: 60 }) }, body);
+    if (b.confirm !== 'صفر كل العمليات') throw err(400, 'اكتب العبارة كما هي للتأكيد: صفر كل العمليات', 'Type the confirmation phrase exactly.');
+    let r0;
+    try { r0 = resetOperations(); } catch (e) {
+      console.error('[ops-reset] failed, nothing was changed', e);
+      throw err(500, 'تعذّر التصفير ولم يتغيّر أي شيء (تم التراجع بالكامل).', 'Reset failed; nothing changed.');
+    }
+    audit(user, 'ops.reset', 'system', null, { backup: r0.backup, orders: r0.counts.orders || 0 });
+    alertOwner('تم تصفير كل العمليات', `حُذفت كل الطلبات والعمليات المالية والتسويات. الحسابات والمتاجر باقية. نسخة احتياطية قبل التصفير: ${r0.backup}`, { ip, ua });
     return r0;
   });
 

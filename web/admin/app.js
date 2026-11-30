@@ -1478,6 +1478,10 @@ async function pageSecurity() {
       <p class="small" style="margin:.4rem 0">موجود حالياً: <b class="num">${demo.users}</b> حساب تجريبي · <b class="num">${demo.stores}</b> متجر · <b class="num">${demo.orders}</b> طلب${demo.realOrdersAtDemoStores ? html` (منها <b class="num">${demo.realOrdersAtDemoStores}</b> طلب تجربة من حسابات حقيقية على متاجر تجريبية)` : ''}.</p>
       <p class="tiny muted" style="margin-bottom:.6rem">احذفها يوم الإطلاق. الحسابات الحقيقية ما بتتأثر، وبتتأخذ نسخة احتياطية كاملة تلقائياً قبل الحذف.</p>
       <button class="btn btn-danger btn-sm" data-act="demopurge">حذف البيانات التجريبية</button></div>` : ''}
+    <div class="card" style="margin-top:1rem;border-color:var(--red)"><h4>🔄 البدء من الصفر</h4>
+      <p class="small" style="margin:.4rem 0">يحذف كل الطلبات والعمليات المالية والتسويات والكشوفات والإعلانات والشكاوى ومحادثات الدعم ومهام الموظفين الإلكترونيين والإحصائيات. <b>تبقى</b> كل الحسابات والمتاجر والمنتجات والإعدادات.</p>
+      <p class="tiny muted" style="margin-bottom:.6rem">تتأخذ نسخة احتياطية كاملة تلقائياً قبل التصفير.</p>
+      <button class="btn btn-danger btn-sm" data-act="opsreset">تصفير كل العمليات</button></div>
     ${off ? html`<div class="card" style="margin-top:1rem"><h4>☁️ نسخة احتياطية أسبوعية في بريدك</h4>
       <p class="small muted" style="margin:.3rem 0 .6rem">كل أسبوع تتبعت لبريدك نسخة كاملة مضغوطة ومشفّرة من البيانات. لو الخادم ضاع، البيانات بترجع منها بمفتاحك.</p>
       ${off.configured ? html`<p class="small">الحالة: <span class="badge green">مفعّل</span> · بصمة المفتاح <b class="num" dir="ltr">${off.fingerprint}</b></p>
@@ -1514,6 +1518,11 @@ async function pageSecurity() {
       const phrase = await confirmDialog({ title: 'حذف البيانات التجريبية', message: `سيتم حذف ${demo.users} حساب و${demo.stores} متجر و${demo.orders} طلب نهائياً (مع نسخة احتياطية قبلها). للتأكيد اكتب: احذف البيانات التجريبية`, confirmText: 'حذف نهائي', danger: true, input: { label: 'عبارة التأكيد', required: true } });
       if (!phrase) return;
       try { const r = await api.post('/api/owner/demo/purge', { confirm: phrase.trim() }); toast(`تم الحذف: ${r.users} حساب، ${r.stores} متجر، ${r.orders} طلب`, 'success'); router.run(); } catch (e) { errorToast(e); }
+    },
+    opsreset: async () => {
+      const phrase = await confirmDialog({ title: 'تصفير كل العمليات', message: 'سيتم حذف كل الطلبات والعمليات المالية والتسويات نهائياً (مع نسخة احتياطية قبلها). الحسابات والمتاجر باقية. للتأكيد اكتب: صفر كل العمليات', confirmText: 'تصفير', danger: true, input: { label: 'عبارة التأكيد', required: true } });
+      if (!phrase) return;
+      try { const r = await api.post('/api/owner/ops-reset', { confirm: phrase.trim() }); toast(`تم التصفير — حُذف ${r.counts.orders || 0} طلب`, 'success'); router.run(); } catch (e) { errorToast(e); }
     },
     rev: async (el) => { if (await confirmDialog({ title: 'إنهاء الجلسة', message: 'سيتم تسجيل خروج هذا الجهاز فوراً.', confirmText: 'إنهاء', danger: true })) { await api.post(`/api/owner/sessions/${el.dataset.id}/revoke`); toast('تم إنهاء الجلسة', 'success'); router.run(); } },
     revall: async () => { const r = await api.post('/api/owner/sessions/revoke-all', {}); toast(`تم إنهاء ${r.revoked} جلسة`, 'success'); router.run(); },

@@ -2,6 +2,7 @@
 import { config } from './config.js';
 import { openDb, q } from './db.js';
 import { seed } from './seed.js';
+import { resetOperations } from './lib/opsreset.js';
 import { createServer } from './app.js';
 import { startJobs } from './lib/jobs.js';
 import { getSetting, setSetting } from './db.js';
@@ -30,6 +31,15 @@ if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
 }
 // Databases seeded by an earlier version: detect demo data so login hints can show test accounts.
 if (getSetting('demo_mode', null) === null) setSetting('demo_mode', !!q.get("SELECT 1 FROM users WHERE phone = '0912000001'"));
+// One-time «start from zero» requested by the owner (OPS_RESET_ID env): runs once per id, with a backup first.
+if (process.env.OPS_RESET_ID && getSetting('ops_reset_done', '') !== process.env.OPS_RESET_ID) {
+  try {
+    const r0 = resetOperations();
+    setSetting('ops_reset_done', process.env.OPS_RESET_ID);
+    q.run("INSERT INTO audit_logs (actor_name, action, entity, details) VALUES ('النظام', 'ops.reset', 'system', ?)", JSON.stringify({ backup: r0.backup }));
+    console.log('[ops-reset] done', JSON.stringify(r0));
+  } catch (e) { console.error('[ops-reset] failed, nothing was changed', e); }
+}
 if (process.env.JOBS_DISABLED !== 'true') { startJobs(); startAiWorker(); }
 
 const server = createServer({ quiet: process.env.LOG_REQUESTS === 'false' });
