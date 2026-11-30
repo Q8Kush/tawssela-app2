@@ -4,6 +4,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
 import { createApi } from '/shared/api.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
+import { renderChat } from '/shared/chat.js';
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
@@ -97,7 +98,7 @@ function siteFooter() {
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg><span>واتساب</span></a>`
       : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>اتصل بنا</span></a>`}
     </div>
-    <div class="f-links">${canOfferInstall() ? html`<a href="#" data-act="install">📲 تحميل التطبيق</a>` : ''}<a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
+    <div class="f-links"><a href="#/chat">💬 محادثة الموظفين</a>${canOfferInstall() ? html`<a href="#" data-act="install">📲 تحميل التطبيق</a>` : ''}<a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
     <div class="f-bottom">© ${year} توصيلة — جميع الحقوق محفوظة</div>
   </footer>`;
 }
@@ -648,6 +649,7 @@ async function pageOrder({ params }) {
         ${['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reorder">🔁 إعادة الطلب</button>` : ''}
         <a class="btn btn-ghost" href="tel:${state.meta.support}">☎️ الدعم</a>
         ${o.status !== 'PLACED' ? html`<button class="btn btn-ghost" data-act="complain">📝 تقديم شكوى</button>` : ''}
+        <a class="btn btn-ghost" href="#/chat?order=${o.id}">💬 محادثة الدعم</a>
       </div>`);
     $('#rcpt')?.addEventListener('change', async (e) => {
       if (!e.target.files[0]) return;
@@ -722,6 +724,14 @@ function complaintForm(o, done) {
   });
 }
 
+async function pageChat({ query }) {
+  renderTop({ search: false, title: '💬 تواصل مع الموظفين', back: '#/account' });
+  if (!requireLogin()) return;
+  mount(view, html`<div id="chatbox" style="--chat-offset:150px"></div>`);
+  const stop = renderChat($('#chatbox'), { api, orderId: query.order || null });
+  cleanup.push(stop);
+}
+
 async function pageComplaints() {
   renderTop({ search: false, title: 'شكاواي', back: '#/account' });
   if (!requireLogin()) return;
@@ -760,6 +770,7 @@ async function pageAccount() {
     <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
     ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق توصيلة على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
+    <a class="chat-entry" href="#/chat"><span style="font-size:1.6rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار، شكوى، أو أي مشكلة — نرد عليك فوراً</small></div><span class="go">ابدأ ←</span></a>
     <div class="section card flat col">
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
       <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span>←</span></a><hr>
@@ -878,7 +889,7 @@ function authPage(mode) {
 bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout],
-  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
+  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
   before: async () => { if (!state.meta) state.meta = await api.get('/api/meta'); },
   onRoute: (p) => {

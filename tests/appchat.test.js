@@ -1,0 +1,141 @@
+// In-app support chat: reception → department AI employee → manager; real data only; never a money promise.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-chat-'));
+process.env.DATA_DIR = dir;
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'test-secret';
+process.env.PUSH_DISABLED = 'true';
+delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY;
+const { openDb, q } = await import('../server/db.js');
+const { seed } = await import('../server/seed.js');
+const C = await import('../server/lib/appchat.js');
+const L = await import('../server/ai/llm.js');
+
+openDb();
+seed({ demo: true });
+const user = (role) => q.get("SELECT * FROM users WHERE role = ? AND status = 'active' ORDER BY id LIMIT 1", role);
+const settle = async () => { for (let i = 0; i < 50 && C._test.queues.size; i++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 20)); };
+const msgs = (u) => C.myThread(u).messages;
+const reset = (u) => q.run("UPDATE chat_threads SET stage = 'closed' WHERE user_id = ?", u.id);
+
+let reply = null; // what the fake model answers
+const prompts = [];
+function fakeModel() {
+  process.env.GROQ_API_KEY = 'test-groq';
+  L.resetLlmState();
+  L.setLlmTransport(async (p, body, pth) => {
+    if (pth === '/models') return { data: [{ id: 'llama-3.3-70b-versatile' }] };
+    prompts.push(body.messages[0].content);
+    if (reply === 'down') throw Object.assign(new Error('groq 503'), { httpStatus: 503 });
+    return { choices: [{ message: { content: JSON.stringify(typeof reply === 'function' ? reply(body) : reply) } }], usage: { prompt_tokens: 100, completion_tokens: 40 } };
+  });
+}
+
+test('opening the chat greets with the departments for the person\'s role', () => {
+  const m = C.myThread(user('merchant')) || C.threadView(C.openThread(user('merchant')));
+  const t = C.openThread(user('merchant'));
+  const first = C.threadView(t).messages[0];
+  assert.equal(first.key, 'sarah');
+  assert.ok(first.meta.choices.some((c) => c.id === 'dept:finance'), 'merchant sees the finance department');
+  assert.ok(C.openThread(user('courier')) && C.threadView(C.openThread(user('courier'))).messages[0].meta.choices.some((c) => c.id === 'dept:delivery'));
+  assert.ok(m);
+});
+
+test('without AI: a complaint is routed to Omar, filed as a real complaint, then handed to the manager', async () => {
+  const cust = user('customer');
+  reset(cust);
+  const order = q.get('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 1', cust.id);
+  C.sendFromUser(cust, { text: `عندي شكوى الطلب ${order.code} اتأخر كتير والأكل جا بارد` });
+  await settle();
+  const t = C.myThread(cust);
+  assert.equal(t.dept, 'complaint');
+  assert.ok(t.complaint?.code?.startsWith('CMP-'), 'a real complaint was filed');
+  assert.equal(q.get('SELECT order_id FROM complaints WHERE id = ?', t.complaint.id).order_id, order.id, 'linked to the order');
+  assert.equal(t.stage, 'manager', 'no AI → straight to the manager, never left waiting');
+  assert.ok(t.messages.some((m) => /تم تحويلك إلى/.test(m.body)));
+  assert.ok(C.listThreads({ stage: 'manager' }).some((x) => x.id === t.id));
+  assert.ok(C.managerWaiting() >= 1);
+});
+
+test('the manager answers in the same chat; can hand back to a department or close', async () => {
+  const owner = q.get("SELECT * FROM users WHERE role = 'super_admin' LIMIT 1") || { id: 1 };
+  const cust = user('customer');
+  const t = C.myThread(cust);
+  C.staffReply(owner, t.id, 'أهلاً، راجعت طلبك وحنتواصل مع المتجر.');
+  assert.equal(C.myThread(cust).messages.at(-1).sender, 'staff');
+  assert.equal(C.myThread(cust).messages.at(-1).name, 'المدير');
+  C.staffAction(owner, t.id, 'handback', 'order');
+  assert.equal(C.myThread(cust).stage, 'dept');
+  C.staffAction(owner, t.id, 'close');
+  assert.equal(C.myThread(cust).stage, 'closed');
+  C.sendFromUser(cust, { text: 'سلام' });
+  assert.notEqual(C.myThread(cust).id, t.id, 'a new message after closing starts a new conversation');
+});
+
+test('with AI: reception routes by meaning, the department employee answers from real data', async () => {
+  fakeModel();
+  const m = user('merchant');
+  reset(m);
+  reply = { reply: 'رصيد متجرك الحالي حسب السجل موضح في الكشف الأخير، والكشف الجديد يصدر نهاية الأسبوع.', escalate: false, transfer: '', resolved: false };
+  C.sendFromUser(m, { text: 'كم رصيدي وأي كشف التسوية القادم؟' });
+  await settle();
+  const t = C.myThread(m);
+  assert.equal(t.dept, 'finance', 'money question → finance');
+  assert.equal(t.with.name, 'مريم');
+  assert.equal(t.messages.at(-1).key, 'maryam');
+  assert.match(prompts.at(-1), /"balance"/, 'the employee sees the store\'s real balance');
+  assert.equal(t.stage, 'dept');
+});
+
+test('with AI: a money promise is never shown — the case goes to the manager instead', async () => {
+  const cust = user('customer');
+  reset(cust);
+  C.sendFromUser(cust, { choice: 'dept:payment' });
+  reply = { reply: 'أكيد حنرجع ليك فلوسك كاملة خلال ساعة.', escalate: false, transfer: '', resolved: false };
+  C.sendFromUser(cust, { text: 'اتخصم مني المبلغ مرتين' });
+  await settle();
+  const t = C.myThread(cust);
+  assert.ok(!t.messages.some((x) => /حنرجع ليك فلوسك/.test(x.body)), 'the promise was dropped');
+  assert.equal(t.stage, 'manager');
+});
+
+test('with AI: the employee can transfer to another department; asking for the manager escalates at once', async () => {
+  const c = user('courier');
+  reset(c);
+  C.sendFromUser(c, { choice: 'dept:delivery' });
+  let n = 0;
+  reply = () => (++n === 1 ? { reply: 'ده سؤال مالي، بحوّلك لمريم.', transfer: 'finance' } : { reply: 'أرباحك المستحقة حسب السجل ظاهرة في صفحة أرباحي.', transfer: '' });
+  C.sendFromUser(c, { text: 'ليه أرباحي ما نزلت؟' });
+  await settle();
+  let t = C.myThread(c);
+  assert.equal(t.dept, 'finance');
+  assert.equal(t.messages.at(-1).key, 'maryam');
+  C.sendFromUser(c, { choice: 'manager' });
+  t = C.myThread(c);
+  assert.equal(t.stage, 'manager');
+});
+
+test('with AI down twice the case is escalated; resolved chats can be rated', async () => {
+  const cust = user('customer');
+  reset(cust);
+  C.sendFromUser(cust, { choice: 'dept:other' });
+  reply = 'down';
+  C.sendFromUser(cust, { text: 'عندي سؤال عن الحساب البنكي للمتجر' });
+  await settle();
+  C.sendFromUser(cust, { text: 'لسه منتظر' });
+  await settle();
+  assert.equal(C.myThread(cust).stage, 'manager');
+  reply = { reply: 'تمام', resolved: true };
+  reset(cust);
+  C.sendFromUser(cust, { text: 'شكراً' });
+  C.sendFromUser(cust, { choice: 'resolved' });
+  const t = C.myThread(cust);
+  assert.equal(t.stage, 'closed');
+  C.rateThread(cust, t.id, 5);
+  assert.equal(C.myThread(cust).rating, 5);
+});

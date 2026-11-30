@@ -1,4 +1,5 @@
 // Super Admin Command Center API. Every route is guarded by a granular permission and city scope.
+import { managerWaiting } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
@@ -93,6 +94,7 @@ export function registerAdmin(r) {
       review: q.get(`SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1 AND ${cs.sql}`, ...cs.params).n,
       complaints: q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n + q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
       support: q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
+      chats: managerWaiting(),
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
     };
   });

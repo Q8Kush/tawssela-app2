@@ -23,7 +23,7 @@ import { sendText } from './whatsapp.js';
 
 const SESSION_MIN = 30;
 const ORDER_RE = /\bTW\s?(\d{6})\b/i;
-const STATUS_AR = {
+export const STATUS_AR = {
   PLACED: 'بانتظار قبول المتجر', ACCEPTED: 'المتجر قبل طلبك', PREPARING: 'قيد التجهيز', READY: 'جاهز وبانتظار المندوب', PICKED_UP: 'مع المندوب',
   ON_THE_WAY: 'في الطريق إليك 🛵', DELIVERED: 'تم التوصيل ✅', CANCELLED: 'ملغي', REJECTED: 'مرفوض من المتجر', DELIVERY_FAILED: 'تعذّر التوصيل',
 };
@@ -71,7 +71,7 @@ function cityIn(text) {
   const t = norm(text);
   return q.all('SELECT * FROM cities ORDER BY sort, id').find((c) => t.includes(norm(c.name_ar)) || t.includes(String(c.name_en || '').toLowerCase()));
 }
-function storeIn(text, cityId = null) {
+export function storeIn(text, cityId = null) {
   const t = norm(text);
   const rows = q.all(`SELECT * FROM stores WHERE approval_status = 'approved' ${cityId ? 'AND city_id = ?' : ''}`, ...(cityId ? [cityId] : []));
   // longest name first, ignore very short names to avoid false matches
@@ -150,7 +150,7 @@ function createComplaint(from, cust, body) {
 }
 
 // ---------------- layer 2: grounded AI ----------------
-function factsFor(from, cust, text) {
+export function factsFor(from, cust, text) {
   const city = cityIn(text) || (cust ? q.get('SELECT c.* FROM addresses a JOIN cities c ON c.id = a.city_id WHERE a.user_id = ? ORDER BY a.id DESC LIMIT 1', cust.id) : null) || activeCities()[0];
   const stores = city ? q.all("SELECT * FROM stores WHERE approval_status = 'approved' AND city_id = ? ORDER BY (rating_sum * 1.0 / MAX(rating_count, 1)) DESC LIMIT 25", city.id).map((s) => {
     const a = storeAvailability(s); return { name: s.name, type: { restaurant: 'مطعم', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت' }[s.vertical] || s.vertical, open: a.open, hours: `${s.open_time}-${s.close_time}` };
@@ -177,7 +177,7 @@ route=complaint لو العميل بيشتكي، human لو محتاج موظف 
 الحقائق:
 ${JSON.stringify(facts)}`;
 
-function safeAiReply(text, facts) {
+export function safeAiReply(text, facts) {
   let t = String(text || '').trim();
   if (!t || t.length > 900) return null;
   const allowed = facts.appLink;
@@ -296,7 +296,7 @@ export function whatsappComplaintUpdate(complaintId, text) {
 }
 
 // ---------------- the desk ----------------
-function instant(intent, from, cust, accounts, text) {
+export function instant(intent, from, cust, accounts, text) {
   const name = firstName((cust || accounts[0])?.name);
   const masked = `…${String(from).slice(-4)}`;
   switch (intent) {

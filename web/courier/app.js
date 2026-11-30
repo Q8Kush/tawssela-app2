@@ -5,6 +5,7 @@ import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, c
 import { createApi } from '/shared/api.js';
 import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
+import { renderChat } from '/shared/chat.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus } from '/shared/account.js';
 
 const api = createApi('courier');
@@ -132,6 +133,7 @@ async function pageActive() {
       <div class="items" style="margin-top:.7rem;border-top:1px dashed var(--gray-200);padding-top:.6rem">${o.items.map((i) => html`<div class="small"><b class="num">${i.qty}×</b> ${i.name}</div>`)}</div></div>` : ''}
     ${stage >= 3 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏠</span><div class="grow"><b>${o.customer.name}</b><div class="small muted">${o.address_label} — ${o.address_details}</div>${o.notes ? html`<div class="small">💬 ${o.notes}</div>` : ''}</div></div>
       <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.lat, o.lng)}">🧭 الاتجاهات</a><a class="btn btn-outline grow" href="tel:${o.customer.phone}">📞 العميل</a></div></div>` : ''}
+    <a class="btn btn-ghost btn-block" style="margin-top:.6rem" href="#/support?order=${o.id}">💬 مشكلة في المهمة؟ تواصل مع الموظفين</a>
     <div class="card ${legacyCod ? 'card-dark' : ''}" style="margin-top:.8rem">${legacyCod ? html`<div class="row between"><span>💵 حصّل من العميل نقداً (طلب بنظام قديم)</span><b style="font-size:1.3rem" class="orange">${money(o.cashToCollect)}</b></div>`
       : html`<div class="row between"><span>💳 العميل يدفع للمتجر مباشرة</span><b class="green">لا تحصّل أي مبلغ</b></div>`}</div>
     <div style="margin:1rem 0">
@@ -190,10 +192,21 @@ async function pageAccount() {
     <hr><dl class="small" style="display:grid;grid-template-columns:120px 1fr;gap:.4rem;margin:0"><dt class="muted">المدينة</dt><dd style="margin:0">${st.me.city.name_ar}</dd><dt class="muted">المركبة</dt><dd style="margin:0">${VEHICLE_AR[p.vehicle_type]} ${p.plate}</dd><dt class="muted">الحالة</dt><dd style="margin:0">${approvalBadge(p.approval_status)}</dd></dl></div>
     <div class="card" style="margin-top:1rem">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك عروض التوصيل كإشعار حتى لو كان التطبيق مغلقاً.</p></div>
     <div class="section"><h3>سجل الورديات</h3>${shifts.length ? shifts.slice(0, 15).map((x) => html`<div class="sum-row small"><span>${fmtDateTime(x.started_at)} ${x.ended_at ? html`← ${fmtDateTime(x.ended_at)}` : html`<span class="badge green">مفتوحة</span>`}</span><span><span class="num">${x.deliveries}</span> · ${money(x.earnings)}</span></div>`) : html`<p class="muted small">لا توجد ورديات</p>`}</div>
+    <a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>المهام، الأرباح، التسويات، أو أي مشكلة</small></div><span class="go">ابدأ ←</span></a>
     <button class="btn btn-outline btn-block" style="margin-top:1rem" data-act="pw">🔑 تغيير كلمة المرور</button>
     <button class="btn btn-danger btn-block" style="margin-top:.6rem" data-act="logout">تسجيل الخروج</button>`);
   wirePushToggle(view, api, 'courier');
   bind({ pw: () => changePasswordDialog(api), logout: async () => { try { if (st.me.shift) await api.post('/api/courier/shift/close'); } catch (e) { errorToast(e); return; } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
+}
+
+// ---------------- Support chat with the team (open to pending couriers too) ----------------
+async function pageSupport({ query }) {
+  if (!api.token) { location.hash = '#/login'; return; }
+  if (!st.me) await refreshMe();
+  header('💬 تواصل مع الموظفين', 'المهام، الأرباح والتسويات، المستندات، أو أي مشكلة');
+  if (st.me.profile.approval_status === 'approved') $('#nav').classList.remove('hidden');
+  mount(view, html`${st.me.profile.approval_status !== 'approved' ? html`<a class="btn btn-ghost btn-sm" href="#/" style="margin-top:.6rem">→ رجوع</a>` : ''}<div id="chatbox" style="--chat-offset:${st.me.profile.approval_status === 'approved' ? 215 : 150}px"></div>`);
+  renderChat($('#chatbox'), { api, orderId: query.order || null });
 }
 
 // ---------------- Onboarding status ----------------
@@ -206,7 +219,7 @@ function pageStatus() {
     suspended: html`<div class="empty"><div class="big">⛔</div><h3>حسابك موقوف مؤقتاً</h3><p class="small muted">${p.rejection_reason || ''}</p><p class="small">تواصل مع الدعم: <span class="num">${st.meta.support}</span></p></div>`,
     rejected: html`<div class="alert danger" style="margin-top:1rem">✕ تم رفض الطلب: <b>${p.rejection_reason}</b></div><h3 style="margin:1rem 0 .6rem">أعد رفع المستندات</h3>${docsForm(p)}`,
   }[p.approval_status];
-  mount(view, html`${msg}<button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
+  mount(view, html`${msg}<a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار عن طلبك أو المستندات</small></div><span class="go">ابدأ ←</span></a><button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
   bind({ logout: () => { api.setSession(null); location.hash = '#/login'; } });
   if (p.approval_status === 'rejected') wireDocs(async (b) => { await api.post('/api/courier/resubmit', b); toast('تم إرسال المستندات', 'success'); await refreshMe(); pageStatus(); });
 }
@@ -281,7 +294,7 @@ const authed = (fn) => async (ctx) => {
   await fn(ctx);
 };
 const router = createRouter([
-  ['/', authed(pageHome)], ['/active', authed(pageActive)], ['/wallet', authed(pageWallet)], ['/account', authed(pageAccount)], ['/login', pageLogin], ['/register', pageRegister],
+  ['/', authed(pageHome)], ['/active', authed(pageActive)], ['/wallet', authed(pageWallet)], ['/account', authed(pageAccount)], ['/support', pageSupport], ['/login', pageLogin], ['/register', pageRegister],
 ], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: (p) => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p)); } });
 
 let booted = false;

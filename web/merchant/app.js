@@ -5,6 +5,7 @@ import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTi
 import { createApi } from '/shared/api.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation } from '/shared/map.js';
+import { renderChat } from '/shared/chat.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 
 const api = createApi('merchant');
@@ -19,7 +20,7 @@ const REJECT_REASONS = ['المبلغ لم يصل لحسابنا', 'رقم ال�
 // ---------------- Shell ----------------
 function shell(active, content, title) {
   const s = st.store;
-  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص']];
+  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص'], ['support', '💬', 'تواصل مع الموظفين']];
   mount(root, html`<div class="shell" id="shell">
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
@@ -45,6 +46,13 @@ function shell(active, content, title) {
   }, { signal: routeCtl.signal });
   $('#shell').addEventListener('click', (e) => { if (e.target.id === 'shell') e.target.classList.remove('open'); });
   return $('#content');
+}
+
+// ---------------- Support chat with the team ----------------
+function pageSupport({ query }) {
+  const c = shell('support', '', '💬 تواصل مع الموظفين');
+  mount(c, html`<p class="small muted">استفسار عن الطلبات، التسويات والمدفوعات، الإعلانات، المستندات، أو نزاع مع عميل أو مندوب — الموظف المختص يرد عليك فوراً، والحالات الصعبة تُحوَّل للمدير مباشرة.</p><div id="chatbox" style="--chat-offset:200px"></div>`);
+  renderChat($('#chatbox', c), { api, orderId: query.order || null });
 }
 
 // ---------------- Live orders (kanban) ----------------
@@ -722,7 +730,7 @@ function pageRegister() {
 const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash = '#/login'; return undefined; } return fn(ctx); };
 const router = createRouter([
   ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
-  ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/promote', authed(pagePromote)], ['/documents', authed(pageDocuments)], ['/login', pageLogin], ['/register', pageRegister],
+  ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/promote', authed(pagePromote)], ['/documents', authed(pageDocuments)], ['/support', authed(pageSupport)], ['/login', pageLogin], ['/register', pageRegister],
 ], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
 
 document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });

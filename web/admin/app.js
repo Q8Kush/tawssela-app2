@@ -24,7 +24,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
   ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
     ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
@@ -113,7 +113,8 @@ async function pageOverview({ query }) {
       <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
       <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
     </div>
-    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.codLocked ? html`<div class="row wrap" style="margin-top:1rem">
+    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.codLocked || st.badges.chats ? html`<div class="row wrap" style="margin-top:1rem">
+      ${st.badges.chats && can('orders.view') ? html`<a class="alert danger" href="#/chats">🧑🏾‍💼 <b class="num">${st.badges.chats}</b> محادثة دعم تحتاج ردك ←</a>` : ''}
       ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
       ${st.badges.ads && can('content.view') ? html`<a class="alert warn" href="#/ads">📣 <b class="num">${st.badges.ads}</b> طلب ترويج بانتظار التأكيد ←</a>` : ''}
       ${st.badges.regFees && can('merchants.view') ? html`<a class="alert warn" href="#/reg-fees">💳 <b class="num">${st.badges.regFees}</b> إيصال رسوم تسجيل بانتظار التأكيد ←</a>` : ''}
@@ -718,6 +719,69 @@ async function pageOrders({ query }) {
   bind(c, { open: (el) => orderDrawer(Number(el.dataset.id)) });
   const off = api.on((ev) => { if (ev === 'order') debounced(); });
   const debounced = debounce(load, 600);
+  routeCtl.signal.addEventListener('abort', off);
+}
+
+// ---------------- In-app support chats (customers, stores, couriers ↔ AI team ↔ manager) ----------------
+const CHAT_STAGE_CLS = { manager: 'amber', dept: 'green', reception: 'blue', closed: '' };
+async function pageChats({ query }) {
+  const c = shell('chats', '💬 محادثات الدعم');
+  const stage = query.stage || 'manager', role = query.role || '';
+  const load = async () => {
+    const d = await api.get(`/api/admin/chats?${qs({ stage, role })}`);
+    mount(c, html`<div class="tabs">${[['manager', '🧑🏾‍💼 تحتاج المدير'], ['dept', 'لدى الأقسام'], ['reception', 'الاستقبال'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/chats?${qs({ stage: k, role })}" class="${stage === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+      <div class="row wrap" style="margin:.6rem 0">${[['', 'الكل'], ['customer', '👤 العملاء'], ['merchant', '🏪 المتاجر'], ['courier', '🛵 المناديب']].map(([k, t]) => html`<a class="chip ${role === k ? 'active' : ''}" href="#/chats?${qs({ stage, role: k })}">${t}</a>`)}</div>
+      <div class="alert info small">💬 كل محادثة تبدأ مع سارة (الاستقبال)، وتتحول تلقائياً للقسم المختص ويرد الموظف الإلكتروني فوراً. ما يحتاج قرار إداري (مبالغ، تعويض، إجراء على حساب) أو ما استطاع الموظف حله يظهر هنا في «تحتاج المدير» — رد مباشرة من المحادثة.</div>
+      ${d.threads.length ? html`<div class="col" style="gap:.5rem">${d.threads.map((t) => html`<a class="card flat row" href="#/chats/${t.id}" style="text-decoration:none;color:inherit;gap:.7rem">
+        <span style="font-size:1.5rem">${{ customer: '👤', merchant: '🏪', courier: '🛵' }[t.role]}</span>
+        <div class="grow" style="min-width:0"><div class="row wrap" style="gap:.35rem"><b>${t.userName}</b><span class="tiny muted">${t.roleAr}</span><span class="badge ${CHAT_STAGE_CLS[t.stage]}">${t.stageAr}</span>${t.deptAr ? html`<span class="badge">${t.deptAr}</span>` : ''}${t.unread ? html`<span class="badge red num">${t.unread} جديدة</span>` : ''}${t.rating ? html`<span class="tiny">${'⭐'.repeat(t.rating)}</span>` : ''}</div>
+          ${t.reason && t.stage === 'manager' ? html`<div class="small" style="color:var(--amber)">⚠️ ${t.reason}</div>` : ''}
+          <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.last}</div></div>
+        <div class="tiny muted" style="text-align:end"><span class="num">${t.code}</span><br>${timeAgo(t.lastAt)}<br>${t.assignee}</div></a>`)}</div>`
+      : html`<div class="empty"><div class="big">💬</div><h3>لا توجد محادثات هنا</h3><p class="muted small">${stage === 'manager' ? 'ممتاز — لا توجد محادثات بانتظار المدير.' : ''}</p></div>`}`);
+  };
+  await load();
+  const off = api.on((ev) => { if (ev === 'chat') deb(); });
+  const deb = debounce(load, 800);
+  routeCtl.signal.addEventListener('abort', off);
+}
+async function pageChatThread({ params }) {
+  const c = shell('chats', '💬 محادثة دعم');
+  const id = Number(params.id);
+  let lastKey = '';
+  const bubble = (m) => m.sender === 'system' ? html`<div class="chat-sys">${m.body}</div>`
+    : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
+  const draw = (t) => {
+    const key = `${t.messages.length}:${t.stage}:${t.messages.at(-1)?.id}`;
+    if (key === lastKey) return;
+    const keepDraft = $('#cr-text', c)?.value || '';
+    lastKey = key;
+    mount(c, html`<a class="btn btn-ghost btn-sm" href="#/chats">→ كل المحادثات</a>
+      <div class="card" style="margin-top:.6rem"><div class="row between wrap"><div><h3>${{ customer: '👤', merchant: '🏪', courier: '🛵' }[t.role]} ${t.user.name} <span class="tiny muted">${t.roleAr}${t.store ? ` — ${t.store.name}` : ''}</span></h3>
+        <div class="small muted"><span class="num" dir="ltr">${t.user.phone}</span> · <span class="num">${t.code}</span> · بدأت ${fmtDateTime(t.createdAt)}</div></div>
+        <div class="row wrap"><span class="badge ${CHAT_STAGE_CLS[t.stage]}">${t.stageAr}</span>${t.deptAr ? html`<span class="badge">${t.deptAr} — ${t.with.name}</span>` : ''}</div></div>
+        ${t.escalationReason ? html`<div class="alert warn small" style="margin-top:.5rem">⚠️ سبب التحويل للمدير: ${t.escalationReason}</div>` : ''}
+        <div class="row wrap small" style="margin-top:.4rem">${t.order ? html`<span>🧾 الطلب <b class="num">${t.order.code}</b> ${statusBadge(t.order.status)}</span>` : ''}${t.complaint ? html`<a href="#/complaints">📝 الشكوى <b class="num">${t.complaint.code}</b> (${t.complaint.status})</a>` : ''}</div></div>
+      <div class="chat" style="--chat-offset:330px"><div class="chat-list" id="cr-list">${t.messages.map(bubble)}</div>
+        ${t.stage !== 'closed' ? html`<form class="chat-compose" id="cr-form"><textarea id="cr-text" rows="2" maxlength="2000" placeholder="اكتب ردك كمدير — يصل للشخص فوراً داخل المحادثة ومع إشعار…" required></textarea><button class="btn btn-primary chat-send" aria-label="إرسال">➤</button></form>` : ''}</div>
+      ${t.stage !== 'closed' ? html`<div class="row wrap" style="margin-top:.7rem;gap:.5rem"><select class="input" id="cr-dept" style="max-width:260px">${t.depts.map((d) => html`<option value="${d.key}" ${d.key === t.dept ? 'selected' : ''}>${d.label} — ${d.emp}</option>`)}</select>
+        <button class="btn btn-outline btn-sm" data-act="handback">↪️ إرجاع للموظف الإلكتروني</button><span class="grow"></span><button class="btn btn-danger btn-sm" data-act="close">✅ إغلاق المحادثة</button></div>` : ''}`);
+    const list = $('#cr-list', c); list.scrollTop = list.scrollHeight;
+    if (keepDraft && $('#cr-text', c)) $('#cr-text', c).value = keepDraft;
+    $('#cr-form', c)?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ta = $('#cr-text', c), v = ta.value.trim();
+      if (!v) return;
+      try { const r = await api.post(`/api/admin/chats/${id}/reply`, { text: v }); ta.value = ''; draw(r.thread); toast('تم إرسال الرد', 'success'); } catch (er) { errorToast(er); }
+    });
+  };
+  const load = async () => { const { thread } = await api.get(`/api/admin/chats/${id}`); draw(thread); refreshBadges(); };
+  await load();
+  bind(c, {
+    handback: async () => { try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'handback', dept: $('#cr-dept', c).value }); lastKey = ''; draw(r.thread); toast('رجعت المحادثة للموظف المختص', 'success'); } catch (e) { errorToast(e); } },
+    close: async () => { if (!(await confirmDialog({ title: 'إغلاق المحادثة', message: 'سيتم إغلاق المحادثة وإبلاغ الشخص. أي رسالة جديدة منه تبدأ محادثة جديدة.', confirmText: 'إغلاق' }))) return; try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'close' }); lastKey = ''; draw(r.thread); } catch (e) { errorToast(e); } },
+  });
+  const off = api.on((ev, d) => { if (ev === 'chat' && d.threadId === id) load(); });
   routeCtl.signal.addEventListener('abort', off);
 }
 
@@ -1582,7 +1646,7 @@ const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
-  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
+  ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
 let booted = false;
@@ -1603,7 +1667,7 @@ async function boot(fromAuth = false) {
   if (!booted) {
     booted = true;
     api.on((ev, d) => {
-      if (ev === 'badges' || ev === 'order' || ev === 'ai') refreshBadges();
+      if (ev === 'badges' || ev === 'order' || ev === 'ai' || ev === 'chat') refreshBadges();
       if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); beep(1); refreshBadges(); }
     });
   }

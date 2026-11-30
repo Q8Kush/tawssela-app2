@@ -614,6 +614,42 @@ CREATE TABLE IF NOT EXISTS wa_messages (
   by_layer TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS chat_threads (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL,
+  dept TEXT,
+  stage TEXT NOT NULL DEFAULT 'reception' CHECK (stage IN ('reception','dept','manager','closed')),
+  assignee TEXT NOT NULL DEFAULT 'sarah',
+  order_id INTEGER REFERENCES orders(id),
+  complaint_id INTEGER REFERENCES complaints(id),
+  pending INTEGER NOT NULL DEFAULT 0,
+  fails INTEGER NOT NULL DEFAULT 0,
+  escalated_at TEXT,
+  escalation_reason TEXT,
+  manager_alerted_at TEXT,
+  staff_id INTEGER REFERENCES users(id),
+  rating INTEGER,
+  unread_user INTEGER NOT NULL DEFAULT 0,
+  unread_staff INTEGER NOT NULL DEFAULT 0,
+  last_msg_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY,
+  thread_id INTEGER NOT NULL REFERENCES chat_threads(id),
+  sender TEXT NOT NULL CHECK (sender IN ('user','ai','staff','system')),
+  sender_key TEXT,
+  sender_name TEXT,
+  body TEXT NOT NULL,
+  meta TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_threads_user ON chat_threads(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_threads_stage ON chat_threads(stage, last_msg_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages ON chat_messages(thread_id, id);
 CREATE TABLE IF NOT EXISTS support_tickets (
   id INTEGER PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,

@@ -14,6 +14,7 @@ import { registerMerchant } from './routes/merchant.js';
 import { registerCourier } from './routes/courier.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerComplaints } from './routes/complaints.js';
+import { registerChat } from './routes/chat.js';
 import { registerAi } from './routes/ai.js';
 import { registerMigration } from './routes/migration.js';
 import { handoverState, handoverGuard } from './lib/migration.js';
@@ -36,6 +37,7 @@ export function buildRouter() {
   registerCourier(r);
   registerAdmin(r);
   registerComplaints(r);
+  registerChat(r);
   registerAi(r);
   registerMigration(r);
   return r;

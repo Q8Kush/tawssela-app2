@@ -16,7 +16,7 @@ import { createBackup } from './backup.js';
 
 // Child tables first (foreign keys stay on).
 const WIPE = [
-  'statement_payments', 'adjustments', 'settlements', 'merchant_settlements', 'ledger_lines', 'ledger_journals',
+  'chat_messages', 'chat_threads', 'statement_payments', 'adjustments', 'settlements', 'merchant_settlements', 'ledger_lines', 'ledger_journals',
   'order_items', 'order_events', 'reviews', 'delivery_offers', 'complaints', 'orders', 'statements',
   'courier_shifts', 'ad_clicks', 'ad_campaigns', 'support_tickets', 'wa_messages', 'wa_sessions',
   'ai_tool_calls', 'ai_messages', 'ai_approvals', 'ai_feedback', 'ai_tasks', 'ai_reports', 'ai_meetings', 'ai_usage',
