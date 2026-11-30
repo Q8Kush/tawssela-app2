@@ -19,7 +19,22 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     </form>
   </div>`);
   const $ = (s) => el.querySelector(s);
-  const list = $('#ch-list'), text = $('#ch-text');
+  const list = $('#ch-list'), text = $('#ch-text'), box = el.querySelector('.chat');
+  // Fit the chat exactly between its top and the bottom bar (or the keyboard), so the typing box is always visible.
+  const fit = () => {
+    if (!box.isConnected) return;
+    const vv = window.visualViewport;
+    const viewBottom = vv ? vv.height + vv.offsetTop : innerHeight;
+    const nav = [...document.querySelectorAll('.c-nav, .bottom-nav')].find((n) => n.getClientRects().length && !n.classList.contains('hidden') && getComputedStyle(n).position === 'fixed');
+    const bottom = Math.min(viewBottom, nav ? nav.getBoundingClientRect().top : viewBottom);
+    const top = box.getBoundingClientRect().top;
+    box.style.height = `${Math.max(300, Math.floor(bottom - top - 8))}px`;
+  };
+  scrollTo(0, 0);
+  requestAnimationFrame(fit);
+  window.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('resize', fit);
+  text.addEventListener('focus', () => setTimeout(() => { fit(); list.scrollTop = list.scrollHeight; }, 300));
 
   const head = (t) => html`<div class="chat-who"><span class="chat-av">${t.with.avatar}</span><div class="grow"><b>${t.with.name}</b><div class="tiny muted">${t.with.title}${t.deptAr ? ` · ${t.deptAr}` : ''}</div></div>
     <span class="badge ${t.stage === 'manager' ? 'amber' : t.stage === 'closed' ? 'dark' : 'green'}">${t.stageAr}</span></div>
@@ -40,6 +55,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
     list.innerHTML = t.messages.map(bubble).join('') + (t.pending ? `<div class="chat-msg theirs typing"><div class="chat-from">${esc(t.with.avatar)} ${esc(t.with.name)}</div><div class="chat-body"><span class="dots"><i></i><i></i><i></i></span></div></div>` : '')
       + (t.stage === 'closed' ? '<div class="chat-sys">المحادثة مغلقة — اكتب رسالة جديدة لبدء محادثة جديدة.</div>' : '');
+    fit();
     if (nearBottom || last?.sender === 'user') list.scrollTop = list.scrollHeight;
     // quick replies: those of the latest team message only
     const lastTeam = [...t.messages].reverse().find((m) => m.sender !== 'user');
@@ -87,7 +103,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   });
   const off = api.on((ev) => { if (ev === 'chat') load(true); });
   const tick = () => { timer = setTimeout(async () => { await load(true); if (alive) tick(); }, thread?.pending ? 2500 : 8000); };
-  const stop = () => { alive = false; clearTimeout(timer); off?.(); window.removeEventListener('hashchange', onLeave); };
+  const stop = () => { alive = false; clearTimeout(timer); off?.(); window.removeEventListener('resize', fit); window.visualViewport?.removeEventListener('resize', fit); window.removeEventListener('hashchange', onLeave); };
   const onLeave = () => { if (!el.isConnected || !location.hash.match(/#\/(chat|support)/)) stop(); };
   window.addEventListener('hashchange', onLeave);
   load().then(tick);
