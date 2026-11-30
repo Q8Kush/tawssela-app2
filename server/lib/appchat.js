@@ -13,7 +13,7 @@ import { detectIntent, instant, storeIn, factsFor, safeAiReply, STATUS_AR, norm 
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { HttpError } from './http.js';
-import { openCase, handleChoice, storeText, customerText } from './disputes.js';
+import { openCase, handleChoice, partyText, kindOf } from './disputes.js';
 
 // ---------------- team + departments ----------------
 export const EMP = {
@@ -86,7 +86,11 @@ export function openThread(user, { orderId = null } = {}) {
   const role = roleOf(user);
   if (!role) return null;
   let t = q.get("SELECT * FROM chat_threads WHERE user_id = ? AND stage != 'closed' ORDER BY id DESC LIMIT 1", user.id);
-  if (t && orderId && !t.order_id) t = setThread(t, { order_id: orderId });
+  if (t && orderId && t.order_id !== orderId) {
+    t = setThread(t, { order_id: orderId });
+    const o = q.get('SELECT code FROM orders WHERE id = ?', orderId);
+    if (o) sys(t, `🧾 المحادثة الآن بخصوص الطلب ${o.code}`);
+  }
   if (t) return t;
   const code = `CHT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const id = Number(q.run('INSERT INTO chat_threads(code, user_id, role, order_id) VALUES (?,?,?,?)', code, user.id, role, orderId || null).lastInsertRowid);
@@ -272,18 +276,57 @@ async function transfer(t, user, dept, text, { announce = true } = {}) {
   return deptTurn(t, user, text);
 }
 
+const ROLE_PARTY = { customer: 'customer', merchant: 'store', courier: 'courier' };
+const COURIER_WORDS = /(مندوب|المندوب|الدليفري|دليفري|السواق|سائق|الموصل|الكابتن)/;
+const STORE_WORDS = /(مطعم|المطعم|المتجر|متجر|الصيدليه|صيدليه|السوبر|المحل|الاكل|الطعام|الوجبه|ناقص|بارد)/;
+const CUSTOMER_WORDS = /(عميل|العميل|الزبون|زبون|الزول|صاحب الطلب)/;
+const PAID_WORDS = /(حولت|حوّلت|دفعت|حولنا|التحويل|ايصال|إيصال|رقم العمليه|خصم من حسابي|اتخصم|ما اتاكد|ما اتأكد|ما اكدو|ما أكدو|لسه معلق)/;
+/** The order the person is talking about: a TW code in the text, a given id, or the conversation's order. */
+function orderFor(t, user, text, id = null) {
+  const col = { customer: 'o.customer_id = ?', courier: 'o.courier_id = ?', merchant: 'o.store_id IN (SELECT id FROM stores WHERE owner_id = ?)' }[t.role];
+  const m = /\bTW\s?(\d{6})\b/i.exec(String(text || ''));
+  if (id) return q.get(`SELECT o.* FROM orders o WHERE o.id = ? AND ${col}`, id, user.id);
+  if (m) return q.get(`SELECT o.* FROM orders o WHERE o.code = ? AND ${col}`, `TW${m[1]}`, user.id);
+  return t.order_id ? q.get(`SELECT o.* FROM orders o WHERE o.id = ? AND ${col}`, t.order_id, user.id) : null;
+}
+const claimOf = (t, text) => q.all("SELECT body FROM chat_messages WHERE thread_id = ? AND sender = 'user' ORDER BY id DESC LIMIT 3", t.id).reverse().map((x) => x.body)
+  .filter((b) => b.length > 3 && !/^[⚠️🧾💳👤💬🏪🛵⚖️📣📄💰]/u.test(b)).join(' — ') || text;
+
 /** One turn of the department employee. */
 async function deptTurn(t, user, text, depth = 0) {
   if (t.dept === 'complaint' && !t.complaint_id) t = ensureComplaint(t, user, text); // picked «شكوى» first, described it now
   if (t.dept === 'complaint' && t.role === 'customer' && t.complaint_id) {
-    // a complaint about an order → Omar opens a mediation case with the store at once
+    // a complaint about an order → Omar opens a mediation case with the right party at once
     let cmp = q.get('SELECT * FROM complaints WHERE id = ?', t.complaint_id);
-    const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
-    const ord = !cmp.order_id && ((m && q.get('SELECT * FROM orders WHERE code = ? AND customer_id = ?', `TW${m[1]}`, user.id)) || (t.order_id && q.get('SELECT * FROM orders WHERE id = ? AND customer_id = ?', t.order_id, user.id)));
+    const ord = !cmp.order_id && orderFor(t, user, text);
     if (ord) { q.run('UPDATE complaints SET order_id = ?, store_id = ?, courier_id = ? WHERE id = ?', ord.id, ord.store_id, ord.courier_id, cmp.id); t = setThread(t, { order_id: ord.id }); cmp = q.get('SELECT * FROM complaints WHERE id = ?', cmp.id); }
     if (cmp.order_id && !q.get('SELECT 1 FROM dispute_cases WHERE complaint_id = ?', cmp.id)) {
-      const claim = q.all("SELECT body FROM chat_messages WHERE thread_id = ? AND sender = 'user' ORDER BY id DESC LIMIT 3", t.id).reverse().map((x) => x.body).filter((b) => b.length > 3 && !/^[⚠️🧾💳👤💬]/u.test(b)).join(' — ') || text;
-      if (openCase({ complaintId: cmp.id, orderId: cmp.order_id, customerId: user.id, claim: claim || cmp.body, customerThreadId: t.id })) return setThread(t, { fails: 0 });
+      const claim = claimOf(t, text) || cmp.body;
+      const o = q.get('SELECT * FROM orders WHERE id = ?', cmp.order_id);
+      const kind = o.courier_id && COURIER_WORDS.test(norm(claim)) && !STORE_WORDS.test(norm(claim)) ? 'customer_courier' : 'customer_store';
+      if (openCase({ complaintId: cmp.id, orderId: cmp.order_id, customerId: user.id, kind, claim, customerThreadId: t.id })) return setThread(t, { fails: 0 });
+    }
+  }
+  // customer: «I paid but the store did not confirm» → Maryam asks the store to check its bank account
+  if (t.dept === 'payment' && t.role === 'customer' && PAID_WORDS.test(norm(text))) {
+    const o = orderFor(t, user, text);
+    if (o && o.payment_method === 'direct_store' && o.payment_status !== 'confirmed' && !['CANCELLED', 'REJECTED'].includes(o.status)
+      && openCase({ orderId: o.id, customerId: user.id, kind: 'customer_store_payment', claim: claimOf(t, text), customerThreadId: t.id })) return setThread(t, { fails: 0 });
+  }
+  // store / courier dispute about an order → the right mediator opens a case with the other party
+  if (t.dept === 'dispute' && (t.role === 'merchant' || t.role === 'courier')) {
+    const o = orderFor(t, user, text);
+    if (o) {
+      const me = ROLE_PARTY[t.role], n = norm(text);
+      const options = ['customer', 'store', 'courier'].filter((r) => r !== me && (r !== 'courier' || o.courier_id));
+      const hits = options.filter((r) => ({ customer: CUSTOMER_WORDS, store: STORE_WORDS, courier: COURIER_WORDS })[r].test(n));
+      if (hits.length === 1) {
+        if (openCase({ orderId: o.id, complainantUserId: user.id, kind: kindOf(me, hits[0]), claim: claimOf(t, text), customerThreadId: t.id })) return setThread(t, { fails: 0, order_id: o.id });
+      } else {
+        t = setThread(t, { order_id: o.id });
+        say(t, t.assignee, `الشكوى على الطلب ${o.code} — ضد منو بالضبط؟`, { choices: options.map((r) => ({ id: `against:${r}:${o.id}`, label: { customer: '👤 على العميل', store: '🏪 على المتجر', courier: '🛵 على المندوب' }[r] })) });
+        return t;
+      }
     }
   }
   const emp = t.assignee;
@@ -346,6 +389,16 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
   if (!body && !choice) return t;
 
   if (/^(case|remedy):/.test(choice || '')) { handleChoice(user, choice); return reload(t.id); }
+  const against = /^against:(customer|store|courier):(\d+)$/.exec(choice || '');
+  if (against) {
+    const target = against[1], ord = orderFor(t, user, '', Number(against[2]));
+    addMsg(t, 'user', `${{ customer: '👤 على العميل', store: '🏪 على المتجر', courier: '🛵 على المندوب' }[target]}`);
+    if (!ord) { say(t, t.assignee, 'ما لقيت الطلب ده في حسابك 🙏 اكتب رقم الطلب (يبدأ بـ TW).'); return reload(t.id); }
+    const claim = q.all("SELECT body FROM chat_messages WHERE thread_id = ? AND sender = 'user' ORDER BY id DESC LIMIT 4", t.id).reverse().map((x) => x.body).filter((b) => b.length > 8 && !/^[⚠️🧾💳👤💬🏪🛵⚖️📣📄💰]/u.test(b)).join(' — ');
+    const c = openCase({ orderId: ord.id, complainantUserId: user.id, kind: kindOf(ROLE_PARTY[t.role], target), claim: claim || 'شكوى بدون تفاصيل', customerThreadId: t.id });
+    if (!c) say(t, t.assignee, `الطلب ${ord.code} ما فيه ${target === 'courier' ? 'مندوب' : 'طرف'} نقدر نفتح معاه قضية. اكتب لي التفاصيل وأنا أحولها للمدير.`);
+    return reload(t.id);
+  }
   if (choice === 'resolved') {
     addMsg(t, 'user', '✅ تم حل مشكلتي');
     say(t, t.stage === 'dept' ? t.assignee : 'sarah', 'سعدنا بخدمتك 🌷 لو احتجت أي حاجة تاني اكتب لينا هنا في أي وقت.', { choices: [{ id: 'rate:5', label: '⭐⭐⭐⭐⭐' }, { id: 'rate:4', label: '⭐⭐⭐⭐' }, { id: 'rate:3', label: '⭐⭐⭐' }, { id: 'rate:2', label: '⭐⭐' }, { id: 'rate:1', label: '⭐' }] });
@@ -369,8 +422,7 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
   if (!body) return t;
   addMsg(t, 'user', body);
   // An open dispute case takes the words it is waiting for (store explanation / transfer reference / customer notes).
-  if (t.role === 'merchant' && storeText(user, t, body)) return reload(t.id);
-  if (t.role === 'customer' && customerText(user, body, t)) return reload(t.id);
+  if (partyText(user, t, body)) return reload(t.id);
   if (t.stage === 'manager') {
     // a human handles it: remind the managers if nobody answered for 5 minutes
     if (!t.manager_alerted_at || Date.now() - Date.parse(`${t.manager_alerted_at.replace(' ', 'T')}Z`) > 5 * 60e3) {
@@ -422,6 +474,24 @@ export function myThread(user, { after = 0 } = {}) {
   return threadView(t, { after });
 }
 export const unreadFor = (userId) => q.get('SELECT COALESCE(SUM(unread_user),0) AS n FROM chat_threads WHERE user_id = ?', userId).n;
+
+/**
+ * A team member writes to a person in their support conversation (opened if needed), e.g. Maryam about a disputed
+ * statement. With `escalate`, the conversation is also put in front of the manager.
+ */
+export function teamNote(userId, emp, body, { dept = 'finance', escalate = null, choices = null } = {}) {
+  const u = q.get('SELECT * FROM users WHERE id = ?', userId);
+  if (!u || !roleOf(u)) return null;
+  let t = openThread(u);
+  if (t.stage !== 'manager') t = setThread(t, { stage: 'dept', dept, assignee: emp });
+  say(t, emp, body, choices ? { choices } : null);
+  notify(u.id, `💬 رسالة من ${EMP[emp]?.name || 'فريق توصيلة'}`, String(body).slice(0, 100), u.role === 'customer' ? '#/chat' : '#/support');
+  if (escalate) {
+    t = setThread(reload(t.id), { stage: 'manager', escalated_at: now(), escalation_reason: String(escalate).slice(0, 300), manager_alerted_at: now(), unread_staff: 1 });
+    alertManagers(t, `🧑🏾‍💼 ${String(escalate).slice(0, 60)}`, `${ROLE_AR[t.role]}: ${u.name}`);
+  }
+  return t;
+}
 
 // ---------------- staff (manager) side ----------------
 export function listThreads({ stage = 'manager', role = '' } = {}) {

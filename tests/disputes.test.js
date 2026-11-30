@@ -146,3 +146,99 @@ test('the complaint form also opens the case', async () => {
   assert.ok(c && c.status === 'awaiting_store');
   assert.match(custMsgs(c).at(-1).body, /فتحت قضية رسمية/);
 });
+
+// ---------------- every pair of parties ----------------
+const withCourier = () => q.get("SELECT o.* FROM orders o WHERE o.status = 'DELIVERED' AND o.courier_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dispute_cases d WHERE d.order_id = o.id) ORDER BY o.id DESC LIMIT 1");
+const courierOf = (o) => q.get('SELECT * FROM users WHERE id = ?', o.courier_id);
+
+test('customer → courier: the complaint mentions the courier; the courier apologizes; customer accepts → fault on the courier + coupon', async () => {
+  const o = withCourier();
+  const { cust } = people(o);
+  const cour = courierOf(o);
+  C.sendFromUser(cust, { choice: 'dept:complaint', orderId: o.id });
+  C.sendFromUser(cust, { text: `المندوب في الطلب ${o.code} اتكلم معاي بطريقة سيئة` });
+  await settle();
+  const c = q.get("SELECT * FROM dispute_cases WHERE order_id = ? AND kind = 'customer_courier'", o.id);
+  assert.ok(c, 'case opened against the courier');
+  assert.deepEqual(lastChoices(storeMsgs(c)), [`case:admit:${c.id}`, `case:explain:${c.id}`, `case:reject:${c.id}`]);
+  assert.equal(C.reload(c.store_thread_id).user_id, cour.id, 'the courier got the case');
+  C.sendFromUser(cour, { choice: `case:admit:${c.id}` });
+  C.sendFromUser(cour, { text: 'أعتذر جداً كان يوم صعب، وما حيتكرر' });
+  assert.match(custMsgs(c).at(-1).body, /أعتذر جداً/);
+  C.sendFromUser(cust, { choice: `remedy:ok:${c.id}` });
+  const k = D.getCase(c.id);
+  assert.equal(k.status, 'resolved'); assert.ok(k.fault); assert.match(k.coupon, /^SORRY/);
+  assert.ok(q.get('SELECT rating_count FROM courier_profiles WHERE user_id = ?', cour.id).rating_count > 0);
+});
+
+test('store → courier from the store chat (the target is understood from the words)', async () => {
+  const o = withCourier();
+  const { merch } = people(o);
+  const cour = courierOf(o);
+  C.sendFromUser(merch, { choice: 'dept:dispute', orderId: o.id });
+  C.sendFromUser(merch, { text: `المندوب في الطلب ${o.code} اتأخر ساعة في الاستلام وكان متعصب` });
+  await settle();
+  const c = q.get("SELECT * FROM dispute_cases WHERE order_id = ? AND kind = 'store_courier'", o.id);
+  assert.ok(c);
+  assert.equal(C.reload(c.store_thread_id).user_id, cour.id);
+  C.sendFromUser(cour, { choice: `case:explain:${c.id}` });
+  C.sendFromUser(cour, { text: 'كان في حادث في الطريق' });
+  assert.equal(D.getCase(c.id).status, 'awaiting_customer');
+  C.sendFromUser(merch, { choice: `case:accept:${c.id}` });
+  assert.equal(D.getCase(c.id).status, 'resolved');
+  assert.equal(D.getCase(c.id).fault, false);
+});
+
+test('courier → ? when the target is unclear the courier is asked; courier → customer; manager rules for the courier', async () => {
+  const o = withCourier();
+  const { cust } = people(o);
+  const cour = courierOf(o);
+  C.sendFromUser(cour, { choice: 'dept:dispute', orderId: o.id });
+  C.sendFromUser(cour, { text: `في مشكلة في الطلب ${o.code} انتظرت كتير` });
+  await settle();
+  const t = C.myThread(cour);
+  assert.deepEqual(t.messages.at(-1).meta.choices.map((x) => x.id), [`against:customer:${o.id}`, `against:store:${o.id}`]);
+  C.sendFromUser(cour, { choice: `against:customer:${o.id}` });
+  const c = q.get("SELECT * FROM dispute_cases WHERE order_id = ? AND kind = 'courier_customer'", o.id);
+  assert.ok(c);
+  assert.equal(C.reload(c.store_thread_id).user_id, cust.id, 'the customer is asked politely');
+  C.sendFromUser(cust, { choice: `case:reject:${c.id}` });
+  C.sendFromUser(cust, { text: 'كنت في الصلاة ورديت بعد 10 دقايق' });
+  C.sendFromUser(cour, { choice: `case:object:${c.id}` });
+  assert.equal(D.getCase(c.id).status, 'awaiting_manager');
+  D.managerAction(owner, c.id, 'customer_right');
+  const k = D.getCase(c.id);
+  assert.equal(k.status, 'resolved'); assert.ok(k.fault); assert.equal(k.coupon, null, 'no coupon when the complainant is not a customer');
+});
+
+test('payment dispute: «I transferred but it is not confirmed» → Maryam asks the store; store confirms the money arrived', async () => {
+  const o = q.get("SELECT * FROM orders WHERE payment_method = 'direct_store' AND status NOT IN ('CANCELLED','REJECTED') AND NOT EXISTS (SELECT 1 FROM dispute_cases d WHERE d.order_id = orders.id) ORDER BY id DESC LIMIT 1");
+  q.run("UPDATE orders SET payment_status = 'pending' WHERE id = ?", o.id);
+  const { cust, merch } = people(o);
+  C.sendFromUser(cust, { choice: 'dept:payment', orderId: o.id });
+  C.sendFromUser(cust, { text: 'حولت المبلغ من ساعة والمتجر ما أكد الدفع' });
+  await settle();
+  const c = q.get("SELECT * FROM dispute_cases WHERE order_id = ? AND kind = 'customer_store_payment'", o.id);
+  assert.ok(c);
+  assert.match(storeMsgs(c).find((m) => m.key === 'maryam').body, /راجعوا حسابكم البنكي/);
+  C.sendFromUser(merch, { choice: `case:admit:${c.id}` });
+  const k = D.getCase(c.id);
+  assert.equal(k.status, 'resolved'); assert.equal(k.fault, false, 'not a fault, just a late confirmation');
+  assert.match(custMsgs(c).at(-1).body, /المبلغ وصلهم/);
+});
+
+test('statement dispute: Maryam acknowledges in the store chat, the manager sees it, and she reports the outcome', async () => {
+  const S = await import('../server/lib/statements.js');
+  const st = q.get("SELECT * FROM statements WHERE party_type = 'store' ORDER BY id DESC LIMIT 1");
+  if (!st) return;
+  q.run("UPDATE statements SET status = 'awaiting_confirmation' WHERE id = ?", st.id);
+  const owner2 = q.get('SELECT u.* FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.id = ?', st.party_id);
+  S.partyDispute(st.id, owner2, 'العمولة محسوبة على طلب ملغي');
+  await new Promise((r) => setTimeout(r, 50));
+  const t = C.myThread(owner2);
+  assert.match(t.messages.at(-1).body, /استلمت اعتراضكم على كشف التسوية/);
+  assert.equal(t.stage, 'manager');
+  S.cancelStatement(st.id, owner, 'تصحيح العمولة');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.match(C.myThread(owner2).messages.at(-1).body, /حيصدر كشف جديد مصحح/);
+});

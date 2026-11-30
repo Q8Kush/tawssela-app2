@@ -33,7 +33,7 @@ export function registerComplaints(r) {
       code, o.id, user.id, o.store_id, o.courier_id, b.category, b.subject, b.body).lastInsertRowid);
     audit(user, 'complaint.created', 'complaint', id, { code, order: o.code, category: b.category });
     publish('admin', 'badges', {});
-    try { openCase({ complaintId: id, orderId: o.id, customerId: user.id, claim: `${b.subject}: ${b.body}` }); } catch (e) { console.error('[disputes] open from form', e); }
+    try { openCase({ complaintId: id, orderId: o.id, customerId: user.id, kind: b.category === 'courier_behavior' && o.courier_id ? 'customer_courier' : b.category === 'payment' && o.payment_status !== 'confirmed' ? 'customer_store_payment' : 'customer_store', claim: `${b.subject}: ${b.body}` }); } catch (e) { console.error('[disputes] open from form', e); }
     return { complaint: view(q.get('SELECT * FROM complaints WHERE id = ?', id)) };
   });
   r.get('/api/customer/complaints', customer, ({ user }) => ({

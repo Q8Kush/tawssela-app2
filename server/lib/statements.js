@@ -140,6 +140,10 @@ function setStatus(id, from, to, extra = {}) {
   if (!r.changes) throw conflict('لا يمكن تنفيذ الإجراء في حالة الكشف الحالية');
   return getStatement(id);
 }
+// Maryam (finance) keeps the store informed in its support conversation; loaded lazily (no import cycle).
+function maryamSays(userId, body, escalate = null) {
+  import('./appchat.js').then((m) => m.teamNote(userId, 'maryam', body, { dept: 'finance', escalate })).catch((e) => console.warn('[statements] maryam note', e.message));
+}
 const ownerOf = (s) => (s.party_type === 'store' ? q.get('SELECT owner_id FROM stores WHERE id = ?', s.party_id).owner_id : s.party_id);
 
 /** Admin sends a reviewed store statement to the store for confirmation. */
@@ -148,6 +152,7 @@ export function sendStatement(id, by) {
   if (s.party_type !== 'store') throw bad('هذا الإجراء لكشوف المتاجر فقط');
   const r = setStatus(id, ['pending_review', 'disputed'], 'awaiting_confirmation', { sent_at: new Date().toISOString(), dispute_reason: null });
   notify(ownerOf(s), 'كشف التسوية الأسبوعي جاهز', 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
+  if (s.status === 'disputed') maryamSays(ownerOf(s), `راجعنا اعتراضكم على كشف التسوية #${id} وأعدنا إرسال الكشف بعد المراجعة ✅ افتحوا «التسويات الأسبوعية» وراجعوه، ثم أكّدوه أو وضّحوا لو في ملاحظة تانية.`);
   void by;
   return r;
 }
@@ -165,6 +170,8 @@ export function partyDispute(id, user, reason) {
   if (s.party_type !== 'store' || ownerOf(s) !== user.id) throw forbidden();
   const r = setStatus(id, ['awaiting_confirmation'], 'disputed', { dispute_reason: reason });
   for (const f of financeStaff()) notify(f.id, '⚠️ اعتراض على كشف تسوية', `الكشف #${id}: ${reason}`, '#/statements');
+  maryamSays(user.id, `استلمت اعتراضكم على كشف التسوية #${id} (${s.period_start} ← ${s.period_end}) 📒\nسبب الاعتراض: «${reason}»\nبراجع كل بند في الكشف مع سجل الطلبات والقيود، ورفعت الاعتراض لإدارة المالية للبت فيه. حأبلغكم هنا بالنتيجة، والكشف موقوف لحين المراجعة.`,
+    `اعتراض على كشف التسوية #${id} من ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'}: ${reason}`);
   return r;
 }
 
@@ -176,6 +183,7 @@ export function approveStatement(id, by, { overrideReason = null } = {}) {
   const to = s.closing_balance === 0 ? 'settled' : 'approved';
   const r = setStatus(id, from, to, { approved_at: new Date().toISOString(), approved_by: by.id, ...(overrideReason ? { dispute_reason: `اعتماد بدون تأكيد المتجر: ${overrideReason}` } : {}) });
   notify(ownerOf(s), 'تم اعتماد كشف التسوية', `الرصيد: ${Math.abs(s.closing_balance)} ج.س`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+  if (s.status === 'disputed' || overrideReason) maryamSays(ownerOf(s), `بخصوص كشف التسوية #${id}: اعتمدته الإدارة بعد المراجعة${overrideReason ? ` — السبب: «${overrideReason}»` : ''}. الرصيد النهائي ${Math.abs(s.closing_balance)} ج.س. لو عندكم أي استفسار اكتبوه هنا وأنا أوضح كل بند.`);
   return r;
 }
 
@@ -189,6 +197,7 @@ export function cancelStatement(id, by, reason) {
     if (s.party_type === 'store') q.run('UPDATE orders SET statement_id = NULL WHERE statement_id = ?', id);
     else q.run('UPDATE orders SET courier_statement_id = NULL WHERE courier_statement_id = ?', id);
     q.run('UPDATE adjustments SET statement_id = NULL WHERE statement_id = ?', id);
+    if (s.status === 'disputed') maryamSays(ownerOf(s), `بخصوص اعتراضكم على كشف التسوية #${id}: ألغت الإدارة الكشف (${reason})، وحيصدر كشف جديد مصحح يشمل نفس الطلبات. حأبلغكم أول ما يجهز ✅`);
     return r;
   });
 }

@@ -749,23 +749,23 @@ async function pageChatThread({ params }) {
   const c = shell('chats', '💬 محادثة دعم');
   const id = Number(params.id);
   let lastKey = '', cases = [];
-  const WHO = { customer: '👤 العميل', store: '🏪 المتجر', omar: '⚖️ عمر', manager: '🧑🏾‍💼 المدير' };
-  const WHAT = { claim: 'قدّم الشكوى', admit: 'اعترف بالخطأ', explain: 'قدّم توضيحاً', reject: 'رفض الشكوى', note: 'كتب', 'remedy:refund': 'اختار إرجاع المبلغ', 'remedy:replace': 'اختار تجهيز بديل', refund_sent: 'أكد التحويل', refund_ref: 'رقم التحويل', replacement_sent: 'أكد إرسال البديل',
+  const WHO = { customer: '👤 العميل', store: '🏪 المتجر', courier: '🛵 المندوب', omar: '⚖️ عمر', maryam: '💰 مريم', khalid: '🛵 خالد', noura: '🏪 نورة', sarah: '🎧 سارة', manager: '🧑🏾‍💼 المدير' };
+  const WHAT = { claim: 'قدّم الشكوى', admit: 'اعترف بالخطأ', explain: 'قدّم توضيحاً', reject: 'رفض الشكوى', note: 'كتب', 'remedy:refund': 'اختار إرجاع المبلغ', 'remedy:replace': 'اختار تجهيز بديل', refund_sent: 'أكد التحويل', refund_ref: 'رقم التحويل', replacement_sent: 'أكد إرسال البديل', apology: 'كتب الاعتذار',
     accepted_explanation: 'اقتنع بالتوضيح', objected: 'غير مقتنع', remedy_confirmed: 'أكد استلام التعويض', remedy_not_received: 'قال إن التعويض ما وصل', escalated: 'رفعها للمدير', reminded_store: 'ذكّر المتجر', customer_right: 'قرر: العميل على حق', store_right: 'قرر: المتجر على حق', joint_opened: 'فتح غرفة مشتركة', joint_closed: 'أغلق الغرفة المشتركة', joint_msg: 'في الغرفة المشتركة', resolved: 'أقفل القضية', closed: 'أقفل القضية' };
   const casePanel = (k) => html`<div class="card" style="margin-top:.6rem;border-color:${k.status === 'awaiting_manager' ? 'var(--amber)' : 'var(--gray-100)'}">
     <div class="row between wrap"><h3>⚖️ القضية <span class="num">${k.code}</span></h3><div class="row wrap"><span class="badge ${['resolved', 'closed'].includes(k.status) ? 'green' : k.status === 'awaiting_manager' ? 'amber' : 'blue'}">${k.statusAr}</span>${k.joint ? html`<span class="badge red">👥 غرفة مشتركة مفتوحة</span>` : ''}</div></div>
-    <div class="small" style="margin-top:.3rem">🏪 <b>${k.store.name}</b> · 🧾 <span class="num">${k.order.code}</span> (${money(k.order.total)}) · 👤 ${k.customer.name}${k.storeFaults30d ? html` · <span style="color:var(--red)">شكاوى مثبتة على المتجر (30 يوم): <b class="num">${k.storeFaults30d}</b></span>` : ''}</div>
+    <div class="small" style="margin-top:.3rem"><b>${k.kindAr}</b>: ${k.complainant.name} ← ضد → <b>${k.respondent.name}</b> · 🧾 <span class="num">${k.order.code}</span> (${money(k.order.total)})${k.respondentFaults30d ? html` · <span style="color:var(--red)">شكاوى مثبتة على ${k.respondent.roleAr} (30 يوم): <b class="num">${k.respondentFaults30d}</b></span>` : ''}</div>
     <div class="small" style="margin-top:.4rem"><b>الشكوى:</b> ${k.claim}</div>
-    ${k.storeNote ? html`<div class="small" style="margin-top:.3rem"><b>رد المتجر (${{ admit: 'اعتراف', explain: 'توضيح', reject: 'رفض' }[k.storeResponse] || ''}):</b> ${k.storeNote}</div>` : k.storeResponse === 'admit' ? html`<div class="small" style="margin-top:.3rem"><b>المتجر اعترف بالخطأ</b></div>` : ''}
+    ${k.storeNote ? html`<div class="small" style="margin-top:.3rem"><b>رد ${k.respondent.roleAr} (${{ admit: 'اعتراف/اعتذار', explain: 'توضيح', reject: 'رفض' }[k.storeResponse] || ''}):</b> ${k.storeNote}</div>` : k.storeResponse === 'admit' ? html`<div class="small" style="margin-top:.3rem"><b>${k.respondent.roleAr} اعترف بالخطأ</b></div>` : ''}
     ${k.remedyAr ? html`<div class="small" style="margin-top:.3rem"><b>الحل:</b> ${k.remedyAr}${k.remedyRef ? html` — رقم التحويل <span class="num">${k.remedyRef}</span>` : ''}</div>` : ''}
     ${k.coupon ? html`<div class="small green" style="margin-top:.3rem">🎁 كوبون 10٪ للعميل: <b class="num">${k.coupon}</b></div>` : ''}${k.outcome ? html`<div class="small" style="margin-top:.3rem"><b>النتيجة:</b> ${k.outcome}</div>` : ''}
     <details style="margin-top:.4rem"><summary class="small muted">سجل القضية (${k.log.length})</summary>${k.log.map((l) => html`<div class="tiny" style="padding:.15rem 0">${fmtDateTime(l.at)} — <b>${WHO[l.who] || l.who}</b> ${WHAT[l.what] || l.what}${l.text ? `: ${l.text}` : ''}</div>`)}</details>
     ${!['resolved', 'closed'].includes(k.status) && can('orders.intervene') ? html`<div class="row wrap" style="margin-top:.6rem;gap:.4rem">
-      <button class="btn btn-sm btn-primary" data-act="case" data-a="customer_right" data-id="${k.id}">✅ العميل على حق — ألزم المتجر بالتعويض</button>
-      <button class="btn btn-sm btn-outline" data-act="case" data-a="store_right" data-id="${k.id}">🏪 المتجر على حق — أقفل</button>
+      <button class="btn btn-sm btn-primary" data-act="case" data-a="customer_right" data-id="${k.id}">✅ ${k.complainant.roleAr} على حق${k.remedyMode === 'remedy' ? ' — ألزم المتجر بالتعويض' : ' — سجّل المخالفة'}</button>
+      <button class="btn btn-sm btn-outline" data-act="case" data-a="store_right" data-id="${k.id}">${k.respondent.roleAr} على حق — أقفل</button>
       ${k.joint ? html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="unjoint" data-id="${k.id}">🔒 إغلاق الغرفة المشتركة</button>` : html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="joint" data-id="${k.id}">👥 فتح غرفة مشتركة (الخيار 2)</button>`}
       <button class="btn btn-sm btn-ghost" data-act="case" data-a="close" data-id="${k.id}">إقفال بدون قرار</button></div>
-      <p class="tiny muted" style="margin-top:.3rem">«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من توصيلة.</p>` : ''}
+      <p class="tiny muted" style="margin-top:.3rem">${k.remedyMode === 'remedy' ? '«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من توصيلة.' : `«${k.complainant.roleAr} على حق»: تُسجَّل مخالفة على ${k.respondent.roleAr} (إنذار عند الثانية خلال 30 يوماً، واقتراح إيقاف عند الثالثة)${k.complainant.role === 'customer' ? '، ويحصل العميل على كوبون 10٪ هدية' : ''}.`}</p>` : ''}
   </div>`;
   const bubble = (m) => m.sender === 'system' ? html`<div class="chat-sys">${m.body}</div>`
     : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
@@ -799,7 +799,7 @@ async function pageChatThread({ params }) {
   bind(c, {
     case: async (el) => {
       const a = el.dataset.a;
-      const msg = { customer_right: 'سيُطلب من المتجر اختيار التعويض، وتُحسب الشكوى عليه.', store_right: 'ستُقفل القضية لصالح المتجر ويُبلَّغ العميل.', joint: 'ستصل رسائل العميل والمتجر لبعض مباشرة (بدون أرقام)، وأنت تتابع.', unjoint: 'سيتوقف تبادل الرسائل المباشر.', close: 'ستُقفل القضية بدون قرار.' }[a];
+      const msg = { customer_right: 'سيُحكم لصالح صاحب الشكوى وتُحسب المخالفة على الطرف الآخر.', store_right: 'ستُقفل القضية لصالح الطرف الآخر ويُبلَّغ صاحب الشكوى.', joint: 'ستصل رسائل العميل والمتجر لبعض مباشرة (بدون أرقام)، وأنت تتابع.', unjoint: 'سيتوقف تبادل الرسائل المباشر.', close: 'ستُقفل القضية بدون قرار.' }[a];
       if (!(await confirmDialog({ title: el.textContent.trim(), message: msg, confirmText: 'تأكيد' }))) return;
       try { await api.post(`/api/admin/disputes/${el.dataset.id}/action`, { action: a }); lastKey = ''; await load(); toast('تم', 'success'); } catch (e) { errorToast(e); }
     },

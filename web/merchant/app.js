@@ -95,6 +95,7 @@ function orderCard(o) {
       ${o.status === 'PREPARING' ? html`<button class="btn btn-success grow" data-act="ready" data-id="${o.id}">جاهز للاستلام</button>` : ''}
       ${['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) ? statusBadge(o.status) : ''}
       <button class="btn btn-sm btn-ghost" data-act="print" data-id="${o.id}">🖨️</button>
+      ${o.status !== 'PLACED' ? html`<a class="btn btn-sm btn-ghost" href="#/support?order=${o.id}" title="مشكلة مع العميل أو المندوب">⚖️ مشكلة؟</a>` : ''}
     </div></div>`;
 }
 
@@ -174,7 +175,7 @@ async function pageHistory() {
   const { orders } = await api.get('/api/merchant/orders?scope=history');
   mount(c, html`<div class="table-wrap"><table class="table"><thead><tr><th>رقم الطلب</th><th>التاريخ</th><th>العميل</th><th>الأصناف</th><th>المبلغ</th><th>العمولة</th><th>الحالة</th></tr></thead><tbody>
     ${orders.length ? orders.map((o) => html`<tr><td class="num bold">${o.code}</td><td class="small">${fmtDateTime(o.created_at)}</td><td>${o.customer_name}</td><td class="small">${o.items.map((i) => `${i.qty}× ${i.name}`).join('، ')}</td>
-      <td>${money(o.subtotal)}</td><td class="small muted">${money(o.commission_amount)}</td><td>${statusBadge(o.status)}${o.reject_reason || o.cancel_reason ? html`<div class="tiny muted">${o.reject_reason || o.cancel_reason}</div>` : ''}</td></tr>`) : html`<tr><td colspan="7" class="empty">لا توجد طلبات سابقة</td></tr>`}
+      <td>${money(o.subtotal)}</td><td class="small muted">${money(o.commission_amount)}</td><td>${statusBadge(o.status)}${o.reject_reason || o.cancel_reason ? html`<div class="tiny muted">${o.reject_reason || o.cancel_reason}</div>` : ''}<div><a class="tiny" href="#/support?order=${o.id}">⚖️ مشكلة؟</a></div></td></tr>`) : html`<tr><td colspan="7" class="empty">لا توجد طلبات سابقة</td></tr>`}
   </tbody></table></div>`);
 }
 
