@@ -118,7 +118,15 @@ const routeLine = (pts) => ({ type: 'Feature', properties: {}, geometry: { type:
  * Read-only map with markers [{lat,lng,emoji,bg,label}] — 3D buildings, tilt/rotate, Arabic labels.
  * Returns { update(markers), map }. Markers move smoothly on update; the camera re-fits only when the set changes.
  */
-export async function showMap(el, markers, { zoom = 15, pitch = 45 } = {}) {
+export async function showMap(el, markers, opts = {}) {
+  try { return await glShowMap(el, markers, opts); } catch (e) {
+    console.warn('[map] 3D map failed, using the classic map', e);
+    if (!el?.isConnected) return { update() {} };
+    el.innerHTML = ''; el.classList.remove('map-gl');
+    try { return await leafletShowMap(el, markers, { zoom: opts.zoom || 15 }); } catch { return { update() {} }; }
+  }
+}
+async function glShowMap(el, markers, { zoom = 15, pitch = 45 } = {}) {
   const valid = (ms) => ms.filter((m) => Number.isFinite(m?.lat) && Number.isFinite(m?.lng));
   const pts0 = valid(markers);
   const ml = await loadMapLibre();
@@ -193,7 +201,7 @@ export function pickLocation({ lat, lng, title = 'حدد الموقع على ا�
       const el = m.el.querySelector('#pick-map');
       const ml = await loadMapLibre();
       if (!el?.isConnected) return;
-      if (ml) {
+      if (ml) try {
         el.classList.add('map-gl');
         const map = newMap(ml, el, { center: [lng, lat], zoom: 16.5, pitch: 0, locate: false });
         map.on('move', () => { const c = map.getCenter(); setCoords({ lat: c.lat, lng: c.lng }); });
@@ -201,7 +209,7 @@ export function pickLocation({ lat, lng, title = 'حدد الموقع على ا�
         new ResizeObserver(() => map.resize()).observe(el);
         ready = true;
         return;
-      }
+      } catch (e) { console.warn('[map] 3D picker failed, using the classic map', e); el.classList.remove('map-gl'); el.querySelectorAll('.maplibregl-canvas-container,.maplibregl-control-container').forEach((n) => n.remove()); }
       const L = await loadLeaflet();
       if (!L || !el.isConnected) return manual('تعذر تحميل الخريطة — أدخل الإحداثيات يدوياً');
       const map = L.map(el).setView([lat, lng], 16);

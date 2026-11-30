@@ -143,7 +143,8 @@ async function pageActive() {
       ${stage >= 3 ? html`<button class="btn btn-ghost btn-block" style="margin-top:.6rem" data-act="fail">⚠️ تعذّر التسليم</button>` : ''}
     </div>`);
   const me = st.me?.profile;
-  showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean));
+  try { st.amap?.map?.remove?.(); } catch { /* */ }
+  showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean)).then((c) => { st.amap = c; }).catch((e) => console.warn('[map]', e));
   const step = (path, msg) => (el) => busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/${path}`); toast(msg, 'success'); pageActive(); });
   bind({
     arrived: step('arrived', 'تم تأكيد وصولك للمتجر'),

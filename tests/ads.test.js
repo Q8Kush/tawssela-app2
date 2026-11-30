@@ -31,6 +31,7 @@ const payObj = () => ({ ref: `AD${++refN}`, receiptDataUrl: PNG });
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  q.run("UPDATE stores SET open_time = '00:00', close_time = '00:00'"); // 24h: tests must not depend on the clock
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;

@@ -296,7 +296,7 @@ async function pageStore({ params, query }) {
       return html`<div class="pcard ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}">${media(p.image, { emoji: '🛒' })}<div class="act" data-slot="${p.id}">${actionFor(p)}</div>
         <div class="small bold" style="line-height:1.35;margin-top:.2rem">${p.name}</div><div class="small">${price}</div><div class="row wrap">${flags}</div></div>`;
     }
-    return html`<div class="prod-row ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}" data-act="${p.in_stock && s.open ? 'open' : ''}" data-id="${p.id}">
+    return html`<div class="prod-row ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}" data-act="${p.in_stock && s.open ? 'open' : 'na'}" data-id="${p.id}">
       <div class="grow"><h4>${p.name}</h4><p class="small muted" style="margin:.2rem 0 .35rem">${p.description}</p><div>${price}</div><div class="row wrap" style="margin-top:.3rem">${flags}</div></div>
       <div style="position:relative">${media(p.image, { emoji: s.vertical === 'pharmacy' ? '💊' : '🍽️' })}<div style="position:absolute;bottom:-8px;left:-4px" data-slot="${p.id}">${actionFor(p)}</div></div></div>`;
   };
@@ -325,6 +325,7 @@ async function pageStore({ params, query }) {
 
   const refreshSlot = (pid) => { const slot = view.querySelector(`[data-slot="${pid}"]`); if (slot) slot.innerHTML = String(actionFor(productsById[pid])); };
   bind(view, {
+    na: (el) => { const p = productsById[el.dataset.id]; toast(!s.open ? `${s.closedReason || 'المتجر مغلق حالياً'} — يمكنك الطلب عندما يفتح` : (p && !p.in_stock ? 'هذا الصنف غير متوفر حالياً' : 'غير متاح الآن')); },
     open: (el) => { const p = productsById[el.dataset.id]; if (p) openProductSheet(s, p, () => refreshSlot(p.id)); },
     inc: async (el) => {
       const p = productsById[el.dataset.id];
@@ -652,12 +653,14 @@ async function pageOrder({ params }) {
       if (!e.target.files[0]) return;
       try { const dataUrl = await fileToDataUrl(e.target.files[0]); await api.post(`/api/customer/orders/${o.id}/receipt`, { dataUrl }); toast('تم رفع الإيصال، سيراجعه المتجر', 'success'); load(); } catch (er) { errorToast(er); }
     });
+    // The map loads in the background: buttons never wait for it, and a map failure never breaks the page.
+    try { mapCtl?.map?.remove?.(); } catch { /* already gone */ }
+    mapCtl = null;
     const el = $('#tmap');
     if (el) {
       const markers = [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'عنوانك' }];
       if (o.courier?.lat) markers.push({ lat: o.courier.lat, lng: o.courier.lng, emoji: '🛵', bg: '#FF5A00', label: o.courier.name });
-      mapCtl = await showMap(el, markers);
-      mapCtl.base = markers.slice(0, 2);
+      showMap(el, markers).then((c) => { if (!el.isConnected) { try { c?.map?.remove?.(); } catch { /* */ } return; } mapCtl = c; mapCtl.base = markers.slice(0, 2); }).catch((e) => console.warn('[map]', e));
     }
     const rating = {};
     $$('.rate-stars').forEach((g) => g.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
@@ -695,8 +698,8 @@ async function pageOrder({ params }) {
         } catch (e) { errorToast(e); }
       },
     };
+    bind(view, view.__actions); // re-bound on every refresh (one listener per page; newer closures win)
   };
-  bind(view, new Proxy({}, { get: (_, k) => view.__actions?.[k] }));
   await load();
   const off = api.on((ev, d) => {
     if (ev === 'order' && d.id === Number(params.id)) { load(); if (d.status === 'DELIVERED') toast('تم توصيل طلبك 🎉', 'success'); }

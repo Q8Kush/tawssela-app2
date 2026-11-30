@@ -84,19 +84,24 @@ document.addEventListener('error', (e) => {
   const img = e.target;
   if (img?.tagName === 'IMG' && img.dataset.fallback !== undefined) img.replaceWith(Object.assign(document.createElement('span'), { className: 'emoji', textContent: img.dataset.fallback }));
 }, true);
+// In-app page changes since this tab opened: «back» only steps back inside the app (never out of it / to nothing).
+let inAppNav = 0;
+window.addEventListener('hashchange', () => { inAppNav++; });
 // Global delegated handlers instead of inline event attributes (blocked by the Content Security Policy).
 document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-print],[data-href],[data-back],[data-reload]');
   if (!el) return;
   if (el.hasAttribute('data-print')) window.print();
   else if (el.hasAttribute('data-reload')) location.reload();
-  else if (el.hasAttribute('data-back')) { if (history.length > 1) history.back(); else location.hash = el.dataset.back || '#/'; }
+  else if (el.hasAttribute('data-back')) { if (inAppNav > 0) history.back(); else location.hash = el.dataset.back || '#/'; }
   else if (el.dataset.href) location.hash = el.dataset.href;
 });
 
 // ---------- Overlays ----------
 const stack = [];
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && stack.length) stack[stack.length - 1].close(); });
+// Leaving a page (back button, link, swipe) closes its dialogs: a dialog left over a new page would block every tap.
+window.addEventListener('hashchange', () => { for (const m of [...stack]) if (m.hash !== location.hash) m.close(); });
 
 function overlay(kind, { title = '', body = '', foot = '', wide = false, onClose } = {}) {
   const o = document.createElement('div');
@@ -109,6 +114,7 @@ function overlay(kind, { title = '', body = '', foot = '', wide = false, onClose
   document.body.style.overflow = 'hidden';
   const api = {
     el: o,
+    hash: location.hash,
     body: o.querySelector('.modal-body'),
     close() {
       if (!o.isConnected) return;
