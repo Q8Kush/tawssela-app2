@@ -3,6 +3,7 @@ import { q } from '../db.js';
 import { notFound, bad } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, requirePerm, audit } from '../lib/auth.js';
+import { casesForThread, managerAction } from '../lib/disputes.js';
 import { sendFromUser, myThread, rateThread, unreadFor, listThreads, chatCounts, staffThread, staffReply, staffAction } from '../lib/appchat.js';
 
 const member = requireRole('customer', 'merchant', 'courier');
@@ -37,7 +38,14 @@ export function registerChat(r) {
   r.get('/api/admin/chats/:id', staffPerm, ({ params }) => {
     const t = staffThread(Number(params.id));
     if (!t) throw notFound('المحادثة غير موجودة');
-    return { thread: t };
+    return { thread: t, cases: casesForThread(t.id) };
+  });
+  r.post('/api/admin/disputes/:id/action', requirePerm('orders.intervene'), ({ user, params, body }) => {
+    const b = parse({ action: v.oneOf(['customer_right', 'store_right', 'joint', 'unjoint', 'close']) }, body);
+    const c = managerAction(user, Number(params.id), b.action);
+    if (!c) throw notFound('القضية غير موجودة');
+    audit(user, `dispute.${b.action}`, 'dispute_case', c.id, { code: c.code });
+    return { ok: true };
   });
   r.post('/api/admin/chats/:id/reply', staffPerm, ({ user, params, body }) => {
     const b = parse({ text: v.str({ min: 1, max: 2000 }) }, body);

@@ -2,6 +2,7 @@
 // dead-letter handling (failed + owner notified), event triggers with de-duplication, the daily report, and log retention.
 import { slaCheck } from '../lib/wasupport.js';
 import { chatSla } from '../lib/appchat.js';
+import { disputeSla } from '../lib/disputes.js';
 import { q } from '../db.js';
 import { notify } from '../lib/events.js';
 import { EMPLOYEES, LIMITS } from './employees.js';
@@ -237,7 +238,7 @@ export function startAiWorker() {
   timer = setInterval(() => { try { tick(); } catch (e) { console.error('[ai] tick', e.message); } }, 2_000);
   // New complaints/applications are picked up within ~20 s; housekeeping runs once a minute.
   let n = 0;
-  scanTimer = setInterval(() => { try { scanEvents(); slaCheck(); chatSla(); if (++n % 3 === 0) pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 20_000);
+  scanTimer = setInterval(() => { try { scanEvents(); slaCheck(); chatSla(); disputeSla(); if (++n % 3 === 0) pruneAiLogs(); } catch (e) { console.error('[ai] scan', e.message); } }, 20_000);
   timer.unref?.(); scanTimer.unref?.();
   if (process.env.NODE_ENV !== 'test') setTimeout(() => import('./llm.js').then((m) => m.selfTest()).catch(() => {}), 4000).unref?.();
 }

@@ -13,6 +13,7 @@ import { detectIntent, instant, storeIn, factsFor, safeAiReply, STATUS_AR, norm 
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { HttpError } from './http.js';
+import { openCase, handleChoice, storeText, customerText } from './disputes.js';
 
 // ---------------- team + departments ----------------
 export const EMP = {
@@ -56,7 +57,7 @@ const ROLE_AR = { customer: 'عميل', merchant: 'متجر', courier: 'مندو
 // ---------------- storage ----------------
 const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const MANAGER = { key: 'manager', name: 'المدير', avatar: '🧑🏾‍💼', title: 'الإدارة' };
-function addMsg(t, sender, body, { key = null, name = null, meta = null } = {}) {
+export function addMsg(t, sender, body, { key = null, name = null, meta = null } = {}) {
   const id = Number(q.run('INSERT INTO chat_messages(thread_id, sender, sender_key, sender_name, body, meta) VALUES (?,?,?,?,?,?)',
     t.id, sender, key, name, String(body).slice(0, 3000), meta ? JSON.stringify(meta) : null).lastInsertRowid);
   q.run(`UPDATE chat_threads SET last_msg_at = datetime('now'), unread_user = unread_user + ?, unread_staff = unread_staff + ? WHERE id = ?`,
@@ -65,14 +66,14 @@ function addMsg(t, sender, body, { key = null, name = null, meta = null } = {}) 
   return id;
 }
 const ping = (t) => { publish(`user:${t.user_id}`, 'chat', { threadId: t.id }); publish('admin', 'chat', { threadId: t.id }); };
-const reload = (id) => q.get('SELECT * FROM chat_threads WHERE id = ?', id);
-const setThread = (t, fields) => {
+export const reload = (id) => q.get('SELECT * FROM chat_threads WHERE id = ?', id);
+export const setThread = (t, fields) => {
   const keys = Object.keys(fields);
   q.run(`UPDATE chat_threads SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => fields[k]), t.id);
   return reload(t.id);
 };
-const say = (t, emp, body, meta) => addMsg(t, 'ai', body, { key: emp, name: EMP[emp]?.name || 'سارة', meta });
-const sys = (t, body, meta) => addMsg(t, 'system', body, { meta });
+export const say = (t, emp, body, meta) => addMsg(t, 'ai', body, { key: emp, name: EMP[emp]?.name || 'سارة', meta });
+export const sys = (t, body, meta) => addMsg(t, 'system', body, { meta });
 const stripSign = (s) => String(s || '').split('\n').filter((l) => !/^\s*—\s/.test(l)).join('\n').trim();
 
 function menuFor(t, name) {
@@ -158,12 +159,12 @@ function record(t, emp, summary) {
     setTaskStatus(id, 'completed', { result: { summary } });
   } catch (e) { console.warn('[appchat] record', e.message); }
 }
-function alertManagers(t, title, body) {
+export function alertManagers(t, title, body) {
   const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'orders.view')))`);
   for (const s of staff) notify(s.id, title, body, `#/chats/${t.id}`);
   publish('admin', 'badges', {});
 }
-function escalate(t, reason, emp = null) {
+export function escalate(t, reason, emp = null) {
   t = setThread(t, { stage: 'manager', escalated_at: now(), escalation_reason: String(reason || '').slice(0, 300), manager_alerted_at: now(), pending: 0, unread_staff: 1 });
   sys(t, '🧑🏾‍💼 تم تحويل محادثتك للمدير مباشرة، وحيرد عليك هنا في أقرب وقت. ما محتاج تعيد كتابة المشكلة — كل التفاصيل وصلت.');
   alertManagers(t, `🧑🏾‍💼 محادثة تحتاج المدير — ${ROLE_AR[t.role]}`, `${t.code}: ${String(reason || '').slice(0, 120)}`);
@@ -274,6 +275,17 @@ async function transfer(t, user, dept, text, { announce = true } = {}) {
 /** One turn of the department employee. */
 async function deptTurn(t, user, text, depth = 0) {
   if (t.dept === 'complaint' && !t.complaint_id) t = ensureComplaint(t, user, text); // picked «شكوى» first, described it now
+  if (t.dept === 'complaint' && t.role === 'customer' && t.complaint_id) {
+    // a complaint about an order → Omar opens a mediation case with the store at once
+    let cmp = q.get('SELECT * FROM complaints WHERE id = ?', t.complaint_id);
+    const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
+    const ord = !cmp.order_id && ((m && q.get('SELECT * FROM orders WHERE code = ? AND customer_id = ?', `TW${m[1]}`, user.id)) || (t.order_id && q.get('SELECT * FROM orders WHERE id = ? AND customer_id = ?', t.order_id, user.id)));
+    if (ord) { q.run('UPDATE complaints SET order_id = ?, store_id = ?, courier_id = ? WHERE id = ?', ord.id, ord.store_id, ord.courier_id, cmp.id); t = setThread(t, { order_id: ord.id }); cmp = q.get('SELECT * FROM complaints WHERE id = ?', cmp.id); }
+    if (cmp.order_id && !q.get('SELECT 1 FROM dispute_cases WHERE complaint_id = ?', cmp.id)) {
+      const claim = q.all("SELECT body FROM chat_messages WHERE thread_id = ? AND sender = 'user' ORDER BY id DESC LIMIT 3", t.id).reverse().map((x) => x.body).filter((b) => b.length > 3 && !/^[⚠️🧾💳👤💬]/u.test(b)).join(' — ') || text;
+      if (openCase({ complaintId: cmp.id, orderId: cmp.order_id, customerId: user.id, claim: claim || cmp.body, customerThreadId: t.id })) return setThread(t, { fails: 0 });
+    }
+  }
   const emp = t.assignee;
   const r = await employeeReply(t, user, emp, text);
   if (!r) {
@@ -333,6 +345,7 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
   const body = String(text || '').trim().slice(0, 1500);
   if (!body && !choice) return t;
 
+  if (/^(case|remedy):/.test(choice || '')) { handleChoice(user, choice); return reload(t.id); }
   if (choice === 'resolved') {
     addMsg(t, 'user', '✅ تم حل مشكلتي');
     say(t, t.stage === 'dept' ? t.assignee : 'sarah', 'سعدنا بخدمتك 🌷 لو احتجت أي حاجة تاني اكتب لينا هنا في أي وقت.', { choices: [{ id: 'rate:5', label: '⭐⭐⭐⭐⭐' }, { id: 'rate:4', label: '⭐⭐⭐⭐' }, { id: 'rate:3', label: '⭐⭐⭐' }, { id: 'rate:2', label: '⭐⭐' }, { id: 'rate:1', label: '⭐' }] });
@@ -355,6 +368,9 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
   }
   if (!body) return t;
   addMsg(t, 'user', body);
+  // An open dispute case takes the words it is waiting for (store explanation / transfer reference / customer notes).
+  if (t.role === 'merchant' && storeText(user, t, body)) return reload(t.id);
+  if (t.role === 'customer' && customerText(user, body, t)) return reload(t.id);
   if (t.stage === 'manager') {
     // a human handles it: remind the managers if nobody answered for 5 minutes
     if (!t.manager_alerted_at || Date.now() - Date.parse(`${t.manager_alerted_at.replace(' ', 'T')}Z`) > 5 * 60e3) {

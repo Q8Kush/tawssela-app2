@@ -39,6 +39,7 @@ export const CANCEL_STAGE_AR = {
 export function validatePromo(code, { userId, cityId, vertical, subtotal, deliveryFee: fee }) {
   const promo = q.get('SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE', String(code).trim());
   if (!promo || !promo.active) throw bad('كود الخصم غير صحيح أو غير مفعل');
+  if (promo.user_id && promo.user_id !== userId) throw bad('هذا الكود خاص بعميل آخر');
   const now = new Date().toISOString();
   if (promo.starts_at && now < promo.starts_at) throw bad('كود الخصم لم يبدأ بعد');
   if (promo.ends_at && now > promo.ends_at) throw bad('انتهت صلاحية كود الخصم');

@@ -23,7 +23,7 @@ function shell(active, content, title) {
   const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص'], ['support', '💬', 'تواصل مع الموظفين']];
   mount(root, html`<div class="shell" id="shell">
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
-      ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}</a>`)}
+      ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}${k === 'support' ? html`<span class="cnt hidden" id="chat-count"></span>` : ''}</a>`)}
       <div class="me-box">${logo(s.logo)}<style>.me-box .logo{width:36px;height:36px;border-radius:10px;margin-bottom:.4rem}</style><b style="color:#fff">${s.name}</b><div>${VERTICAL_AR[s.vertical]} · ${st.city?.name_ar || ''}</div>
         <button class="btn btn-sm btn-dark" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08)" data-act="pw">🔑 تغيير كلمة المرور</button>
         <button class="btn btn-sm btn-dark" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button></div>
@@ -45,6 +45,7 @@ function shell(active, content, title) {
     },
   }, { signal: routeCtl.signal });
   $('#shell').addEventListener('click', (e) => { if (e.target.id === 'shell') e.target.classList.remove('open'); });
+  if (active !== 'support') api.get('/api/chat/unread').then(({ unread }) => { const b = $('#chat-count'); if (b && unread) { b.textContent = unread; b.classList.remove('hidden'); } }).catch(() => {});
   return $('#content');
 }
 

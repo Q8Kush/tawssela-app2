@@ -748,11 +748,29 @@ async function pageChats({ query }) {
 async function pageChatThread({ params }) {
   const c = shell('chats', '💬 محادثة دعم');
   const id = Number(params.id);
-  let lastKey = '';
+  let lastKey = '', cases = [];
+  const WHO = { customer: '👤 العميل', store: '🏪 المتجر', omar: '⚖️ عمر', manager: '🧑🏾‍💼 المدير' };
+  const WHAT = { claim: 'قدّم الشكوى', admit: 'اعترف بالخطأ', explain: 'قدّم توضيحاً', reject: 'رفض الشكوى', note: 'كتب', 'remedy:refund': 'اختار إرجاع المبلغ', 'remedy:replace': 'اختار تجهيز بديل', refund_sent: 'أكد التحويل', refund_ref: 'رقم التحويل', replacement_sent: 'أكد إرسال البديل',
+    accepted_explanation: 'اقتنع بالتوضيح', objected: 'غير مقتنع', remedy_confirmed: 'أكد استلام التعويض', remedy_not_received: 'قال إن التعويض ما وصل', escalated: 'رفعها للمدير', reminded_store: 'ذكّر المتجر', customer_right: 'قرر: العميل على حق', store_right: 'قرر: المتجر على حق', joint_opened: 'فتح غرفة مشتركة', joint_closed: 'أغلق الغرفة المشتركة', joint_msg: 'في الغرفة المشتركة', resolved: 'أقفل القضية', closed: 'أقفل القضية' };
+  const casePanel = (k) => html`<div class="card" style="margin-top:.6rem;border-color:${k.status === 'awaiting_manager' ? 'var(--amber)' : 'var(--gray-100)'}">
+    <div class="row between wrap"><h3>⚖️ القضية <span class="num">${k.code}</span></h3><div class="row wrap"><span class="badge ${['resolved', 'closed'].includes(k.status) ? 'green' : k.status === 'awaiting_manager' ? 'amber' : 'blue'}">${k.statusAr}</span>${k.joint ? html`<span class="badge red">👥 غرفة مشتركة مفتوحة</span>` : ''}</div></div>
+    <div class="small" style="margin-top:.3rem">🏪 <b>${k.store.name}</b> · 🧾 <span class="num">${k.order.code}</span> (${money(k.order.total)}) · 👤 ${k.customer.name}${k.storeFaults30d ? html` · <span style="color:var(--red)">شكاوى مثبتة على المتجر (30 يوم): <b class="num">${k.storeFaults30d}</b></span>` : ''}</div>
+    <div class="small" style="margin-top:.4rem"><b>الشكوى:</b> ${k.claim}</div>
+    ${k.storeNote ? html`<div class="small" style="margin-top:.3rem"><b>رد المتجر (${{ admit: 'اعتراف', explain: 'توضيح', reject: 'رفض' }[k.storeResponse] || ''}):</b> ${k.storeNote}</div>` : k.storeResponse === 'admit' ? html`<div class="small" style="margin-top:.3rem"><b>المتجر اعترف بالخطأ</b></div>` : ''}
+    ${k.remedyAr ? html`<div class="small" style="margin-top:.3rem"><b>الحل:</b> ${k.remedyAr}${k.remedyRef ? html` — رقم التحويل <span class="num">${k.remedyRef}</span>` : ''}</div>` : ''}
+    ${k.coupon ? html`<div class="small green" style="margin-top:.3rem">🎁 كوبون 10٪ للعميل: <b class="num">${k.coupon}</b></div>` : ''}${k.outcome ? html`<div class="small" style="margin-top:.3rem"><b>النتيجة:</b> ${k.outcome}</div>` : ''}
+    <details style="margin-top:.4rem"><summary class="small muted">سجل القضية (${k.log.length})</summary>${k.log.map((l) => html`<div class="tiny" style="padding:.15rem 0">${fmtDateTime(l.at)} — <b>${WHO[l.who] || l.who}</b> ${WHAT[l.what] || l.what}${l.text ? `: ${l.text}` : ''}</div>`)}</details>
+    ${!['resolved', 'closed'].includes(k.status) && can('orders.intervene') ? html`<div class="row wrap" style="margin-top:.6rem;gap:.4rem">
+      <button class="btn btn-sm btn-primary" data-act="case" data-a="customer_right" data-id="${k.id}">✅ العميل على حق — ألزم المتجر بالتعويض</button>
+      <button class="btn btn-sm btn-outline" data-act="case" data-a="store_right" data-id="${k.id}">🏪 المتجر على حق — أقفل</button>
+      ${k.joint ? html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="unjoint" data-id="${k.id}">🔒 إغلاق الغرفة المشتركة</button>` : html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="joint" data-id="${k.id}">👥 فتح غرفة مشتركة (الخيار 2)</button>`}
+      <button class="btn btn-sm btn-ghost" data-act="case" data-a="close" data-id="${k.id}">إقفال بدون قرار</button></div>
+      <p class="tiny muted" style="margin-top:.3rem">«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من توصيلة.</p>` : ''}
+  </div>`;
   const bubble = (m) => m.sender === 'system' ? html`<div class="chat-sys">${m.body}</div>`
     : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
   const draw = (t) => {
-    const key = `${t.messages.length}:${t.stage}:${t.messages.at(-1)?.id}`;
+    const key = `${t.messages.length}:${t.stage}:${t.messages.at(-1)?.id}:${JSON.stringify(cases.map((k) => [k.status, k.log.length, k.joint]))}`;
     if (key === lastKey) return;
     const keepDraft = $('#cr-text', c)?.value || '';
     lastKey = key;
@@ -762,6 +780,7 @@ async function pageChatThread({ params }) {
         <div class="row wrap"><span class="badge ${CHAT_STAGE_CLS[t.stage]}">${t.stageAr}</span>${t.deptAr ? html`<span class="badge">${t.deptAr} — ${t.with.name}</span>` : ''}</div></div>
         ${t.escalationReason ? html`<div class="alert warn small" style="margin-top:.5rem">⚠️ سبب التحويل للمدير: ${t.escalationReason}</div>` : ''}
         <div class="row wrap small" style="margin-top:.4rem">${t.order ? html`<span>🧾 الطلب <b class="num">${t.order.code}</b> ${statusBadge(t.order.status)}</span>` : ''}${t.complaint ? html`<a href="#/complaints">📝 الشكوى <b class="num">${t.complaint.code}</b> (${t.complaint.status})</a>` : ''}</div></div>
+      ${cases.map(casePanel)}
       <div class="chat" style="--chat-offset:330px"><div class="chat-list" id="cr-list">${t.messages.map(bubble)}</div>
         ${t.stage !== 'closed' ? html`<form class="chat-compose" id="cr-form"><textarea id="cr-text" rows="2" maxlength="2000" placeholder="اكتب ردك كمدير — يصل للشخص فوراً داخل المحادثة ومع إشعار…" required></textarea><button class="btn btn-primary chat-send" aria-label="إرسال">➤</button></form>` : ''}</div>
       ${t.stage !== 'closed' ? html`<div class="row wrap" style="margin-top:.7rem;gap:.5rem"><select class="input" id="cr-dept" style="max-width:260px">${t.depts.map((d) => html`<option value="${d.key}" ${d.key === t.dept ? 'selected' : ''}>${d.label} — ${d.emp}</option>`)}</select>
@@ -775,13 +794,19 @@ async function pageChatThread({ params }) {
       try { const r = await api.post(`/api/admin/chats/${id}/reply`, { text: v }); ta.value = ''; draw(r.thread); toast('تم إرسال الرد', 'success'); } catch (er) { errorToast(er); }
     });
   };
-  const load = async () => { const { thread } = await api.get(`/api/admin/chats/${id}`); draw(thread); refreshBadges(); };
+  const load = async () => { const d = await api.get(`/api/admin/chats/${id}`); cases = d.cases || []; draw(d.thread); refreshBadges(); };
   await load();
   bind(c, {
+    case: async (el) => {
+      const a = el.dataset.a;
+      const msg = { customer_right: 'سيُطلب من المتجر اختيار التعويض، وتُحسب الشكوى عليه.', store_right: 'ستُقفل القضية لصالح المتجر ويُبلَّغ العميل.', joint: 'ستصل رسائل العميل والمتجر لبعض مباشرة (بدون أرقام)، وأنت تتابع.', unjoint: 'سيتوقف تبادل الرسائل المباشر.', close: 'ستُقفل القضية بدون قرار.' }[a];
+      if (!(await confirmDialog({ title: el.textContent.trim(), message: msg, confirmText: 'تأكيد' }))) return;
+      try { await api.post(`/api/admin/disputes/${el.dataset.id}/action`, { action: a }); lastKey = ''; await load(); toast('تم', 'success'); } catch (e) { errorToast(e); }
+    },
     handback: async () => { try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'handback', dept: $('#cr-dept', c).value }); lastKey = ''; draw(r.thread); toast('رجعت المحادثة للموظف المختص', 'success'); } catch (e) { errorToast(e); } },
     close: async () => { if (!(await confirmDialog({ title: 'إغلاق المحادثة', message: 'سيتم إغلاق المحادثة وإبلاغ الشخص. أي رسالة جديدة منه تبدأ محادثة جديدة.', confirmText: 'إغلاق' }))) return; try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'close' }); lastKey = ''; draw(r.thread); } catch (e) { errorToast(e); } },
   });
-  const off = api.on((ev, d) => { if (ev === 'chat' && d.threadId === id) load(); });
+  const off = api.on((ev, d) => { if (ev === 'chat' && (d.threadId === id || (d.caseId && cases.some((k) => k.id === d.caseId)))) load(); });
   routeCtl.signal.addEventListener('abort', off);
 }
 

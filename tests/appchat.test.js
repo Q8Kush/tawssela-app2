@@ -46,7 +46,7 @@ test('opening the chat greets with the departments for the person\'s role', () =
   assert.ok(m);
 });
 
-test('without AI: a complaint is routed to Omar, filed as a real complaint, then handed to the manager', async () => {
+test('without AI: a complaint about an order is routed to Omar, filed as a real complaint, and a case is opened with the store', async () => {
   const cust = user('customer');
   reset(cust);
   const order = q.get('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 1', cust.id);
@@ -56,8 +56,18 @@ test('without AI: a complaint is routed to Omar, filed as a real complaint, then
   assert.equal(t.dept, 'complaint');
   assert.ok(t.complaint?.code?.startsWith('CMP-'), 'a real complaint was filed');
   assert.equal(q.get('SELECT order_id FROM complaints WHERE id = ?', t.complaint.id).order_id, order.id, 'linked to the order');
-  assert.equal(t.stage, 'manager', 'no AI → straight to the manager, never left waiting');
+  assert.ok(q.get("SELECT 1 FROM dispute_cases WHERE complaint_id = ? AND status = 'awaiting_store'", t.complaint.id), 'Omar opened a case with the store');
   assert.ok(t.messages.some((m) => /تم تحويلك إلى/.test(m.body)));
+  assert.match(t.messages.at(-1).body, /فتحت قضية رسمية/);
+});
+
+test('without AI: a complaint with no order goes straight to the manager', async () => {
+  const cust = q.get("SELECT * FROM users u WHERE role = 'customer' AND status = 'active' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = u.id) LIMIT 1");
+  if (!cust) return;
+  C.sendFromUser(cust, { text: 'عندي شكوى على تعامل المندوب معاي امبارح' });
+  await settle();
+  const t = C.myThread(cust);
+  assert.equal(t.stage, 'manager', 'no AI → straight to the manager, never left waiting');
   assert.ok(C.listThreads({ stage: 'manager' }).some((x) => x.id === t.id));
   assert.ok(C.managerWaiting() >= 1);
 });

@@ -614,6 +614,36 @@ CREATE TABLE IF NOT EXISTS wa_messages (
   by_layer TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS dispute_cases (
+  id INTEGER PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  complaint_id INTEGER REFERENCES complaints(id),
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  customer_id INTEGER NOT NULL REFERENCES users(id),
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  customer_thread_id INTEGER,
+  store_thread_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'awaiting_store',
+  claim TEXT NOT NULL DEFAULT '',
+  refund_eligible INTEGER NOT NULL DEFAULT 0,
+  store_response TEXT,
+  store_note TEXT,
+  remedy TEXT,
+  remedy_ref TEXT,
+  fault INTEGER NOT NULL DEFAULT 0,
+  coupon_code TEXT,
+  joint INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT,
+  deadline_at TEXT,
+  reminded_at TEXT,
+  decided_by INTEGER,
+  log TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dispute_store ON dispute_cases(store_id, status);
+CREATE INDEX IF NOT EXISTS idx_dispute_customer ON dispute_cases(customer_id, status);
 CREATE TABLE IF NOT EXISTS chat_threads (
   id INTEGER PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,
@@ -974,6 +1004,7 @@ const MIGRATIONS = [
   ['statements', 'ad_fees', 'INTEGER NOT NULL DEFAULT 0'],
   ['support_tickets', 'sla_alerted_at', 'TEXT'],
   ['complaints', 'wa_phone', 'TEXT'],
+  ['promo_codes', 'user_id', 'INTEGER'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

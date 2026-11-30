@@ -10,6 +10,7 @@ import { notify, publish } from '../lib/events.js';
 import { limit } from '../lib/security.js';
 import { CATEGORY_AR } from '../ai/tools.js';
 import { listTickets, whatsappComplaintUpdate } from '../lib/wasupport.js';
+import { openCase } from '../lib/disputes.js';
 
 const customer = requireRole('customer');
 const STATUS_AR = { open: 'مفتوحة', investigating: 'قيد المراجعة', waiting_info: 'بانتظار معلومات', resolved: 'تم الحل', rejected: 'مرفوضة' };
@@ -32,6 +33,7 @@ export function registerComplaints(r) {
       code, o.id, user.id, o.store_id, o.courier_id, b.category, b.subject, b.body).lastInsertRowid);
     audit(user, 'complaint.created', 'complaint', id, { code, order: o.code, category: b.category });
     publish('admin', 'badges', {});
+    try { openCase({ complaintId: id, orderId: o.id, customerId: user.id, claim: `${b.subject}: ${b.body}` }); } catch (e) { console.error('[disputes] open from form', e); }
     return { complaint: view(q.get('SELECT * FROM complaints WHERE id = ?', id)) };
   });
   r.get('/api/customer/complaints', customer, ({ user }) => ({
