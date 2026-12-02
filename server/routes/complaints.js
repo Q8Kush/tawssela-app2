@@ -10,7 +10,8 @@ import { notify, publish } from '../lib/events.js';
 import { limit } from '../lib/security.js';
 import { CATEGORY_AR } from '../ai/tools.js';
 import { listTickets, whatsappComplaintUpdate } from '../lib/wasupport.js';
-import { openCase } from '../lib/disputes.js';
+import { openCase, managerAction } from '../lib/disputes.js';
+import { archiveThread } from '../lib/appchat.js';
 
 const customer = requireRole('customer');
 const STATUS_AR = { open: 'مفتوحة', investigating: 'قيد المراجعة', waiting_info: 'بانتظار معلومات', resolved: 'تم الحل', rejected: 'مرفوضة' };
@@ -89,6 +90,12 @@ export function registerComplaints(r) {
     q.run("UPDATE complaints SET status = ?, resolution = ?, resolved_by = ?, resolved_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", b.status, b.resolution, user.id, c.id);
     notify(c.customer_id, b.status === 'resolved' ? `تم حل شكواك ${c.code}` : `تم إقفال شكواك ${c.code}`, b.resolution.slice(0, 200), '#/complaints');
     whatsappComplaintUpdate(c.id, `${b.status === 'resolved' ? '✅ تم حل شكواك' : 'تم إقفال شكواك'}:\n${b.resolution}`);
+    // closing the complaint closes its mediation case and archives the conversations (a fresh one starts)
+    try {
+      const cs = q.get("SELECT id FROM dispute_cases WHERE complaint_id = ? AND status NOT IN ('resolved','closed')", c.id);
+      if (cs) managerAction(user, cs.id, 'close');
+      for (const t of q.all("SELECT * FROM chat_threads WHERE complaint_id = ? AND stage != 'closed'", c.id)) archiveThread(t, `${b.status === 'resolved' ? '✅ تم حل شكواك' : 'تم إقفال شكواك'} ${c.code}: ${b.resolution.slice(0, 300)}`, { rate: true });
+    } catch (e) { console.error('[complaints] archive chat', e); }
     audit(user, `complaint.${b.status}`, 'complaint', c.id, { resolution: b.resolution });
     q.run("UPDATE ai_approvals SET status = 'expired' WHERE target_type = 'complaint' AND target_id = ? AND status = 'pending'", c.id);
     return { complaint: view(q.get('SELECT * FROM complaints WHERE id = ?', c.id)) };

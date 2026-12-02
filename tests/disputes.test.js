@@ -242,3 +242,32 @@ test('statement dispute: Maryam acknowledges in the store chat, the manager sees
   await new Promise((r) => setTimeout(r, 50));
   assert.match(C.myThread(owner2).messages.at(-1).body, /حيصدر كشف جديد مصحح/);
 });
+
+test('a closed case archives both sides\' conversations; fresh ones start with the outcome; only the management can reopen', async () => {
+  const o = deliveredOrder();
+  const { cust, merch } = people(o);
+  q.run("UPDATE chat_threads SET stage = 'closed' WHERE user_id IN (?, ?)", cust.id, merch.id);
+  const c = D.openCase({ orderId: o.id, customerId: cust.id, claim: 'ناقص صنف' });
+  const ct = q.get('SELECT customer_thread_id AS a, store_thread_id AS b FROM dispute_cases WHERE id = ?', c.id);
+  C.sendFromUser(merch, { choice: `case:admit:${c.id}` });
+  C.sendFromUser(merch, { choice: `remedy:replace:${c.id}` });
+  C.sendFromUser(merch, { choice: `remedy:done:${c.id}` });
+  C.sendFromUser(cust, { choice: `remedy:ok:${c.id}` });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(C.reload(ct.a).stage, 'closed'); assert.equal(C.reload(ct.b).stage, 'closed');
+  const k = D.getCase(c.id);
+  const fc = C.myThread(cust), fm = C.myThread(merch);
+  assert.ok(fc.id !== ct.a && fm.id !== ct.b, 'both sides see new conversations');
+  assert.ok(fc.messages[0].body.includes(k.code) && fc.messages[0].body.includes(k.coupon), 'the outcome and the coupon are carried over');
+  assert.ok(!fm.messages[0].body.includes('SORRY'), 'the store does not see the coupon');
+  // writing again never touches the archived case
+  C.sendFromUser(cust, { choice: `remedy:not:${c.id}` });
+  C.sendFromUser(merch, { text: 'رسالة بعد الإقفال' });
+  assert.equal(D.getCase(c.id).status, 'resolved');
+  assert.ok(!q.get("SELECT 1 FROM chat_messages WHERE thread_id = ? AND body = 'رسالة بعد الإقفال'", ct.b));
+  // the management may reopen it
+  D.managerAction(owner, c.id, 'reopen');
+  assert.equal(D.getCase(c.id).status, 'awaiting_manager');
+  assert.notEqual(C.reload(ct.a).stage, 'closed');
+  assert.equal(C.myThread(cust).id, ct.a);
+});

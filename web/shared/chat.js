@@ -40,7 +40,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     <span class="badge ${t.stage === 'manager' ? 'amber' : t.stage === 'closed' ? 'dark' : 'green'}">${t.stageAr}</span></div>
     <div class="row chat-tools">${t.order ? html`<span class="tiny muted">🧾 الطلب <b class="num">${t.order.code}</b></span>` : ''}${t.complaint ? html`<span class="tiny muted">📝 الشكوى <b class="num">${t.complaint.code}</b></span>` : ''}
       <span class="grow"></span>${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
-      ${t.stage === 'dept' || t.stage === 'manager' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="resolved">✅ تم الحل</button>` : ''}</div>`;
+      ${(t.stage === 'dept' || t.stage === 'manager') && t.messages.some((m) => m.sender === 'user') ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="resolved">✅ تم الحل — إنهاء المحادثة</button>` : ''}</div>`;
   const bubble = (m) => {
     if (m.sender === 'system') return `<div class="chat-sys">${linkify(m.body)}</div>`;
     const mine = m.sender === 'user';
@@ -54,7 +54,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     $('#ch-head').innerHTML = String(head(t));
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
     list.innerHTML = t.messages.map(bubble).join('') + (t.pending ? `<div class="chat-msg theirs typing"><div class="chat-from">${esc(t.with.avatar)} ${esc(t.with.name)}</div><div class="chat-body"><span class="dots"><i></i><i></i><i></i></span></div></div>` : '')
-      + (t.stage === 'closed' ? '<div class="chat-sys">المحادثة مغلقة — اكتب رسالة جديدة لبدء محادثة جديدة.</div>' : '');
+      ;
     fit();
     if (nearBottom || last?.sender === 'user') list.scrollTop = list.scrollHeight;
     // quick replies: those of the latest team message only

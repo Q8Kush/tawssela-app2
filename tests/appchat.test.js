@@ -82,9 +82,19 @@ test('the manager answers in the same chat; can hand back to a department or clo
   C.staffAction(owner, t.id, 'handback', 'order');
   assert.equal(C.myThread(cust).stage, 'dept');
   C.staffAction(owner, t.id, 'close');
-  assert.equal(C.myThread(cust).stage, 'closed');
+  assert.equal(C.reload(t.id).stage, 'closed', 'archived');
+  const fresh = C.myThread(cust);
+  assert.notEqual(fresh.id, t.id, 'the person sees a fresh conversation at once');
+  assert.equal(fresh.stage, 'reception');
+  assert.match(fresh.messages[0].body, /أغلقت الإدارة محادثتك السابقة/);
   C.sendFromUser(cust, { text: 'سلام' });
-  assert.notEqual(C.myThread(cust).id, t.id, 'a new message after closing starts a new conversation');
+  assert.equal(C.reload(t.id).messages, undefined);
+  assert.ok(!q.get("SELECT 1 FROM chat_messages WHERE thread_id = ? AND body = 'سلام'", t.id), 'never written into the archived conversation');
+  assert.ok(C.listThreads({ stage: 'closed' }).some((x) => x.id === t.id), 'the management still sees it');
+  // only the management can bring it back
+  C.staffAction(owner, t.id, 'reopen');
+  assert.equal(C.reload(t.id).stage, 'manager');
+  assert.equal(C.myThread(cust).id, t.id, 'the reopened conversation is shown again');
 });
 
 test('with AI: reception routes by meaning, the department employee answers from real data', async () => {
@@ -143,9 +153,12 @@ test('with AI down twice the case is escalated; resolved chats can be rated', as
   reply = { reply: 'تمام', resolved: true };
   reset(cust);
   C.sendFromUser(cust, { text: 'شكراً' });
+  const before = C.myThread(cust).id;
   C.sendFromUser(cust, { choice: 'resolved' });
-  const t = C.myThread(cust);
-  assert.equal(t.stage, 'closed');
-  C.rateThread(cust, t.id, 5);
-  assert.equal(C.myThread(cust).rating, 5);
+  assert.equal(C.reload(before).stage, 'closed');
+  const fresh = C.myThread(cust);
+  assert.notEqual(fresh.id, before);
+  assert.deepEqual(fresh.messages[0].meta.choices.map((x) => x.id).slice(0, 2), [`rate:5:${before}`, `rate:4:${before}`], 'rating for the archived one is offered in the new one');
+  C.rateThread(cust, before, 5);
+  assert.equal(q.get('SELECT rating FROM chat_threads WHERE id = ?', before).rating, 5);
 });

@@ -82,10 +82,10 @@ function menuFor(t, name) {
 }
 
 function roleOf(user) { return ['customer', 'merchant', 'courier'].includes(user.role) ? user.role : null; }
-export function openThread(user, { orderId = null } = {}) {
+export function openThread(user, { orderId = null, greet = null } = {}) {
   const role = roleOf(user);
   if (!role) return null;
-  let t = q.get("SELECT * FROM chat_threads WHERE user_id = ? AND stage != 'closed' ORDER BY id DESC LIMIT 1", user.id);
+  let t = q.get("SELECT * FROM chat_threads WHERE user_id = ? AND stage != 'closed' ORDER BY (stage = 'manager') DESC, last_msg_at DESC, id DESC LIMIT 1", user.id);
   if (t && orderId && t.order_id !== orderId) {
     t = setThread(t, { order_id: orderId });
     const o = q.get('SELECT code FROM orders WHERE id = ?', orderId);
@@ -95,8 +95,8 @@ export function openThread(user, { orderId = null } = {}) {
   const code = `CHT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const id = Number(q.run('INSERT INTO chat_threads(code, user_id, role, order_id) VALUES (?,?,?,?)', code, user.id, role, orderId || null).lastInsertRowid);
   t = reload(id);
-  const m = menuFor(t, String(user.name || '').split(/\s+/)[0]);
-  if (orderId) {
+  const m = greet ? { text: greet.text, meta: greet.meta || { choices: DEPTS[role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) } } : menuFor(t, String(user.name || '').split(/\s+/)[0]);
+  if (orderId && !greet) {
     const o = q.get('SELECT code FROM orders WHERE id = ?', orderId);
     if (o) m.text += `\n\n(المحادثة بخصوص الطلب ${o.code})`;
   }
@@ -401,8 +401,12 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
   }
   if (choice === 'resolved') {
     addMsg(t, 'user', '✅ تم حل مشكلتي');
-    say(t, t.stage === 'dept' ? t.assignee : 'sarah', 'سعدنا بخدمتك 🌷 لو احتجت أي حاجة تاني اكتب لينا هنا في أي وقت.', { choices: [{ id: 'rate:5', label: '⭐⭐⭐⭐⭐' }, { id: 'rate:4', label: '⭐⭐⭐⭐' }, { id: 'rate:3', label: '⭐⭐⭐' }, { id: 'rate:2', label: '⭐⭐' }, { id: 'rate:1', label: '⭐' }] });
-    return setThread(t, { stage: 'closed', closed_at: now(), pending: 0 });
+    if (q.get("SELECT 1 FROM dispute_cases WHERE (customer_thread_id = ? OR store_thread_id = ?) AND status NOT IN ('resolved','closed')", t.id, t.id)) {
+      say(t, t.assignee, 'في قضية لسه مفتوحة في المحادثة دي — حأقفلها أول ما تنتهي إجراءاتها 🙏');
+      return reload(t.id);
+    }
+    archiveThread(t, '✅ أُغلقت محادثتك السابقة — سعدنا بخدمتك 🌷', { rate: true });
+    return reload(t.id);
   }
   if (choice === 'manager') {
     addMsg(t, 'user', '🧑🏾‍💼 أريد التحدث مع المدير');
@@ -444,9 +448,11 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
 export function rateThread(user, threadId, stars) {
   const t = q.get('SELECT * FROM chat_threads WHERE id = ? AND user_id = ?', threadId, user.id);
   if (!t) return null;
-  q.run('UPDATE chat_threads SET rating = ? WHERE id = ?', Math.max(1, Math.min(5, stars)), t.id);
-  addMsg(t, 'system', `شكراً على تقييمك ${'⭐'.repeat(Math.max(1, Math.min(5, stars)))}`);
-  return reload(t.id);
+  const n = Math.max(1, Math.min(5, stars));
+  q.run('UPDATE chat_threads SET rating = ? WHERE id = ?', n, t.id);
+  const cur = openThread(user);
+  if (cur) say(cur, 'sarah', `شكراً على تقييمك ${'⭐'.repeat(n)} 🌷 كيف أقدر أساعدك؟`, { choices: DEPTS[cur.role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) });
+  return cur;
 }
 
 const msgView = (m) => ({ id: m.id, sender: m.sender, key: m.sender_key, name: m.sender_name, body: m.body, at: m.created_at, meta: m.meta ? JSON.parse(m.meta) : null,
@@ -469,11 +475,49 @@ export function threadView(t, { forStaff = false, after = 0 } = {}) {
   };
 }
 export function myThread(user, { after = 0 } = {}) {
-  const t = q.get('SELECT * FROM chat_threads WHERE user_id = ? ORDER BY id DESC LIMIT 1', user.id);
+  // archived conversations are never shown to the person again — only the management sees them
+  const t = q.get("SELECT * FROM chat_threads WHERE user_id = ? AND stage != 'closed' ORDER BY (stage = 'manager') DESC, last_msg_at DESC, id DESC LIMIT 1", user.id);
   if (t && t.unread_user) q.run('UPDATE chat_threads SET unread_user = 0 WHERE id = ?', t.id);
   return threadView(t, { after });
 }
-export const unreadFor = (userId) => q.get('SELECT COALESCE(SUM(unread_user),0) AS n FROM chat_threads WHERE user_id = ?', userId).n;
+export const unreadFor = (userId) => q.get("SELECT COALESCE(SUM(unread_user),0) AS n FROM chat_threads WHERE user_id = ? AND stage != 'closed'", userId).n;
+
+// ---------------- archiving: a closed conversation is never continued ----------------
+const rateChoices = (threadId) => [5, 4, 3, 2, 1].map((n) => ({ id: `rate:${n}:${threadId}`, label: '⭐'.repeat(n) }));
+/**
+ * Close (archive) a conversation for its owner and start a fresh one at once, carrying a short summary of how the
+ * previous one ended. The archived one is visible to the management only; a new message never goes back to it.
+ */
+export function archiveThread(t, summary, { rate = false } = {}) {
+  t = reload(t.id);
+  if (!t || t.stage === 'closed') return null;
+  q.run("UPDATE chat_threads SET stage = 'closed', closed_at = datetime('now'), pending = 0, unread_staff = 0, unread_user = 0 WHERE id = ?", t.id);
+  addMsg(t, 'system', '🗄️ أُغلقت هذه المحادثة وأُرشفت.');
+  ping(t);
+  const u = q.get('SELECT * FROM users WHERE id = ?', t.user_id);
+  const others = q.get("SELECT id FROM chat_threads WHERE user_id = ? AND stage != 'closed' LIMIT 1", u.id);
+  if (others) { // already has an open conversation: just tell it
+    sys(reload(others.id), `${summary}`);
+    return reload(others.id);
+  }
+  const text = `${summary}\n\n${rate ? 'قيّم خدمتنا في المحادثة السابقة ⭐ أو اكتب طلبك الجديد مباشرة.' : 'دي محادثة جديدة — لو عندك أي طلب تاني اكتب لي هنا، أو اختار القسم 👇'}`;
+  const fresh = openThread(u, { greet: { text, meta: { choices: rate ? rateChoices(t.id) : DEPTS[t.role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) } } });
+  ping(fresh);
+  return fresh;
+}
+/** Management only: bring an archived conversation back (the person's empty fresh one is archived instead). */
+export function reopenThread(staff, id, note = '🔓 أعادت الإدارة فتح هذه المحادثة.') {
+  let t = reload(id);
+  if (!t || t.stage !== 'closed') return t;
+  for (const f of q.all("SELECT * FROM chat_threads WHERE user_id = ? AND stage != 'closed' AND id != ?", t.user_id, t.id)) {
+    const hasUser = q.get("SELECT 1 FROM chat_messages WHERE thread_id = ? AND sender = 'user' LIMIT 1", f.id);
+    if (!hasUser) q.run("UPDATE chat_threads SET stage = 'closed', closed_at = datetime('now') WHERE id = ?", f.id);
+  }
+  t = setThread(t, { stage: 'manager', closed_at: null, staff_id: staff?.id || t.staff_id, unread_staff: 0 });
+  sys(t, note);
+  notify(t.user_id, '🔓 الإدارة أعادت فتح محادثتك', 'افتح «تواصل مع الموظفين»', t.role === 'customer' ? '#/chat' : '#/support');
+  return reload(t.id);
+}
 
 /**
  * A team member writes to a person in their support conversation (opened if needed), e.g. Maryam about a disputed
@@ -525,9 +569,12 @@ export function staffAction(staff, id, action, dept = '') {
   let t = reload(id);
   if (!t) return null;
   if (action === 'close') {
-    t = setThread(t, { stage: 'closed', closed_at: now(), pending: 0, unread_staff: 0 });
-    sys(t, '✅ تم إغلاق المحادثة من الإدارة. لو احتجت أي حاجة تاني اكتب لينا هنا وتبدأ محادثة جديدة.');
+    archiveThread(t, `✅ أغلقت الإدارة محادثتك السابقة (${t.code}).`, { rate: true });
+    t = reload(t.id);
+  } else if (action === 'reopen') {
+    t = reopenThread(staff, t.id);
   } else if (action === 'handback') {
+    if (t.stage === 'closed') return threadView(t, { forStaff: true });
     const d = deptOf(t.role, dept) || deptOf(t.role, t.dept) || DEPTS[t.role][0];
     t = setThread(t, { stage: 'dept', dept: d.key, assignee: d.emp, fails: 0, unread_staff: 0 });
     sys(t, `↪️ رجّع المدير محادثتك إلى ${deptLabel(t.role, d.key)} — ${EMP[d.emp].avatar} ${EMP[d.emp].name} معاك.`);

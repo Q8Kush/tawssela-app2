@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { q, tx } from '../db.js';
 import { notify, publish } from './events.js';
-import { openThread, addMsg, say, sys, setThread, reload, alertManagers } from './appchat.js';
+import { openThread, addMsg, say, sys, setThread, reload, alertManagers, archiveThread, reopenThread } from './appchat.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
 
 const COUPON_PCT = 10;
@@ -231,6 +231,14 @@ export function managerAction(staff, caseId, action) {
   let c = get(caseId);
   if (!c) return null;
   const k = K(c);
+  if (action === 'reopen') {
+    if (!['resolved', 'closed'].includes(c.status)) return caseView(c);
+    c = upd(c, { status: 'awaiting_manager', resolved_at: null, outcome: null, joint: 0 }, { who: 'manager', what: 'reopened' });
+    for (const col of ['customer_thread_id', 'store_thread_id']) if (c[col]) reopenThread(staff, c[col], `🔓 أعادت الإدارة فتح القضية ${c.code} للمراجعة.`);
+    if (c.complaint_id) q.run("UPDATE complaints SET status = 'investigating', resolved_at = NULL, updated_at = datetime('now') WHERE id = ?", c.complaint_id);
+    officeRecord(c, `المدير أعاد فتح القضية ${c.code}.`);
+    return caseView(get(caseId));
+  }
   if (['resolved', 'closed'].includes(c.status) && action !== 'unjoint') return caseView(c);
   if (action === 'customer_right') {
     if (k.admit === 'remedy') {
@@ -290,6 +298,22 @@ function finish(c, { fault, outcome, status = 'resolved' }) {
   for (const col of ['customer_thread_id', 'store_thread_id']) { const t = c[col] && reload(c[col]); if (t && t.stage === 'manager') setThread(t, { stage: 'dept', unread_staff: 0 }); }
   officeRecord(c, `أقفلت القضية ${c.code}: ${outcome}${c.coupon_code ? ` — كوبون ${COUPON_PCT}٪ للعميل` : ''}.`);
   if (fault) penalize(get(c.id));
+  // once the closing messages of this step are written, both sides' conversations are archived and fresh ones start
+  setImmediate(() => { try { archiveCase(c.id); } catch (e) { console.error('[disputes] archive', e); } });
+}
+/** Archive both sides' conversations of a finished case (unless another open case still lives in one of them). */
+export function archiveCase(caseId) {
+  const c = get(caseId);
+  if (!c || !['resolved', 'closed'].includes(c.status)) return;
+  const k = K(c);
+  for (const [col, side] of [['customer_thread_id', 'complainant'], ['store_thread_id', 'respondent']]) {
+    const t = c[col] && reload(c[col]);
+    if (!t || t.stage === 'closed') continue;
+    const busy = q.get(`SELECT 1 FROM dispute_cases WHERE id != ? AND (customer_thread_id = ? OR store_thread_id = ?) AND status IN (${ACTIVE.map(() => '?').join(',')})`, c.id, t.id, t.id, ...ACTIVE);
+    if (busy) continue;
+    const coupon = side === 'complainant' && c.coupon_code ? `\n🎁 كود الخصم الخاص بيك: ${c.coupon_code} (${COUPON_PCT}٪ — صالح ${COUPON_DAYS} يوم)` : '';
+    archiveThread(t, `✅ أُغلقت القضية ${c.code} (${k.title}) — ${c.outcome || 'تم الإقفال'}.${coupon}`, { rate: side === 'complainant' });
+  }
 }
 /** Proven faults within 30 days for the respondent of this case (store, courier or customer). */
 function faultsOf(c) {
@@ -327,6 +351,11 @@ export function handleChoice(user, choiceId) {
   if (!c) return true;
   const side = sideOf(c, user);
   if (!side) return true;
+  if (['resolved', 'closed'].includes(c.status)) { // an archived case never comes back from the parties' side
+    const t = openThread(user);
+    if (t) sys(t, `القضية ${c.code} مقفولة ومؤرشفة. لو عندك مشكلة جديدة اكتبها هنا وتبدأ قضية جديدة.`);
+    return true;
+  }
   const label = { ...K(c).labels, refund: '💸 نرجّع المبلغ كامل', replace: '🍽️ نجهز بديل / الناقص', done: '✅ تم', accept: '👍 مقتنع', object: '👎 غير مقتنع', ok: '✅ تمام', not: '❌ لا' }[m[2]];
   const echo = () => addMsg(sideThread(c, side), 'user', label || m[2]);
   if (side === 'respondent' && m[1] === 'case' && ['admit', 'explain', 'reject'].includes(m[2])) { echo(); respondentChoice(get(c.id), m[2]); }

@@ -19,10 +19,10 @@ export function registerChat(r) {
       const mine = o && (o.customer_id === user.id || o.courier_id === user.id || q.get('SELECT 1 FROM stores WHERE id = ? AND owner_id = ?', o.store_id, user.id));
       if (!mine) b.orderId = null;
     }
-    const rate = /^rate:([1-5])$/.exec(b.choice || '');
+    const rate = /^rate:([1-5])(?::(\d+))?$/.exec(b.choice || '');
     if (rate) {
-      const last = q.get('SELECT id FROM chat_threads WHERE user_id = ? ORDER BY id DESC LIMIT 1', user.id);
-      if (last) rateThread(user, last.id, Number(rate[1]));
+      const target = rate[2] ? Number(rate[2]) : q.get("SELECT id FROM chat_threads WHERE user_id = ? AND stage = 'closed' ORDER BY closed_at DESC LIMIT 1", user.id)?.id;
+      if (target) rateThread(user, target, Number(rate[1]));
       return { thread: myThread(user) };
     }
     if (!b.text?.trim() && !b.choice) throw bad('اكتب رسالتك');
@@ -41,7 +41,7 @@ export function registerChat(r) {
     return { thread: t, cases: casesForThread(t.id) };
   });
   r.post('/api/admin/disputes/:id/action', requirePerm('orders.intervene'), ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['customer_right', 'store_right', 'joint', 'unjoint', 'close']) }, body);
+    const b = parse({ action: v.oneOf(['customer_right', 'store_right', 'joint', 'unjoint', 'close', 'reopen']) }, body);
     const c = managerAction(user, Number(params.id), b.action);
     if (!c) throw notFound('القضية غير موجودة');
     audit(user, `dispute.${b.action}`, 'dispute_case', c.id, { code: c.code });
@@ -49,13 +49,14 @@ export function registerChat(r) {
   });
   r.post('/api/admin/chats/:id/reply', staffPerm, ({ user, params, body }) => {
     const b = parse({ text: v.str({ min: 1, max: 2000 }) }, body);
+    if (q.get("SELECT 1 FROM chat_threads WHERE id = ? AND stage = 'closed'", Number(params.id))) throw bad('المحادثة مؤرشفة — اضغط «إعادة فتح المحادثة» أولاً');
     const t = staffReply(user, Number(params.id), b.text);
     if (!t) throw notFound('المحادثة غير موجودة');
     audit(user, 'chat.reply', 'chat_thread', t.id, { code: t.code });
     return { thread: t };
   });
   r.post('/api/admin/chats/:id/action', staffPerm, ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['close', 'handback']), dept: v.str({ max: 30, optional: true }) }, body);
+    const b = parse({ action: v.oneOf(['close', 'handback', 'reopen']), dept: v.str({ max: 30, optional: true }) }, body);
     const t = staffAction(user, Number(params.id), b.action, b.dept || '');
     if (!t) throw notFound('المحادثة غير موجودة');
     audit(user, `chat.${b.action}`, 'chat_thread', t.id, { code: t.code, dept: b.dept || null });

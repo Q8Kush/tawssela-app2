@@ -729,7 +729,7 @@ async function pageChats({ query }) {
   const stage = query.stage || 'manager', role = query.role || '';
   const load = async () => {
     const d = await api.get(`/api/admin/chats?${qs({ stage, role })}`);
-    mount(c, html`<div class="tabs">${[['manager', '🧑🏾‍💼 تحتاج المدير'], ['dept', 'لدى الأقسام'], ['reception', 'الاستقبال'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/chats?${qs({ stage: k, role })}" class="${stage === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+    mount(c, html`<div class="tabs">${[['manager', '🧑🏾‍💼 تحتاج المدير'], ['dept', 'لدى الأقسام'], ['reception', 'الاستقبال'], ['closed', '🗄️ الأرشيف'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/chats?${qs({ stage: k, role })}" class="${stage === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
       <div class="row wrap" style="margin:.6rem 0">${[['', 'الكل'], ['customer', '👤 العملاء'], ['merchant', '🏪 المتاجر'], ['courier', '🛵 المناديب']].map(([k, t]) => html`<a class="chip ${role === k ? 'active' : ''}" href="#/chats?${qs({ stage, role: k })}">${t}</a>`)}</div>
       <div class="alert info small">💬 كل محادثة تبدأ مع سارة (الاستقبال)، وتتحول تلقائياً للقسم المختص ويرد الموظف الإلكتروني فوراً. ما يحتاج قرار إداري (مبالغ، تعويض، إجراء على حساب) أو ما استطاع الموظف حله يظهر هنا في «تحتاج المدير» — رد مباشرة من المحادثة.</div>
       ${d.threads.length ? html`<div class="col" style="gap:.5rem">${d.threads.map((t) => html`<a class="card flat row" href="#/chats/${t.id}" style="text-decoration:none;color:inherit;gap:.7rem">
@@ -760,6 +760,7 @@ async function pageChatThread({ params }) {
     ${k.remedyAr ? html`<div class="small" style="margin-top:.3rem"><b>الحل:</b> ${k.remedyAr}${k.remedyRef ? html` — رقم التحويل <span class="num">${k.remedyRef}</span>` : ''}</div>` : ''}
     ${k.coupon ? html`<div class="small green" style="margin-top:.3rem">🎁 كوبون 10٪ للعميل: <b class="num">${k.coupon}</b></div>` : ''}${k.outcome ? html`<div class="small" style="margin-top:.3rem"><b>النتيجة:</b> ${k.outcome}</div>` : ''}
     <details style="margin-top:.4rem"><summary class="small muted">سجل القضية (${k.log.length})</summary>${k.log.map((l) => html`<div class="tiny" style="padding:.15rem 0">${fmtDateTime(l.at)} — <b>${WHO[l.who] || l.who}</b> ${WHAT[l.what] || l.what}${l.text ? `: ${l.text}` : ''}</div>`)}</details>
+    ${['resolved', 'closed'].includes(k.status) && can('orders.intervene') ? html`<div class="row wrap" style="margin-top:.6rem"><span class="tiny muted grow">🗄️ القضية مقفلة ومؤرشفة لدى كل الأطراف.</span><button class="btn btn-sm btn-outline" data-act="case" data-a="reopen" data-id="${k.id}">🔓 إعادة فتح القضية</button></div>` : ''}
     ${!['resolved', 'closed'].includes(k.status) && can('orders.intervene') ? html`<div class="row wrap" style="margin-top:.6rem;gap:.4rem">
       <button class="btn btn-sm btn-primary" data-act="case" data-a="customer_right" data-id="${k.id}">✅ ${k.complainant.roleAr} على حق${k.remedyMode === 'remedy' ? ' — ألزم المتجر بالتعويض' : ' — سجّل المخالفة'}</button>
       <button class="btn btn-sm btn-outline" data-act="case" data-a="store_right" data-id="${k.id}">${k.respondent.roleAr} على حق — أقفل</button>
@@ -783,8 +784,10 @@ async function pageChatThread({ params }) {
       ${cases.map(casePanel)}
       <div class="chat" style="--chat-offset:330px"><div class="chat-list" id="cr-list">${t.messages.map(bubble)}</div>
         ${t.stage !== 'closed' ? html`<form class="chat-compose" id="cr-form"><textarea id="cr-text" rows="2" maxlength="2000" placeholder="اكتب ردك كمدير — يصل للشخص فوراً داخل المحادثة ومع إشعار…" required></textarea><button class="btn btn-primary chat-send" aria-label="إرسال">➤</button></form>` : ''}</div>
+      ${t.stage === 'closed' ? html`<div class="alert info small" style="margin-top:.7rem">🗄️ هذه المحادثة مؤرشفة — لا تظهر للطرف الآخر، وأي رسالة جديدة منه تبدأ محادثة جديدة. الإدارة فقط تستطيع إعادة فتحها.
+        <div style="margin-top:.5rem"><button class="btn btn-sm btn-outline" data-act="reopen">🔓 إعادة فتح المحادثة</button></div></div>` : ''}
       ${t.stage !== 'closed' ? html`<div class="row wrap" style="margin-top:.7rem;gap:.5rem"><select class="input" id="cr-dept" style="max-width:260px">${t.depts.map((d) => html`<option value="${d.key}" ${d.key === t.dept ? 'selected' : ''}>${d.label} — ${d.emp}</option>`)}</select>
-        <button class="btn btn-outline btn-sm" data-act="handback">↪️ إرجاع للموظف الإلكتروني</button><span class="grow"></span><button class="btn btn-danger btn-sm" data-act="close">✅ إغلاق المحادثة</button></div>` : ''}`);
+        <button class="btn btn-outline btn-sm" data-act="handback">↪️ إرجاع للموظف الإلكتروني</button><span class="grow"></span><button class="btn btn-danger btn-sm" data-act="close">🗄️ إغلاق وأرشفة</button></div>` : ''}`);
     const list = $('#cr-list', c); list.scrollTop = list.scrollHeight;
     if (keepDraft && $('#cr-text', c)) $('#cr-text', c).value = keepDraft;
     $('#cr-form', c)?.addEventListener('submit', async (e) => {
@@ -799,12 +802,13 @@ async function pageChatThread({ params }) {
   bind(c, {
     case: async (el) => {
       const a = el.dataset.a;
-      const msg = { customer_right: 'سيُحكم لصالح صاحب الشكوى وتُحسب المخالفة على الطرف الآخر.', store_right: 'ستُقفل القضية لصالح الطرف الآخر ويُبلَّغ صاحب الشكوى.', joint: 'ستصل رسائل العميل والمتجر لبعض مباشرة (بدون أرقام)، وأنت تتابع.', unjoint: 'سيتوقف تبادل الرسائل المباشر.', close: 'ستُقفل القضية بدون قرار.' }[a];
+      const msg = { reopen: 'ستعود القضية ومحادثاتها مفتوحة عند المدير، ويُبلَّغ الطرفان.', customer_right: 'سيُحكم لصالح صاحب الشكوى وتُحسب المخالفة على الطرف الآخر.', store_right: 'ستُقفل القضية لصالح الطرف الآخر ويُبلَّغ صاحب الشكوى.', joint: 'ستصل رسائل العميل والمتجر لبعض مباشرة (بدون أرقام)، وأنت تتابع.', unjoint: 'سيتوقف تبادل الرسائل المباشر.', close: 'ستُقفل القضية بدون قرار.' }[a];
       if (!(await confirmDialog({ title: el.textContent.trim(), message: msg, confirmText: 'تأكيد' }))) return;
       try { await api.post(`/api/admin/disputes/${el.dataset.id}/action`, { action: a }); lastKey = ''; await load(); toast('تم', 'success'); } catch (e) { errorToast(e); }
     },
+    reopen: async () => { try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'reopen' }); lastKey = ''; await load(); toast('أُعيد فتح المحادثة — ردك يصل للطرف مباشرة', 'success'); void r; } catch (e) { errorToast(e); } },
     handback: async () => { try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'handback', dept: $('#cr-dept', c).value }); lastKey = ''; draw(r.thread); toast('رجعت المحادثة للموظف المختص', 'success'); } catch (e) { errorToast(e); } },
-    close: async () => { if (!(await confirmDialog({ title: 'إغلاق المحادثة', message: 'سيتم إغلاق المحادثة وإبلاغ الشخص. أي رسالة جديدة منه تبدأ محادثة جديدة.', confirmText: 'إغلاق' }))) return; try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'close' }); lastKey = ''; draw(r.thread); } catch (e) { errorToast(e); } },
+    close: async () => { if (!(await confirmDialog({ title: 'إغلاق المحادثة', message: 'ستُغلق المحادثة وتُؤرشف، ويبدأ الشخص محادثة جديدة فوراً. لا يستطيع العودة إليها — أنت فقط تستطيع إعادة فتحها.', confirmText: 'إغلاق وأرشفة' }))) return; try { const r = await api.post(`/api/admin/chats/${id}/action`, { action: 'close' }); lastKey = ''; draw(r.thread); } catch (e) { errorToast(e); } },
   });
   const off = api.on((ev, d) => { if (ev === 'chat' && (d.threadId === id || (d.caseId && cases.some((k) => k.id === d.caseId)))) load(); });
   routeCtl.signal.addEventListener('abort', off);
