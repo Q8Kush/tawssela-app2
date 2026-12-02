@@ -14,6 +14,7 @@ import { findReset, resetPublicInfo, recordResetDone, RESET_POLICY } from '../li
 import { regFeeConfig, priceRegistration, applyRegistrationFee } from '../lib/regfee.js';
 import { assertRefUnused } from '../lib/ads.js';
 import { sendText, toWhatsAppNumber, businessNumber, waConfigured } from '../lib/whatsapp.js';
+import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
 
 // The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
 const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff'] };
@@ -250,6 +251,20 @@ export function registerAuth(r) {
     audit(user, 'user.password_changed', 'user', user.id, {});
     const fresh = q.get('SELECT * FROM users WHERE id = ?', user.id);
     return { ok: true, ...(user.session ? {} : { token: signToken(fresh) }) };
+  });
+
+  // ---- «حذف حسابي» (customers, stores, couriers) ----
+  r.get('/api/me/deletion', requireAuth, ({ user }) => ({ blockers: deletionBlockers(user) }));
+  r.post('/api/me/delete', requireAuth, ({ user, body }) => {
+    if (!['customer', 'merchant', 'courier'].includes(user.role)) throw forbidden('هذا الحساب لا يُحذف من هنا');
+    const b = parse({ password: v.str({ min: 1, max: 72, trim: false }), confirm: v.str({ max: 20 }) }, body);
+    limit(`acctdel:${user.id}`, 5, 15 * 60e3);
+    if (b.confirm.trim() !== 'حذف') throw bad('اكتب كلمة «حذف» للتأكيد');
+    const row = q.get('SELECT password_hash FROM users WHERE id = ?', user.id);
+    if (!verifyPassword(b.password, row.password_hash)) throw bad('كلمة المرور غير صحيحة');
+    const blockers = deletionBlockers(user);
+    if (blockers.length) throw new HttpError(409, blockers.join(' '));
+    return deleteAccount(user);
   });
 
   r.get('/api/notifications', requireAuth, ({ user }) => ({

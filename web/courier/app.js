@@ -6,7 +6,7 @@ import { createApi } from '/shared/api.js';
 import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
-import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus } from '/shared/account.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus, deleteAccountDialog } from '/shared/account.js';
 
 const api = createApi('courier');
 trackVisits('courier', api);
@@ -194,9 +194,10 @@ async function pageAccount() {
     <div class="section"><h3>سجل الورديات</h3>${shifts.length ? shifts.slice(0, 15).map((x) => html`<div class="sum-row small"><span>${fmtDateTime(x.started_at)} ${x.ended_at ? html`← ${fmtDateTime(x.ended_at)}` : html`<span class="badge green">مفتوحة</span>`}</span><span><span class="num">${x.deliveries}</span> · ${money(x.earnings)}</span></div>`) : html`<p class="muted small">لا توجد ورديات</p>`}</div>
     <a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>المهام، الأرباح، التسويات، أو أي مشكلة</small></div><span class="go">ابدأ ←</span></a>
     <button class="btn btn-outline btn-block" style="margin-top:1rem" data-act="pw">🔑 تغيير كلمة المرور</button>
-    <button class="btn btn-danger btn-block" style="margin-top:.6rem" data-act="logout">تسجيل الخروج</button>`);
+    <button class="btn btn-danger btn-block" style="margin-top:.6rem" data-act="logout">تسجيل الخروج</button>
+    <button class="btn btn-ghost btn-block small muted" style="margin-top:.5rem" data-act="delacct">حذف حسابي</button>`);
   wirePushToggle(view, api, 'courier');
-  bind({ pw: () => changePasswordDialog(api), logout: async () => { try { if (st.me.shift) await api.post('/api/courier/shift/close'); } catch (e) { errorToast(e); return; } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
+  bind({ delacct: async () => { stopTracking(); if (await deleteAccountDialog(api, { roleWord: 'حسابك كمندوب' })) location.hash = '#/login'; }, pw: () => changePasswordDialog(api), logout: async () => { try { if (st.me.shift) await api.post('/api/courier/shift/close'); } catch (e) { errorToast(e); return; } stopTracking(); api.setSession(null); location.hash = '#/login'; } });
 }
 
 // ---------------- Support chat with the team (open to pending couriers too) ----------------
@@ -219,8 +220,9 @@ function pageStatus() {
     suspended: html`<div class="empty"><div class="big">⛔</div><h3>حسابك موقوف مؤقتاً</h3><p class="small muted">${p.rejection_reason || ''}</p><p class="small">تواصل مع الدعم: <span class="num">${st.meta.support}</span></p></div>`,
     rejected: html`<div class="alert danger" style="margin-top:1rem">✕ تم رفض الطلب: <b>${p.rejection_reason}</b></div><h3 style="margin:1rem 0 .6rem">أعد رفع المستندات</h3>${docsForm(p)}`,
   }[p.approval_status];
-  mount(view, html`${msg}<a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار عن طلبك أو المستندات</small></div><span class="go">ابدأ ←</span></a><button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>`);
-  bind({ logout: () => { api.setSession(null); location.hash = '#/login'; } });
+  mount(view, html`${msg}<a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار عن طلبك أو المستندات</small></div><span class="go">ابدأ ←</span></a><button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>
+    <button class="btn btn-ghost btn-block small muted" style="margin-top:.4rem" data-act="delacct">حذف حسابي</button>`);
+  bind({ logout: () => { api.setSession(null); location.hash = '#/login'; }, delacct: async () => { if (await deleteAccountDialog(api, { roleWord: 'حسابك كمندوب' })) location.hash = '#/login'; } });
   if (p.approval_status === 'rejected') wireDocs(async (b) => { await api.post('/api/courier/resubmit', b); toast('تم إرسال المستندات', 'success'); await refreshMe(); pageStatus(); });
 }
 

@@ -6,7 +6,7 @@ import { createApi } from '/shared/api.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
-import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, deleteAccountDialog } from '/shared/account.js';
 
 const api = createApi('merchant');
 trackVisits('merchant', api);
@@ -26,7 +26,8 @@ function shell(active, content, title) {
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}${k === 'support' ? html`<span class="cnt hidden" id="chat-count"></span>` : ''}</a>`)}
       <div class="me-box">${logo(s.logo)}<style>.me-box .logo{width:36px;height:36px;border-radius:10px;margin-bottom:.4rem}</style><b style="color:#fff">${s.name}</b><div>${VERTICAL_AR[s.vertical]} · ${st.city?.name_ar || ''}</div>
         <button class="btn btn-sm btn-dark" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08)" data-act="pw">🔑 تغيير كلمة المرور</button>
-        <button class="btn btn-sm btn-dark" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button></div>
+        <button class="btn btn-sm btn-dark" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08)" data-act="logout">تسجيل الخروج</button>
+        <button class="btn btn-sm btn-dark" style="margin-top:.4rem;width:100%;background:none;opacity:.6;font-size:.75rem" data-act="delacct">حذف حسابي</button></div>
     </aside>
     <div class="main">
       <div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><h1 class="grow">${title}</h1>
@@ -38,6 +39,7 @@ function shell(active, content, title) {
   bindActions(root, {
     logout: () => { api.setSession(null); st.store = null; location.hash = '#/login'; },
     pw: () => changePasswordDialog(api),
+    delacct: async () => { if (await deleteAccountDialog(api, { roleWord: 'متجرك' })) { st.store = null; location.hash = '#/login'; } },
     menu: () => $('#shell').classList.toggle('open'),
     sound: () => { st.soundOn = !st.soundOn; localStorage.setItem('tw_m_sound', st.soundOn ? '1' : '0'); if (st.soundOn) beep(1); router.run(); },
     opstatus: async (el) => {

@@ -4,23 +4,40 @@
 import { html, modal, toast, esc } from './ui.js';
 
 const ML_VER = '5.24.0';
-const ML_JS = `https://unpkg.com/maplibre-gl@${ML_VER}/dist/maplibre-gl.js`;
-const ML_CSS = `https://unpkg.com/maplibre-gl@${ML_VER}/dist/maplibre-gl.css`;
-const RTL_PLUGIN = 'https://unpkg.com/@mapbox/mapbox-gl-rtl-text@0.3.0/dist/mapbox-gl-rtl-text.js';
+// Our own copies first (installed at build time), the public CDN only as a fallback.
+const ML = [
+  { js: '/vendor/maplibre-gl.js', css: '/vendor/maplibre-gl.css', rtl: '/vendor/mapbox-gl-rtl-text.js' },
+  { js: `https://unpkg.com/maplibre-gl@${ML_VER}/dist/maplibre-gl.js`, css: `https://unpkg.com/maplibre-gl@${ML_VER}/dist/maplibre-gl.css`, rtl: 'https://unpkg.com/@mapbox/mapbox-gl-rtl-text@0.3.0/dist/mapbox-gl-rtl-text.js' },
+];
+const LF = [
+  { js: '/vendor/leaflet/leaflet.js', css: '/vendor/leaflet/leaflet.css' },
+  { js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css' },
+];
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const KHARTOUM = [32.5599, 15.5007];
 
 // ---------------- loaders ----------------
 function loadScript(src, css) {
   return new Promise((resolve) => {
-    if (css && !document.querySelector(`link[href="${css}"]`)) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = css; document.head.appendChild(l); }
     const s = document.createElement('script');
     s.src = src;
-    const timer = setTimeout(() => resolve(false), 10000);
-    s.onload = () => { clearTimeout(timer); resolve(true); };
-    s.onerror = () => { clearTimeout(timer); resolve(false); };
+    const timer = setTimeout(() => { s.remove(); resolve(false); }, 12000);
+    s.onload = () => {
+      clearTimeout(timer);
+      if (css && !document.querySelector(`link[href="${css}"]`)) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = css; document.head.appendChild(l); }
+      resolve(true);
+    };
+    s.onerror = () => { clearTimeout(timer); s.remove(); resolve(false); };
     document.head.appendChild(s);
   });
+}
+/** Try each source in order until one loads and defines the global. */
+async function loadFirst(sources, globalName) {
+  for (const src of sources) {
+    if (window[globalName]) return src;
+    if ((await loadScript(src.js, src.css)) && window[globalName]) return src;
+  }
+  return window[globalName] ? sources[0] : null;
 }
 function webglOk() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
@@ -29,9 +46,9 @@ let mlLoading = null;
 export function loadMapLibre() {
   if (window.maplibregl) return Promise.resolve(window.maplibregl);
   if (!webglOk()) return Promise.resolve(null);
-  mlLoading ||= loadScript(ML_JS, ML_CSS).then((ok) => {
-    const ml = ok ? window.maplibregl : null;
-    if (ml) { try { ml.setRTLTextPlugin(RTL_PLUGIN, true); } catch { /* already set */ } } // Arabic shaping
+  mlLoading ||= loadFirst(ML, 'maplibregl').then((src) => {
+    const ml = src ? window.maplibregl : null;
+    if (ml) { try { ml.setRTLTextPlugin(src.rtl, true)?.catch?.(() => {}); } catch { /* already set */ } } // Arabic shaping
     return ml;
   });
   return mlLoading;
@@ -39,7 +56,7 @@ export function loadMapLibre() {
 let lfLoading = null;
 export function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
-  lfLoading ||= loadScript('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css').then((ok) => (ok ? window.L : null));
+  lfLoading ||= loadFirst(LF, 'L').then((src) => (src ? window.L : null));
   return lfLoading;
 }
 

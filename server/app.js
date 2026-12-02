@@ -94,10 +94,11 @@ export function createServer({ quiet = false } = {}) {
         for (const h of m.handlers) result = await h(ctx);
         if (!res.headersSent) sendJson(res, 200, result ?? { ok: true });
       } else if (url.pathname.startsWith('/uploads/')) {
-        if (!serveStatic(res, config.publicUploads, url.pathname.slice('/uploads/'.length))) throw new HttpError(404, 'Not found');
+        if (!serveStatic(res, config.publicUploads, url.pathname.slice('/uploads/'.length), { req })) throw new HttpError(404, 'Not found');
       } else {
         const rel = decodeURIComponent(url.pathname);
-        if (!serveStatic(res, WEB, rel === '/' ? 'index.html' : rel)) {
+        if (!serveStatic(res, WEB, rel === '/' ? 'index.html' : rel, { req })) {
+          if (/\.(js|mjs|css|map|json|png|jpe?g|webp|svg|ico|woff2?)$/i.test(rel)) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return; }
           res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>404</title><body style="font-family:sans-serif;text-align:center;padding:4rem">الصفحة غير موجودة — <a href="/">العودة للرئيسية</a></body></html>');
         }

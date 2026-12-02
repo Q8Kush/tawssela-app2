@@ -1,5 +1,6 @@
 // Tiny HTTP framework: router with params, JSON bodies, typed errors, static files.
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 
 export class HttpError extends Error {
@@ -95,21 +96,52 @@ export const CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-/** Serve a file from root; returns false if not found. Prevents path traversal. */
-export function serveStatic(res, root, rel, { spaFallback } = {}) {
+// Text files are compressed once per version (brotli, else gzip) and kept in memory; every file carries an ETag so a
+// phone that already has it gets «304 not modified» (a few bytes) instead of the whole file again — this matters a lot
+// on slow, expensive mobile data.
+const COMPRESSIBLE = /\.(js|mjs|css|html|json|svg|webmanifest|txt|map)$/i;
+const zcache = new Map(); // file -> { key, br, gz }
+function compressed(file, st, enc) {
+  const key = `${st.size}:${st.mtimeMs}`;
+  let c = zcache.get(file);
+  if (!c || c.key !== key) {
+    const raw = fs.readFileSync(file);
+    c = { key,
+      br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: raw.length > 300e3 ? 7 : 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }),
+      gz: zlib.gzipSync(raw, { level: 9 }) };
+    zcache.set(file, c);
+  }
+  return enc === 'br' ? c.br : c.gz;
+}
+const cacheFor = (rel) => (/^\/?(vendor|icons)\//.test(rel) ? 'public, max-age=604800' : 'no-cache');
+
+/** Serve a file from root; returns false if not found. Prevents path traversal. Pass `req` for ETag + compression. */
+export function serveStatic(res, root, rel, { spaFallback, req } = {}) {
   const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
   let file = path.join(root, safe);
   if (!file.startsWith(root)) return false;
   try {
     let st = fs.statSync(file);
     if (st.isDirectory()) { file = path.join(file, 'index.html'); st = fs.statSync(file); }
-    const headers = { 'Content-Type': mimeFor(file), 'Content-Length': st.size, 'Cache-Control': 'no-cache' };
+    const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const headers = { 'Content-Type': mimeFor(file), 'Cache-Control': cacheFor(safe), ETag: etag };
     if (file.endsWith('.html')) headers['Content-Security-Policy'] = CSP;
-    res.writeHead(200, headers);
-    fs.createReadStream(file).pipe(res);
+    const zippable = COMPRESSIBLE.test(file) && st.size > 1024;
+    if (zippable) headers.Vary = 'Accept-Encoding';
+    if (req && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return true; }
+    const accept = String(req?.headers['accept-encoding'] || '');
+    const enc = zippable ? (/\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null) : null;
+    if (enc) {
+      const body = compressed(file, st, enc === 'br' ? 'br' : 'gz');
+      res.writeHead(200, { ...headers, 'Content-Encoding': enc, 'Content-Length': body.length });
+      res.end(req?.method === 'HEAD' ? undefined : body);
+      return true;
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': st.size });
+    if (req?.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
     return true;
   } catch {
-    if (spaFallback) return serveStatic(res, root, spaFallback);
+    if (spaFallback) return serveStatic(res, root, spaFallback, { req });
     return false;
   }
 }

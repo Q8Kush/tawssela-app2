@@ -6,7 +6,7 @@ import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
-import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
+import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, deleteAccountDialog } from '/shared/account.js';
 
 const api = createApi('customer');
 trackVisits('customer', api);
@@ -784,11 +784,13 @@ async function pageAccount() {
       <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span>←</span></a><hr>
       <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span>←</span></a>
     </div>
-    <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button><div style="height:1rem"></div>`);
+    <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button>
+    <button class="btn btn-ghost btn-block small muted" style="margin-top:.5rem" data-act="delacct">حذف حسابي</button><div style="height:1rem"></div>`);
   wirePushToggle(view, api, 'customer');
   bind(view, {
     pw: () => changePasswordDialog(api),
     logout: () => { api.setSession(null); toast('تم تسجيل الخروج'); location.hash = '#/'; },
+    delacct: async () => { if (await deleteAccountDialog(api)) location.hash = '#/'; },
     add: async () => { if (await addressForm()) pageAccount(); },
     editaddr: async (el) => { if (await addressForm(state.addresses.find((a) => a.id === Number(el.dataset.id)))) pageAccount(); },
     deladdr: async (el) => { if (await confirmDialog({ title: 'حذف العنوان', message: 'هل أنت متأكد؟', danger: true, confirmText: 'حذف' })) { await api.del(`/api/customer/addresses/${el.dataset.id}`).catch(errorToast); pageAccount(); } },

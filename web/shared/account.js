@@ -144,3 +144,45 @@ export async function wirePushToggle(root, api, portal) {
   btn.addEventListener('click', () => busy(btn, async () => { if (btn.dataset.state === 'on') await disablePush(api, portal); else await enablePush(api, portal); }).then(paint));
   await paint();
 }
+
+/**
+ * «حذف حسابي»: shows what still blocks deletion (open orders, balances, cases), otherwise explains what is erased and
+ * what is kept, and asks for the password + the word «حذف». Resolves true when the account was deleted.
+ */
+export async function deleteAccountDialog(api, { roleWord = 'حسابك' } = {}) {
+  let blockers = [];
+  try { ({ blockers } = await api.get('/api/me/deletion')); } catch (e) { toast(e.message || 'تعذر التحقق الآن', 'error'); return false; }
+  if (blockers.length) {
+    modal({ title: 'لا يمكن حذف الحساب الآن', body: html`<p class="small" style="margin-bottom:.6rem">لازم تكتمل هذه الأمور أولاً:</p><ul class="small" style="padding-inline-start:1.1rem;line-height:1.9">${blockers.map((b) => html`<li>${b}</li>`)}</ul>
+      <p class="tiny muted" style="margin-top:.6rem">لو محتاج مساعدة، تواصل معنا من «تواصل مع الموظفين».</p>`, foot: html`<button class="btn btn-primary" data-close>حسناً</button>` });
+    return false;
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal({
+      title: '⚠️ حذف الحساب نهائياً',
+      body: html`<div class="alert danger small" style="margin-bottom:.7rem">هذا الإجراء نهائي ولا يمكن التراجع عنه.</div>
+        <p class="small"><b>سيُحذف:</b> اسمك ورقم هاتفك وبريدك، عناوينك، ${roleWord === 'متجرك' ? 'مستندات المتجر وبيانات الحساب البنكي، وسيُخفى المتجر من التطبيق' : roleWord === 'حسابك كمندوب' ? 'مستنداتك وصورتك وموقعك' : 'الوصفات الطبية وموقعك الدقيق'}، والإشعارات والمحادثات، وستخرج من كل الأجهزة.</p>
+        <p class="small" style="margin-top:.4rem"><b>سيبقى بدون بياناتك الشخصية:</b> سجل الطلبات والمبالغ، لأنه سجل مالي يحتاجه المتجر والمحاسبة.</p>
+        <p class="small" style="margin-top:.4rem">بعد الحذف يمكنك التسجيل من جديد بنفس الرقم كحساب جديد.</p>
+        <form id="daf" style="margin-top:.8rem">
+          <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required autocomplete="current-password"></div>
+          <div class="field"><label>للتأكيد اكتب كلمة: حذف</label><input class="input" name="confirm" required autocomplete="off"></div>
+        </form>`,
+      foot: html`<button class="btn btn-danger" id="da-ok">حذف حسابي نهائياً</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+      onClose: () => { if (!done) resolve(false); },
+    });
+    const f = m.el.querySelector('#daf');
+    m.el.querySelector('#da-ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      if (!f.reportValidity()) return;
+      const b = formData(f);
+      if (String(b.confirm).trim() !== 'حذف') throw new Error('اكتب كلمة «حذف» للتأكيد');
+      await api.post('/api/me/delete', { password: b.password, confirm: b.confirm });
+      done = true;
+      m.el.remove(); document.body.style.overflow = '';
+      api.setSession(null);
+      toast('تم حذف حسابك. نتمنى نشوفك تاني 🌷', 'success');
+      resolve(true);
+    }));
+  });
+}

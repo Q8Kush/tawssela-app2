@@ -1006,6 +1006,7 @@ const MIGRATIONS = [
   ['complaints', 'wa_phone', 'TEXT'],
   ['promo_codes', 'user_id', 'INTEGER'],
   ['dispute_cases', 'kind', "TEXT NOT NULL DEFAULT 'customer_store'"],
+  ['users', 'deleted_at', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
