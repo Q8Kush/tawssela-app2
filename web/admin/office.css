@@ -70,13 +70,13 @@
 .plate b { display: block; font-size: .92rem; color: #1F2128; }
 .plate small { display: block; font-size: .64rem; color: #5C5F66; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawers { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem; }
-.drawer { position: relative; display: flex; flex-direction: column; align-items: center; padding: .4rem .15rem .3rem; border-radius: 6px; background: linear-gradient(180deg, #A47551, #93673F);
+.ofc-drawer { position: relative; display: flex; flex-direction: column; align-items: center; padding: .4rem .15rem .3rem; border-radius: 6px; background: linear-gradient(180deg, #A47551, #93673F);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 2px 0 rgba(0,0,0,.25); color: #FFF4E0; transition: transform .2s, box-shadow .2s; }
-.drawer .knob { width: 16px; height: 4px; border-radius: 3px; background: #E9C46A; box-shadow: 0 1px 0 #8D6E2F; margin-bottom: .2rem; }
-.drawer .lbl { font-size: .58rem; opacity: .9; white-space: nowrap; }
-.drawer b { font-size: .95rem; line-height: 1.1; }
-.desk:hover .drawer:nth-child(1) { transform: translateY(3px); box-shadow: 0 6px 8px rgba(0,0,0,.35); }
-.desk:hover .drawer:nth-child(2) { transform: translateY(2px); transition-delay: .05s; }
+.ofc-drawer .knob { width: 16px; height: 4px; border-radius: 3px; background: #E9C46A; box-shadow: 0 1px 0 #8D6E2F; margin-bottom: .2rem; }
+.ofc-drawer .lbl { font-size: .58rem; opacity: .9; white-space: nowrap; }
+.ofc-drawer b { font-size: .95rem; line-height: 1.1; }
+.desk:hover .ofc-drawer:nth-child(1) { transform: translateY(3px); box-shadow: 0 6px 8px rgba(0,0,0,.35); }
+.desk:hover .ofc-drawer:nth-child(2) { transform: translateY(2px); transition-delay: .05s; }
 
 .lamp { position: absolute; top: 2.9rem; inset-inline-start: 3%; width: 10px; height: 10px; border-radius: 50%; background: #2F9E44; box-shadow: 0 0 0 3px rgba(47,158,68,.25); z-index: 3; }
 .tag { position: absolute; bottom: -.7rem; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: .3rem; background: #fff; border-radius: 999px; padding: .1rem .6rem;
@@ -106,7 +106,7 @@
 .desk.exec .scene { height: 112px; }
 .desk.exec .desk-top { background: linear-gradient(180deg, #5C3B22, #44291A); box-shadow: 0 2px 0 #2E1B10; }
 .desk.exec .desk-front { background: linear-gradient(180deg, #5C3B22, #3D2516); border-top: 3px solid #E9C46A; }
-.desk.exec .drawer { background: linear-gradient(180deg, #6E4A2E, #573722); }
+.desk.exec .ofc-drawer { background: linear-gradient(180deg, #6E4A2E, #573722); }
 .desk.exec .plate { border-top-color: #E9C46A; }
 .desk.exec .plate b::before { content: '👑 '; }
 .desk.exec .chair { width: 84px; height: 86px; background: linear-gradient(180deg, #7A1F1F, #4A1212); }
@@ -143,6 +143,6 @@
   .monitor { width: 46px; } .monitor .screen { height: 32px; }
   .person { width: 64px; } .person .head { width: 42px; height: 42px; font-size: 1.5rem; bottom: 28px; } .person .torso { width: 52px; height: 34px; }
   .chair { width: 58px; height: 62px; }
-  .drawer .lbl { font-size: .52rem; } .drawer b { font-size: .85rem; }
+  .ofc-drawer .lbl { font-size: .52rem; } .ofc-drawer b { font-size: .85rem; }
 }
 @media (prefers-reduced-motion: reduce) { .office *, .office *::before, .office *::after { animation: none !important; transition: none !important; } }

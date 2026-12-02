@@ -124,7 +124,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 .modal-head h3 { color: #fff; }
 .modal-head .icon-btn { background: rgba(255,255,255,.1); color: #fff; }
 .modal-body { padding: 1.15rem; overflow-y: auto; }
-.modal-foot { padding: .85rem 1.15rem; border-top: 1px solid var(--gray-100); display: flex; gap: .5rem; justify-content: flex-start; background: #fff; }
+.modal-foot { padding: .85rem 1.15rem; border-top: 1px solid var(--gray-100); display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; justify-content: flex-start; background: #fff; }
 .overlay.sheet { align-items: flex-end; }
 .sheet-panel { background: #fff; width: 100%; max-width: 640px; margin: 0 auto; border-radius: 24px 24px 0 0; max-height: calc(92vh - var(--safe-top)); max-height: calc(92dvh - var(--safe-top)); display: flex; flex-direction: column; animation: up .25s ease; overflow: hidden; padding-bottom: var(--safe-bottom); }
 @keyframes up { from { transform: translateY(40px); opacity: .4; } }

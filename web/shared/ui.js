@@ -124,7 +124,11 @@ function overlay(kind, { title = '', body = '', foot = '', wide = false, onClose
       onClose?.();
     },
     setBody(tpl) { api.body.innerHTML = String(tpl); },
-    setFoot(tpl) { const f = o.querySelector('.modal-foot'); if (f) f.innerHTML = String(tpl); },
+    setFoot(tpl) {
+      let f = o.querySelector('.modal-foot');
+      if (!f) { f = document.createElement('div'); f.className = 'modal-foot'; api.body.after(f); } // panels opened without a footer still get their action buttons
+      f.innerHTML = String(tpl);
+    },
   };
   o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-close]')) api.close(); });
   stack.push(api);

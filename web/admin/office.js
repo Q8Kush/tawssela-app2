@@ -30,9 +30,9 @@ function desk(e, exec = false) {
     <div class="desk-front">
       <div class="plate"><b>${e.name}</b><small>${e.title}</small></div>
       <div class="drawers">
-        <div class="drawer"><span class="knob"></span><span class="lbl">أنجز اليوم</span><b class="num" data-f="today">${e.today ?? 0}</b></div>
-        <div class="drawer"><span class="knob"></span><span class="lbl">معلّقة</span><b class="num" data-f="pending">${e.pending ?? 0}</b></div>
-        <div class="drawer"><span class="knob"></span><span class="lbl">الأدوات</span><b class="num" data-f="tools">${e.tools.length}</b></div>
+        <div class="ofc-drawer"><span class="knob"></span><span class="lbl">أنجز اليوم</span><b class="num" data-f="today">${e.today ?? 0}</b></div>
+        <div class="ofc-drawer"><span class="knob"></span><span class="lbl">معلّقة</span><b class="num" data-f="pending">${e.pending ?? 0}</b></div>
+        <div class="ofc-drawer"><span class="knob"></span><span class="lbl">الأدوات</span><b class="num" data-f="tools">${e.tools.length}</b></div>
       </div>
     </div>
     <div class="lamp" aria-hidden="true"></div>
