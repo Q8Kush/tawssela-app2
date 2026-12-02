@@ -50,12 +50,12 @@ export async function enforcePasswordChange(api) {
 export async function forgotPasswordDialog(supportPhone, who = 'الدعم الفني') {
   let help = { whatsapp: '', text: 'نسيت كلمة المرور' };
   try { const r = await fetch('/api/auth/password-help'); if (r.ok) help = await r.json(); } catch { /* offline: show support only */ }
-  const sup = html`<div class="card flat row between" style="margin-top:.8rem"><span>☎️ رقم الدعم</span><b class="num" style="font-size:1.05rem">${supportPhone}</b></div>`;
+  const sup = supportPhone ? html`<div class="card flat row between" style="margin-top:.8rem"><span>☎️ رقم الدعم</span><b class="num" style="font-size:1.05rem">${supportPhone}</b></div>` : '';
   if (!help.whatsapp) {
     modal({
       title: 'نسيت كلمة المرور؟',
       body: html`<p style="margin-bottom:.4rem">تواصل مع ${who} وسيتم تعيين كلمة مرور مؤقتة لحسابك بعد التحقق من هويتك.</p>${sup}`,
-      foot: html`<a class="btn btn-primary" href="tel:${supportPhone}">اتصال</a><button class="btn btn-ghost" data-close>إغلاق</button>`,
+      foot: html`${supportPhone ? html`<a class="btn btn-primary" href="tel:${supportPhone}">اتصال</a>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`,
     });
     return;
   }

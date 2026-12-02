@@ -1232,7 +1232,7 @@ async function pageSettings() {
   mount(c, html`<form id="sf" class="card" style="max-width:640px">
     <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}><span class="hint">النموذج المعتمد: 0 — لا رسوم خدمة على العميل. ربح توصيلة من 60% من رسوم التوصيل.</span></div>
     <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
-    <div class="field"><label>رقم الدعم الفني (يظهر في "نسيت كلمة المرور")</label><input class="input" name="support_phone" dir="ltr" value="${s.support_phone}" ${dis}></div>
+    <div class="field"><label>رقم هاتف الدعم (اختياري)</label><input class="input" name="support_phone" dir="ltr" inputmode="tel" placeholder="مثال: 0912xxxxxx" value="${s.support_phone}" ${dis}><span class="hint">الدعم الأساسي هو «تواصل مع الموظفين» وواتساب توصيلة. إذا كتبت رقماً هنا يظهر للعملاء زر اتصال إضافي؛ اتركه فارغاً لإخفائه.</span></div>
     <div class="field"><label>مهلة قبول الطلب من المتجر (دقيقة) — بعدها يُلغى تلقائياً</label><input class="input" type="number" min="0" max="120" name="merchant_accept_timeout_min" data-type="number" value="${s.merchant_accept_timeout_min}" ${dis}><span class="hint">0 = بدون إلغاء تلقائي</span></div>
     <hr><h4 style="margin-bottom:.6rem">نظام المناديب</h4>
     <div class="field"><label>مهلة رد المندوب على عرض التوصيل (ثانية)</label><input class="input" type="number" min="15" max="600" name="offer_timeout_sec" data-type="number" value="${s.offer_timeout_sec}" ${dis}></div>

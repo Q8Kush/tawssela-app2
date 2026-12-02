@@ -1,4 +1,5 @@
 // Super Admin Command Center API. Every route is guarded by a granular permission and city scope.
+import { supportPhone } from './public.js';
 import { managerWaiting } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
@@ -590,7 +591,7 @@ export function registerAdmin(r) {
 
   r.get('/api/admin/settings', P('content.view'), () => ({
     settings: {
-      service_fee: getSetting('service_fee', 0), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: getSetting('support_phone', '0912345678'),
+      service_fee: getSetting('service_fee', 0), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: supportPhone(),
       merchant_accept_timeout_min: getSetting('merchant_accept_timeout_min', 8), dispatch_alert_min: getSetting('dispatch_alert_min', 10),
       offer_timeout_sec: getSetting('offer_timeout_sec', 60), gps_max_age_sec: getSetting('gps_max_age_sec', 180), courier_delivery_share_pct: getSetting('courier_delivery_share_pct', 40),
     },
@@ -598,10 +599,12 @@ export function registerAdmin(r) {
   r.put('/api/admin/settings', P('content.manage'), requireFreshAuth, ({ user, body }) => {
     if (user.role !== 'super_admin' && Number(body?.courier_delivery_share_pct) !== Number(getSetting('courier_delivery_share_pct', 40))) throw forbidden('تعديل نسبة المندوب من رسوم التوصيل للمدير العام فقط');
     const b = parse({
-      service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ min: 6, max: 20 }),
+      service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ max: 20, optional: true }),
       merchant_accept_timeout_min: v.int({ min: 0, max: 120 }), dispatch_alert_min: v.int({ min: 0, max: 240 }),
       offer_timeout_sec: v.int({ min: 15, max: 600 }), gps_max_age_sec: v.int({ min: 30, max: 3600 }), courier_delivery_share_pct: v.int({ min: 0, max: 100 }),
     }, body);
+    if (b.support_phone && !/^\+?[0-9 ]{6,20}$/.test(b.support_phone)) throw bad('رقم الدعم غير صحيح — أرقام فقط');
+    b.support_phone = b.support_phone || '';
     for (const [k, val] of Object.entries(b)) setSetting(k, val);
     audit(user, 'settings.updated', 'settings', null, b);
     return { settings: b };

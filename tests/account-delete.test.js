@@ -62,3 +62,14 @@ test('a merchant without obligations: store hidden, bank details and documents e
   assert.equal(s.approval_status, 'suspended');
   assert.equal(s.bank_account_no, '');
 });
+
+test('support phone: the demo placeholder is never shown; a real number shows once the owner sets it', async () => {
+  const { setSetting } = await import('../server/db.js');
+  const { supportPhone } = await import('../server/routes/public.js');
+  setSetting('support_phone', '0912345678');
+  assert.equal(supportPhone(), '', 'placeholder hidden');
+  setSetting('support_phone', '');
+  assert.equal(supportPhone(), '');
+  setSetting('support_phone', '0911223344');
+  assert.equal(supportPhone(), '0911223344');
+});

@@ -647,7 +647,7 @@ async function pageOrder({ params }) {
         ${o.status === 'PLACED' ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>` : ''}
         ${o.status === 'DELIVERED' ? html`<button class="btn btn-outline" data-act="receipt">🧾 الفاتورة</button>` : ''}
         ${['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reorder">🔁 إعادة الطلب</button>` : ''}
-        <a class="btn btn-ghost" href="tel:${state.meta.support}">☎️ الدعم</a>
+        ${state.meta.support ? html`<a class="btn btn-ghost" href="tel:${state.meta.support}">☎️ اتصال بالدعم</a>` : ''}
         ${o.status !== 'PLACED' ? html`<button class="btn btn-ghost" data-act="complain">📝 تقديم شكوى</button>` : ''}
         <a class="btn btn-ghost" href="#/chat?order=${o.id}">💬 محادثة الدعم</a>
       </div>`);
@@ -780,7 +780,9 @@ async function pageAccount() {
       <button class="row between btn-ghost" style="border:0;background:none;padding:0;cursor:pointer" data-act="city"><span>🏙️ المدينة: <b>${city()?.name_ar}</b></span><span>←</span></button><hr>
       <a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr>
       <a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a><hr>
-      <a href="tel:${state.meta.support}" class="row between"><span>☎️ الدعم الفني</span><span class="num small">${state.meta.support}</span></a><hr>
+      <a href="#/chat" class="row between"><span>💬 الدعم الفني (محادثة)</span><span>←</span></a><hr>
+      ${state.meta.whatsapp ? html`<a href="https://wa.me/${state.meta.whatsapp}" target="_blank" rel="noopener" class="row between"><span>🟢 واتساب توصيلة</span><span>←</span></a><hr>` : ''}
+      ${state.meta.support ? html`<a href="tel:${state.meta.support}" class="row between"><span>☎️ اتصال بالدعم</span><span class="num small">${state.meta.support}</span></a><hr>` : ''}
       <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span>←</span></a><hr>
       <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span>←</span></a>
     </div>

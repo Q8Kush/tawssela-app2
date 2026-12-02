@@ -217,7 +217,7 @@ function pageStatus() {
   $('#nav').classList.add('hidden');
   const msg = {
     pending: html`<div class="empty"><div class="big">⏳</div><h3>طلبك قيد المراجعة</h3><p class="small muted" style="margin-top:.4rem">يراجع فريق توصيلة مستنداتك. سنرسل لك إشعاراً فور تفعيل حسابك.</p></div>`,
-    suspended: html`<div class="empty"><div class="big">⛔</div><h3>حسابك موقوف مؤقتاً</h3><p class="small muted">${p.rejection_reason || ''}</p><p class="small">تواصل مع الدعم: <span class="num">${st.meta.support}</span></p></div>`,
+    suspended: html`<div class="empty"><div class="big">⛔</div><h3>حسابك موقوف مؤقتاً</h3><p class="small muted">${p.rejection_reason || ''}</p><p class="small">للاستفسار: <a href="#/support">💬 تواصل مع الموظفين</a>${st.meta.support ? html` أو اتصل <span class="num">${st.meta.support}</span>` : ''}</p></div>`,
     rejected: html`<div class="alert danger" style="margin-top:1rem">✕ تم رفض الطلب: <b>${p.rejection_reason}</b></div><h3 style="margin:1rem 0 .6rem">أعد رفع المستندات</h3>${docsForm(p)}`,
   }[p.approval_status];
   mount(view, html`${msg}<a class="chat-entry" href="#/support"><span style="font-size:1.5rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار عن طلبك أو المستندات</small></div><span class="go">ابدأ ←</span></a><button class="btn btn-ghost btn-block" style="margin-top:1rem" data-act="logout">تسجيل الخروج</button>

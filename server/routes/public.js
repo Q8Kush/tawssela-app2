@@ -35,6 +35,9 @@ function cityOr404(id) {
 }
 const pointFrom = (query) => (query.lat && query.lng ? { lat: Number(query.lat), lng: Number(query.lng) } : null);
 
+/** The support phone shown to people — empty until the owner sets a real one (the demo placeholder is ignored). */
+export const supportPhone = () => { const v = String(getSetting('support_phone', '') || '').trim(); return v === '0912345678' ? '' : v; };
+
 export function registerPublic(r) {
   // Health check for the host: also proves the database answers (a broken disk shows up as unhealthy, not as 200).
   r.get('/api/health', () => { q.get('SELECT 1 AS ok'); return { ok: true, time: new Date().toISOString() }; });
@@ -45,7 +48,7 @@ export function registerPublic(r) {
     serviceFee: getSetting('service_fee', 0),
     demo: getSetting('demo_mode', false),
     currency: 'ج.س',
-    support: getSetting('support_phone', '0912345678'),
+    support: supportPhone(),
     whatsapp: waConfigured() ? businessNumber() : '',
   }));
 
