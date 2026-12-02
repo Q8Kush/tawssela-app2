@@ -21,9 +21,11 @@ export const INTENTS = [
   { key: 'disputes', who: 'omar', ar: 'النزاعات المفتوحة', re: /(نزاع|النزاعات|نزاعات)/, kind: 'omar.open_disputes', refs: () => ({}), fanout: 'complaints' },
   { key: 'complaints', who: 'sarah', ar: 'الشكاوى', re: /(شكاوي|الشكاوي|شكوي|شكاوى|الشكاوى|خدمه العملاء)/, kind: 'sarah.complaints_summary', refs: () => ({}) },
   { key: 'marketing', who: 'lian', ar: 'التسويق والنمو', re: /(تسويق|التسويق|حمله|حملات|نمو|العروض|اكواد الخصم|عملاء جدد)/, kind: 'lian.growth_report', refs: (t) => ({ days: periodDays(t, 30) }) },
+  { key: 'risk', who: 'hind', ar: 'المخاطر والاحتيال', re: /(مخاطر|المخاطر|احتيال|الاحتيال|تلاعب|مريب|مشبوه|نصب)/, kind: 'hind.risk_scan', refs: (t) => ({ days: Math.min(30, periodDays(t, 7)) }) },
+  { key: 'store_perf', who: 'sami', ar: 'أداء المنشآت', re: /((اداء|تقييم|ترتيب|متابعه).{0,15}(المنشات|منشات|المطاعم|المتاجر|الصيدليات|السوبرماركت|الشركاء))|((المطاعم|المتاجر|المنشات).{0,15}(اداء|رفض|بطء|متاخره في التحضير))/, kind: 'sami.performance_report', refs: (t) => ({ days: periodDays(t, 7) }) },
   { key: 'audit', who: 'youssef', ar: 'تدقيق عمليات الموظفين', re: /((تدقيق|سجل|مراجعه).{0,15}(الموظفين|العمليات|التنفيذ))/, kind: 'youssef.audit_period', refs: (t) => ({ hours: periodDays(t, 1) * 24 }) },
 ];
-export const OVERVIEW_KIND = { khalid: 'khalid.performance', noura: 'noura.pending_overview', omar: 'omar.open_disputes', maryam: 'maryam.finance_report', sarah: 'sarah.complaints_summary', youssef: 'youssef.audit_period', lian: 'lian.growth_report' };
+export const OVERVIEW_KIND = { khalid: 'khalid.performance', noura: 'noura.pending_overview', omar: 'omar.open_disputes', maryam: 'maryam.finance_report', sarah: 'sarah.complaints_summary', youssef: 'youssef.audit_period', lian: 'lian.growth_report', hind: 'hind.risk_scan', sami: 'sami.performance_report' };
 const REVIEW_RE = /(يوسف.{0,25}(يراجع|راجع|يدقق|تدقيق))|((راجع|يراجع|دقق).{0,10}(النتائج|النتايج|الشغل))/;
 
 const GREET_RE = /^(\s*(السلام عليكم|سلام|مرحبا|اهلا|اهلين|صباح الخير|مساء الخير|صباحك|مساك|كيفك|كيف الحال|كيف حالك|ازيك|ازيكم|عامل شنو|يا هلا)[\s،,!.]*)+$/;
@@ -58,6 +60,8 @@ export function parseCommand(text, onlyEmployee = null) {
     if (onlyEmployee && it.who !== onlyEmployee) continue;
     if (it.re.test(t)) matched.push({ ...it, args: it.refs(t) });
   }
+  // «أداء المنشآت» is Sami's; it is not a request for onboarding applications unless those are named too.
+  if (matched.some((m) => m.key === 'store_perf') && !/(انضمام|جديد)/.test(t)) matched.splice(0, matched.length, ...matched.filter((m) => m.key !== 'stores'));
   // Explicit mention of an employee narrows to that employee's intents when several matched.
   return { intents: matched, review: !onlyEmployee && REVIEW_RE.test(t) };
 }

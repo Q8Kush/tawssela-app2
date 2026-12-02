@@ -276,6 +276,76 @@ export const TOOLS = {
     },
   },
 
+  'stores.performance': {
+    level: 1, ar: 'أداء المنشآت المعتمدة', shape: { days: v.int({ min: 1, max: 90, optional: true }) },
+    run: ({ days = 14 }) => {
+      const from = daysAgo(days - 1);
+      const rows = q.all(`SELECT s.id, s.name, s.vertical, s.op_status, s.rating_sum, s.rating_count, s.created_at,
+          COUNT(o.id) AS orders, SUM(o.status = 'DELIVERED') AS delivered, SUM(o.status = 'REJECTED') AS rejected,
+          SUM(o.status = 'CANCELLED' AND o.cancelled_by = 'merchant') AS store_cancelled,
+          ROUND(AVG(CASE WHEN o.accepted_at IS NOT NULL THEN (julianday(o.accepted_at) - julianday(o.created_at)) * 1440 END), 1) AS accept_min,
+          ROUND(AVG(CASE WHEN o.ready_at IS NOT NULL AND o.accepted_at IS NOT NULL THEN (julianday(o.ready_at) - julianday(o.accepted_at)) * 1440 END), 1) AS prep_min,
+          COALESCE(SUM(CASE WHEN o.status = 'DELIVERED' THEN o.subtotal END), 0) AS sales
+        FROM stores s LEFT JOIN orders o ON o.store_id = s.id AND date(o.created_at) >= ?
+        WHERE s.approval_status = 'approved' GROUP BY s.id ORDER BY orders DESC LIMIT 200`, from);
+      const lastOrder = Object.fromEntries(q.all('SELECT store_id, MAX(created_at) AS t FROM orders GROUP BY store_id').map((r) => [r.store_id, r.t]));
+      const compl = Object.fromEntries(q.all('SELECT store_id, COUNT(*) AS n FROM complaints WHERE store_id IS NOT NULL AND date(created_at) >= ? GROUP BY store_id', from).map((r) => [r.store_id, r.n]));
+      const faults = Object.fromEntries(q.all("SELECT store_id, COUNT(*) AS n FROM dispute_cases WHERE fault = 1 AND julianday(resolved_at) > julianday('now','-30 days') GROUP BY store_id").map((r) => [r.store_id, r.n]));
+      const stores = rows.map((r) => {
+        const rating = r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null;
+        const declined = (r.rejected || 0) + (r.store_cancelled || 0);
+        const rejectPct = r.orders ? Math.round((declined / r.orders) * 100) : null;
+        const ageDays = Math.floor((Date.now() - Date.parse(String(r.created_at).replace(' ', 'T') + 'Z')) / 864e5);
+        const flags = [];
+        if (r.orders >= 4 && rejectPct >= 25) flags.push({ key: 'high_reject', ar: `نسبة رفض/إلغاء ${rejectPct}%` });
+        if (r.orders >= 3 && r.accept_min > 10) flags.push({ key: 'slow_accept', ar: `قبول الطلب بعد ${r.accept_min} دقيقة في المتوسط` });
+        if (r.orders >= 3 && r.prep_min > 35) flags.push({ key: 'slow_prep', ar: `تحضير ${r.prep_min} دقيقة في المتوسط` });
+        if (rating !== null && r.rating_count >= 3 && rating < 3.5) flags.push({ key: 'low_rating', ar: `تقييم ${rating} من 5` });
+        if ((compl[r.id] || 0) >= 2) flags.push({ key: 'complaints', ar: `${compl[r.id]} شكاوى في الفترة` });
+        if ((faults[r.id] || 0) >= 2) flags.push({ key: 'faults', ar: `${faults[r.id]} أخطاء مثبتة خلال 30 يوم` });
+        if (!r.orders && ageDays >= 14) flags.push({ key: 'inactive', ar: lastOrder[r.id] ? 'بدون طلبات في الفترة' : 'لم يستقبل أي طلب منذ اعتماده' });
+        const score = Math.max(0, 100 - flags.length * 20 - (rejectPct && rejectPct > 10 ? Math.min(20, rejectPct - 10) : 0));
+        return { storeId: r.id, name: r.name, vertical: r.vertical, status: r.op_status, orders: r.orders, delivered: r.delivered || 0, declined, rejectPct,
+          acceptMinutes: r.accept_min, prepMinutes: r.prep_min, rating, ratingCount: r.rating_count, complaints: compl[r.id] || 0, faults: faults[r.id] || 0,
+          sales: r.sales, lastOrderAt: lastOrder[r.id] || null, score, flags };
+      });
+      const top = stores.filter((s) => s.delivered >= 3 && !s.flags.length).sort((a, b) => b.delivered - a.delivered || (b.rating || 0) - (a.rating || 0)).slice(0, 5);
+      return { from, days, stores, flagged: stores.filter((s) => s.flags.length).length, top: top.map((s) => ({ storeId: s.storeId, name: s.name, delivered: s.delivered, rating: s.rating })),
+        thresholds: 'رفض/إلغاء ≥ 25% · قبول > 10 د · تحضير > 35 د · تقييم < 3.5 · شكويان+ · خطآن مثبتان+ · بدون طلبات 14 يوماً' };
+    },
+  },
+  'risk.scan': {
+    level: 1, ar: 'مسح المخاطر والأنماط المريبة', shape: { days: v.int({ min: 1, max: 30, optional: true }) },
+    // Signals only — never a verdict. Personal data is minimised (names + masked phones).
+    run: ({ days = 7 }) => {
+      const from = daysAgo(days - 1);
+      const who = (r) => ({ userId: r.id, name: r.name, phone: maskPhone(r.phone) });
+      const cancels = q.all(`SELECT u.id, u.name, u.phone, COUNT(*) AS n FROM orders o JOIN users u ON u.id = o.customer_id
+        WHERE o.status = 'CANCELLED' AND o.cancelled_by = 'customer' AND date(o.created_at) >= ? GROUP BY o.customer_id HAVING n >= 3 ORDER BY n DESC LIMIT 20`, from).map((r) => ({ ...who(r), count: r.n }));
+      const complainers = q.all(`SELECT u.id, u.name, u.phone, COUNT(*) AS n FROM complaints c JOIN users u ON u.id = c.customer_id
+        WHERE julianday(c.created_at) > julianday('now','-30 days') GROUP BY c.customer_id HAVING n >= 3 ORDER BY n DESC LIMIT 20`).map((r) => ({ ...who(r), count: r.n }));
+      const coupons = q.all(`SELECT u.id, u.name, u.phone, COUNT(*) AS n FROM dispute_cases d JOIN users u ON u.id = d.customer_id
+        WHERE d.coupon_code IS NOT NULL AND julianday(d.created_at) > julianday('now','-30 days') GROUP BY d.customer_id HAVING n >= 2 ORDER BY n DESC LIMIT 20`).map((r) => ({ ...who(r), count: r.n }));
+      const promoUse = q.all(`SELECT u.id, u.name, u.phone, o.promo_code AS code, COUNT(*) AS n FROM orders o JOIN users u ON u.id = o.customer_id
+        WHERE o.promo_code IS NOT NULL AND o.status <> 'CANCELLED' AND date(o.created_at) >= ? GROUP BY o.customer_id, o.promo_code HAVING n >= 3 ORDER BY n DESC LIMIT 20`, from).map((r) => ({ ...who(r), code: r.code, count: r.n }));
+      const fastDeliveries = q.all(`SELECT o.id AS orderId, o.code, u.id AS courierId, u.name AS courier, ROUND((julianday(o.delivered_at) - julianday(o.created_at)) * 1440, 1) AS minutes
+        FROM orders o JOIN users u ON u.id = o.courier_id WHERE o.status = 'DELIVERED' AND date(o.created_at) >= ? AND (julianday(o.delivered_at) - julianday(o.created_at)) * 1440 < 4 ORDER BY minutes LIMIT 20`, from);
+      const storeFaults = q.all(`SELECT s.id AS storeId, s.name, COUNT(*) AS n FROM dispute_cases d JOIN stores s ON s.id = d.store_id
+        WHERE d.fault = 1 AND julianday(d.resolved_at) > julianday('now','-30 days') GROUP BY d.store_id HAVING n >= 3 ORDER BY n DESC LIMIT 20`).map((r) => ({ storeId: r.storeId, name: r.name, count: r.n }));
+      const signals = [
+        { key: 'cancels', ar: 'عملاء ألغوا 3 طلبات أو أكثر', items: cancels },
+        { key: 'complainers', ar: 'حسابات قدّمت 3 شكاوى أو أكثر خلال 30 يوماً', items: complainers },
+        { key: 'coupons', ar: 'حسابات حصلت على كوبوني اعتذار أو أكثر خلال 30 يوماً', items: coupons },
+        { key: 'promo', ar: 'استخدام نفس كود الخصم 3 مرات أو أكثر', items: promoUse },
+        { key: 'fast', ar: 'توصيلات مسجّلة خلال أقل من 4 دقائق من الطلب', items: fastDeliveries },
+        { key: 'store_faults', ar: 'منشآت لها 3 أخطاء مثبتة أو أكثر خلال 30 يوماً', items: storeFaults },
+      ];
+      const total = signals.reduce((s, x) => s + x.items.length, 0);
+      const level = total === 0 ? 'low' : total <= 3 ? 'medium' : 'high';
+      return { from, days, level, levelAr: { low: 'منخفض', medium: 'متوسط', high: 'مرتفع' }[level], total, signals, note: 'مؤشرات للمراجعة وليست إدانة — القرار للمدير.' };
+    },
+  },
+
   // ---------- low-risk writes (level 1, blocked in read-only mode) ----------
   'complaints.classify': {
     level: 1, write: true, ar: 'تصنيف شكوى', shape: { complaintId: v.int({ min: 1 }), category: v.oneOf(Object.keys(CATEGORY_AR)), priority: v.oneOf(['low', 'normal', 'high', 'urgent']) },
@@ -352,6 +422,38 @@ export const TOOLS = {
       const parts = [fees ? `${fees} إيصال رسوم تسجيل` : '', adsN ? `${adsN} طلب ترويج` : ''].filter(Boolean).join(' و');
       for (const u of staff) notify(u.id, '⏳ مدفوعات بانتظار التأكيد', `${parts} بانتظار المطابقة مع حساب توصيلة منذ أكثر من 6 ساعات.`, fees ? '#/reg-fees' : '#/ads');
       return { sent: true, fees, ads: adsN, staff: staff.length };
+    },
+  },
+
+  'notify.store_tip': {
+    level: 1, write: true, ar: 'نصيحة تحسين أداء لمنشأة', shape: { storeId: v.int({ min: 1 }), tip: v.oneOf(['high_reject', 'slow_accept', 'slow_prep', 'low_rating', 'inactive']) },
+    // Fixed, constructive templates (no free text, no threats); at most one performance tip per store per week.
+    run: ({ storeId, tip }) => {
+      const s = q.get("SELECT * FROM stores WHERE id = ? AND approval_status = 'approved'", storeId);
+      if (!s) return { sent: false, reason: 'store_not_found' };
+      if (q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE '📈 نصيحة أداء%' AND julianday('now') - julianday(created_at) < 7", s.owner_id)) return { sent: false, reason: 'tipped_recently' };
+      const T = {
+        high_reject: 'لاحظنا أن عدداً من الطلبات اتُرفض أو اتلغى مؤخراً. حدّث توفر الأصناف أولاً بأول، واستخدم «مشغول» بدل الرفض وقت الزحمة — العميل يقدّر الصراحة أكثر من الرفض.',
+        slow_accept: 'قبول الطلب بسرعة يرفع ترتيبك ويقلّل الإلغاء. فعّل صوت التنبيهات وخلي جهاز الطلبات قريب من الكاشير — الهدف قبول خلال 5 دقائق.',
+        slow_prep: 'زمن التحضير أطول من المتوقع. حدّد وقت تحضير واقعي عند القبول، وجهّز الأصناف الأكثر طلباً مسبقاً في أوقات الذروة.',
+        low_rating: 'تقييمات العملاء الأخيرة أقل من مستواك المعتاد. راجع جودة التغليف ودقة الطلب (الأصناف الكاملة) — تفاصيل صغيرة بتفرق كتير.',
+        inactive: 'متجرك ما استقبل طلبات مؤخراً. تأكد أن حالة المتجر «مفتوح» وأن القائمة والصور والأسعار محدّثة، وجرّب عرضاً بسيطاً لجذب أول العملاء.',
+      };
+      notify(s.owner_id, '📈 نصيحة أداء من توصيلة', T[tip], '#/');
+      return { sent: true, storeId, tip };
+    },
+  },
+  'alert.risk': {
+    level: 1, write: true, ar: 'إنذار مبكر للإدارة بالمخاطر', shape: {},
+    // Fixed template from risk.scan counts (no names in the notification); once every 12 hours at most.
+    run: () => {
+      const r = TOOLS['risk.scan'].run({ days: 7 });
+      if (!r.total) return { sent: false, reason: 'nothing_found' };
+      if (q.get("SELECT 1 FROM notifications WHERE title LIKE '🛡️ إنذار مخاطر%' AND (julianday('now') - julianday(created_at)) * 24 < 12")) return { sent: false, reason: 'alerted_recently', total: r.total };
+      const parts = r.signals.filter((x) => x.items.length).map((x) => `${x.items.length} × ${x.ar}`);
+      const staff = q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
+      for (const u of staff) notify(u.id, `🛡️ إنذار مخاطر (${r.levelAr})`, `هند رصدت مؤشرات تحتاج مراجعة: ${parts.join('؛ ')}. التفاصيل في المكتب الإلكتروني.`, '#/ai/employees?key=hind');
+      return { sent: true, total: r.total, level: r.level, staff: staff.length };
     },
   },
 

@@ -208,6 +208,17 @@ export function scanEvents() {
     if (q.get("SELECT 1 FROM ad_campaigns WHERE status IN ('active','expired') LIMIT 1") && trigger(`ads.followup:${day}`, 'lian.ads_followup', { title: 'متابعة حملات الترويج', assignee: 'lian', refs: {} })) n++;
     if (new Date().getUTCDay() === 1 && q.get('SELECT 1 FROM ad_campaigns LIMIT 1') && trigger(`ads.weekly:${day}`, 'lian.ads_report', { title: 'التقرير الأسبوعي للإعلانات والتميز', assignee: 'lian', refs: { days: 7 } })) n++;
   }
+  // Risk: Hind scans every 12 hours and alerts the owner (fixed template, at most once per 12 hours).
+  if (c.rules.risk_scan && q.get('SELECT 1 FROM orders LIMIT 1')) {
+    if (trigger(`risk.scan:${Math.floor(Date.now() / (12 * 3600e3))}`, 'hind.risk_scan', { title: 'مسح المخاطر الدوري', assignee: 'hind', refs: { days: 7, alert: true } })) n++;
+  }
+  // Store performance: Sami's daily follow-up after 9:00 Khartoum (tips at most weekly per store) + Sunday weekly report.
+  if (c.rules.store_performance && q.get("SELECT 1 FROM stores WHERE approval_status = 'approved' LIMIT 1")) {
+    const now = new Date();
+    const day = now.toISOString().slice(0, 10);
+    if (now.getUTCHours() >= 7 && trigger(`stores.followup:${day}`, 'sami.store_followup', { title: 'متابعة أداء المنشآت ونصائح التحسين', assignee: 'sami', refs: {} })) n++;
+    if (now.getUTCDay() === 0 && now.getUTCHours() >= 6 && trigger(`stores.weekly:${day}`, 'sami.performance_report', { title: 'التقرير الأسبوعي لأداء المنشآت', assignee: 'sami', refs: { days: 7 } })) n++;
+  }
   if (c.rules.daily_report) {
     // End of the business day in Sudan (UTC+2): 21:30 UTC = 23:30 Khartoum.
     const d = new Date();

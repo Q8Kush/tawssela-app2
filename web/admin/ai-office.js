@@ -1,9 +1,10 @@
 // AI Office – المكتب الإلكتروني (owner only). Every number shown comes from recorded activity in the API.
 import { html, mount, $, fmtDateTime, timeAgo, toast, errorToast, modal, drawer, confirmDialog } from '/shared/ui.js';
+import { renderOffice } from './office.js';
 import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable, primeSpeech } from './voice.js';
 
 const TABS = [
-  ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '👥', 'الموظفون'], ['tasks', '🗂️', 'المهام'],
+  ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '🏢', 'المكتب والموظفون'], ['tasks', '🗂️', 'المهام'],
   ['approvals', '✅', 'الموافقات'], ['reports', '📋', 'التقارير'], ['performance', '📈', 'الأداء'], ['comms', '🔁', 'التواصل الداخلي'],
   ['audit', '📜', 'سجل التدقيق'], ['automation', '⚙️', 'قواعد الأتمتة'], ['knowledge', '📚', 'قاعدة المعرفة'], ['system', '🛡️', 'صحة النظام والطوارئ'],
 ];
@@ -210,10 +211,14 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
   async function employees(el, o) {
     const key = new URLSearchParams(location.hash.split('?')[1] || '').get('key');
     if (!key) {
-      mount(el, html`<div class="grid grid-2 stack-sm">${o.employees.map((e) => html`<a class="card" href="#/ai/employees?key=${e.key}" style="border-inline-start:5px solid ${e.color}">
+      mount(el, html`<div id="office-wrap"></div>
+        <h3 style="margin:.4rem 0 .7rem">بطاقات الفريق — المهام ومؤشرات الأداء</h3>
+        <div class="grid grid-2 stack-sm">${o.employees.map((e) => html`<a class="card" href="#/ai/employees?key=${e.key}" style="border-inline-start:5px solid ${e.color}">
         <div class="row" style="gap:.8rem"><span style="font-size:2.4rem">${e.avatar}</span><div class="grow"><b>${e.name}</b> ${badge(STATE_CLS[e.state], e.stateAr)}<div class="small muted">${e.title} · ${e.dept}</div></div></div>
         <p class="small" style="margin-top:.5rem">${e.scope}</p>
-        <div class="tiny muted">صلاحيات: ${e.tools.length} أداة · مستوى الموثوقية: ${e.performance.reliability ?? '—'}${e.performance.reliability !== null ? '%' : ''}</div></a>`)}</div>`);
+        ${e.kpis?.length ? html`<ul class="kpis">${e.kpis.map((k) => html`<li>🎯 ${k}</li>`)}</ul>` : ''}
+        <div class="tiny muted" style="margin-top:.4rem">صلاحيات: ${e.tools.length} أداة · مستوى الموثوقية: ${e.performance.reliability ?? '—'}${e.performance.reliability !== null ? '%' : ''} · أنجز اليوم: ${e.today ?? 0}</div></a>`)}</div>`);
+      renderOffice($('#office-wrap', el), o, { api });
       return;
     }
     const d = await api.get(`/api/ai/employees/${key}`);
@@ -223,6 +228,8 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     mount(el, html`<a href="#/ai/employees" class="small">→ كل الموظفين</a>
       <div class="card" style="margin-top:.6rem;border-top:4px solid ${e.color}"><div class="row" style="gap:1rem;flex-wrap:wrap"><span style="font-size:3rem">${e.avatar}</span>
         <div class="grow"><h2 style="margin:0">${e.name} ${badge(STATE_CLS[e.state], e.stateAr)}</h2><div class="muted">${e.title} · ${e.dept}</div><p class="small" style="margin-top:.4rem">${e.scope}</p>${e.duties?.length ? html`<ul class="small duties">${e.duties.map((x) => html`<li>✓ ${x}</li>`)}</ul>` : ''}
+          ${e.kpis?.length ? html`<div class="small bold" style="margin-top:.5rem">🎯 مؤشرات الأداء</div><ul class="kpis">${e.kpis.map((k) => html`<li>${k}</li>`)}</ul>` : ''}
+          ${e.standards?.length ? html`<div class="small bold" style="margin-top:.5rem">📐 معايير العمل الثابتة</div><ul class="kpis">${e.standards.map((k) => html`<li>${k}</li>`)}</ul>` : ''}
           <div class="tiny muted">آخر نشاط: ${e.lastActivityAt ? fmtDateTime(e.lastActivityAt) : 'لم يعمل بعد'} · المهمة الحالية: ${e.currentTask ? e.currentTask.title : 'لا يوجد'}</div></div>
         <div class="row" style="gap:.4rem;flex-wrap:wrap">${e.status === 'active' ? html`<button class="btn btn-sm btn-danger" data-act="suspend">⏸️ إيقاف الموظف</button>` : html`<button class="btn btn-sm btn-primary" data-act="activate">▶️ تفعيل</button>`}
           <a class="btn btn-sm btn-outline" href="#/ai/chat?to=${e.key}">💬 محادثة</a><button class="btn btn-sm btn-dark" data-act="assign">➕ إسناد مهمة</button></div></div></div>
@@ -384,7 +391,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
 
   // ---------------- Automation rules ----------------
   async function automation(el, o) {
-    const RULES = [['courier_review', '🛵 طلب مندوب جديد ← خالد يراجع اكتمال المستندات'], ['store_review', '🏪 طلب منشأة جديد ← نورة تراجع المستندات والنواقص'], ['complaint_triage', '🎧 شكوى جديدة ← سارة تصنّف وتحوّل لعمر'], ['finance_scan', '💰 كل 6 ساعات ← مريم تفحص الفروقات ويوسف يتحقق'], ['daily_report', '📋 نهاية اليوم (11:30 م بتوقيت الخرطوم) ← أحمد يجهّز التقرير'], ['reg_fee_followup', '💳 منشأة لم تدفع رسوم التسجيل خلال يومين ← نورة تذكّرها (كل 3 أيام كحد أقصى)'], ['payments_followup', '⏳ إيصالات رسوم أو ترويج معلّقة أكثر من 6 ساعات ← مريم تنبّه الإدارة'], ['ads_followup', '📣 يومياً ← ليان تتابع الحملات وترسل نصائح للمتاجر، وكل اثنين تقرير أسبوعي للإعلانات']];
+    const RULES = [['courier_review', '🛵 طلب مندوب جديد ← خالد يراجع اكتمال المستندات'], ['store_review', '🏪 طلب منشأة جديد ← نورة تراجع المستندات والنواقص'], ['complaint_triage', '🎧 شكوى جديدة ← سارة تصنّف وتحوّل لعمر'], ['finance_scan', '💰 كل 6 ساعات ← مريم تفحص الفروقات ويوسف يتحقق'], ['daily_report', '📋 نهاية اليوم (11:30 م بتوقيت الخرطوم) ← أحمد يجهّز التقرير'], ['reg_fee_followup', '💳 منشأة لم تدفع رسوم التسجيل خلال يومين ← نورة تذكّرها (كل 3 أيام كحد أقصى)'], ['payments_followup', '⏳ إيصالات رسوم أو ترويج معلّقة أكثر من 6 ساعات ← مريم تنبّه الإدارة'], ['ads_followup', '📣 يومياً ← ليان تتابع الحملات وترسل نصائح للمتاجر، وكل اثنين تقرير أسبوعي للإعلانات'], ['risk_scan', '🛡️ كل 12 ساعة ← هند تمسح الأنماط المريبة وتنبّهك بالأدلة'], ['store_performance', '📈 يومياً ← سامي يتابع أداء المنشآت ويرسل نصائح تحسين، وكل أحد تقرير أسبوعي']];
     mount(el, html`<div class="card"><h3>المحفّزات الآلية</h3><label class="row between" style="padding:.5rem 0;border-bottom:1px solid var(--gray-100)"><b>تشغيل المحفّزات الآلية</b><span class="switch"><input type="checkbox" data-k="automation" ${o.controls.automation ? 'checked' : ''}><span></span></span></label>
       ${RULES.map(([k, t]) => html`<label class="row between small" style="padding:.5rem 0;border-bottom:1px solid var(--gray-100)"><span>${t}</span><span class="switch"><input type="checkbox" data-rule="${k}" ${o.controls.rules[k] ? 'checked' : ''}><span></span></span></label>`)}
       <p class="tiny muted" style="margin-top:.5rem">كل حدث يُعالَج مرة واحدة فقط. التغيير يتطلب تأكيد هويتك.</p></div>`);

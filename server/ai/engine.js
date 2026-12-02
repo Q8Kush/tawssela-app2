@@ -17,7 +17,7 @@ const DEFAULT_CONTROLS = {
   writesSuspended: false, // block every write tool
   financeSuspended: false, // block finance-related tools and money-bearing proposals
   automation: false, // event-driven tasks
-  rules: { courier_review: true, store_review: true, complaint_triage: true, finance_scan: true, daily_report: true, reg_fee_followup: true, payments_followup: true, ads_followup: true },
+  rules: { courier_review: true, store_review: true, complaint_triage: true, finance_scan: true, daily_report: true, reg_fee_followup: true, payments_followup: true, ads_followup: true, risk_scan: true, store_performance: true },
 };
 export function controls() {
   const c = getSetting('ai_controls', null);
@@ -54,7 +54,8 @@ export function ensureEmployees() {
   // One-time grant of tools added after an employee already existed (the owner can still remove them afterwards).
   const GRANTS = { reg_fee_tools_v1: { ahmed: ['stores.reg_fees', 'regcoupons.list'], noura: ['stores.reg_fees', 'regcoupons.list'], maryam: ['stores.reg_fees', 'regcoupons.list'], youssef: ['stores.reg_fees'], lian: ['regcoupons.list'] },
     ads_tools_v1: { ahmed: ['ads.overview'], maryam: ['ads.overview'], lian: ['ads.overview'], youssef: ['ads.overview'] },
-    roles_v2: { noura: ['notify.reg_fee_reminder'], maryam: ['alert.pending_payments'], lian: ['notify.ad_tip'] } };
+    roles_v2: { noura: ['notify.reg_fee_reminder'], maryam: ['alert.pending_payments'], lian: ['notify.ad_tip'] },
+    team10_v1: { ahmed: ['stores.performance', 'risk.scan'], omar: ['risk.scan'], youssef: ['risk.scan', 'stores.performance'] } };
   for (const [flag, grant] of Object.entries(GRANTS)) {
     if (getSetting(`ai_grant_${flag}`, false)) continue;
     for (const [key, add] of Object.entries(grant)) {

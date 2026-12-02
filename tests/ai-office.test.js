@@ -57,7 +57,7 @@ test('only the owner can reach the AI Office; staff and customers are refused', 
   assert.equal((await api('GET', '/api/ai/overview', { token: customer })).status, 403);
   assert.equal((await api('GET', '/api/ai/overview')).status, 401);
   const o = await ok(api('GET', '/api/ai/overview', { token: owner }));
-  assert.equal(o.employees.length, 8);
+  assert.equal(o.employees.length, 10);
   assert.equal(o.mode, 'rules');
   assert.equal(o.llm.enabled, false, 'no provider configured in tests');
   assert.equal(o.health.voice, 'disabled');
@@ -425,4 +425,59 @@ test('strict provider (Gemini rules): single leading system message, tool histor
     assert.match(msgs.at(-1).body, /الصورة العامة/);
     assert.doesNotMatch(msgs.at(-1).body, /all_providers_failed/);
   } finally { L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
+});
+
+test('team of 10: Hind scans risks (signals, no verdict) and Sami measures store performance with fixed-template tips', async () => {
+  const o = await ok(api('GET', '/api/ai/overview', { token: owner }));
+  for (const k of ['hind', 'sami']) {
+    const e = o.employees.find((x) => x.key === k);
+    assert.ok(e && e.kpis.length >= 3 && e.standards.length >= 3, k);
+    assert.ok('today' in e && 'lastDone' in e);
+  }
+  // Every employee carries measurable KPIs and working standards.
+  assert.ok(o.employees.every((e) => e.kpis.length && e.standards.length));
+  // Grants: the CEO, the judge and the auditor can read the new signals; the auditor stays read-only.
+  for (const k of ['ahmed', 'youssef']) assert.ok(E.employee(k).allowed.includes('risk.scan') && E.employee(k).allowed.includes('stores.performance'), k);
+  assert.ok(E.employee('omar').allowed.includes('risk.scan'));
+  assert.throws(() => E.setEmployeeTools('youssef', ['alert.risk'], actor()), /auditor_read_only/);
+  assert.ok(o.controls.rules.risk_scan && o.controls.rules.store_performance);
+
+  // A customer cancelling 3 orders is a signal for review, not a verdict.
+  const cust = q.get("SELECT id FROM users WHERE role = 'customer' ORDER BY id LIMIT 1").id;
+  const st = q.get("SELECT id FROM stores WHERE approval_status = 'approved' ORDER BY id LIMIT 1").id;
+  const city = q.get('SELECT id FROM cities LIMIT 1').id;
+  for (let i = 0; i < 3; i++) q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, payment_method, subtotal, delivery_fee, courier_fee, service_fee, total, commission_pct, commission_amount, distance_km, cancelled_by)
+    VALUES (?,?,?,?, 'x','x', 15.5, 32.5, 'CANCELLED', 'cash', 1000, 500, 200, 0, 1500, 0, 0, 1, 'customer')`, `RISK-${i}-${Date.now()}`, cust, st, city);
+  const hid = E.createTask({ title: 'risk', assignee: 'hind', requestedBy: 'owner', kind: 'hind.risk_scan', refs: { days: 7, alert: true } });
+  drain();
+  const ht = E.getTask(hid);
+  assert.equal(ht.status, 'completed', ht.error);
+  assert.ok(ht.result.signals.find((s) => s.key === 'cancels').items.some((i) => i.userId === cust));
+  assert.match(ht.result.summary, /ليست إدانة/);
+  assert.ok(ht.result.signals.every((s) => s.items.every((i) => !i.phone || i.phone.startsWith('•••'))), 'phones are masked');
+  const alerts = q.get("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE '🛡️ إنذار مخاطر%'").n;
+  assert.ok(alerts >= 1, 'owner alerted');
+  // Second scan within 12 hours does not re-alert.
+  const h2 = E.createTask({ title: 'risk2', assignee: 'hind', requestedBy: 'owner', kind: 'hind.risk_scan', refs: { days: 7, alert: true } });
+  drain();
+  assert.equal(E.getTask(h2).status, 'completed');
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE '🛡️ إنذار مخاطر%'").n, alerts);
+
+  // Sami: weekly performance report and follow-up tips (one per store per week).
+  const sid = E.createTask({ title: 'perf', assignee: 'sami', requestedBy: 'owner', kind: 'sami.performance_report', refs: { days: 7 } });
+  drain();
+  const sr = E.getTask(sid);
+  assert.equal(sr.status, 'completed', sr.error);
+  assert.ok(Array.isArray(sr.result.stores) && sr.result.stores.length >= 1);
+  assert.ok(sr.result.stores.every((x) => x.score >= 0 && x.score <= 100));
+  const tip = await import('../server/ai/tools.js');
+  const owner1 = q.get('SELECT owner_id FROM stores WHERE id = ?', st).owner_id;
+  q.run("DELETE FROM notifications WHERE user_id = ? AND title LIKE '📈 نصيحة أداء%'", owner1);
+  assert.equal(tip.TOOLS['notify.store_tip'].run({ storeId: st, tip: 'high_reject' }).sent, true);
+  assert.equal(tip.TOOLS['notify.store_tip'].run({ storeId: st, tip: 'slow_prep' }).reason, 'tipped_recently');
+
+  // Ahmed routes «أداء المطاعم» to Sami (not to onboarding) and «الاحتيال» to Hind.
+  const p1 = parseCommand('أحمد عايز تقرير أداء المطاعم الأسبوع دا');
+  assert.deepEqual(p1.intents.map((i) => i.who), ['sami']);
+  assert.ok(parseCommand('في أي احتيال أو حاجة مريبة؟').intents.some((i) => i.who === 'hind'));
 });

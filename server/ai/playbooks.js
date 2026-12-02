@@ -373,6 +373,52 @@ export const PLAYBOOKS = {
     },
   },
 
+  // ======================= Hind — risk & fraud (signals only, never a verdict) =======================
+  'hind.risk_scan': {
+    title: () => 'مسح المخاطر والأنماط المريبة',
+    run(task, ctx) {
+      const r = must(ctx, 'risk.scan', { days: task.refs.days || 7 });
+      const found = r.signals.filter((x) => x.items.length);
+      if (!found.length) return { done: { summary: `مسحت آخر ${r.days} أيام عبر الطلبات والشكاوى والنزاعات والأكواد: مستوى المخاطر منخفض، ما في أي نمط مريب.`, ...r } };
+      const lines = found.map((x) => `• ${x.ar}: ${x.items.length} (${x.items.slice(0, 3).map((i) => i.name || i.courier || i.code).filter(Boolean).join('، ')})`);
+      let alerted = false;
+      if (task.refs.alert === true) {
+        const a = ctx.call('alert.risk', {}, { idem: `risk:${Math.floor(Date.now() / (12 * 3600e3))}` });
+        alerted = !!(a.ok && a.data?.sent);
+      }
+      return { done: { summary: `يا مدير، مستوى المخاطر ${r.levelAr} — ${r.total} مؤشر للمراجعة:\n${lines.join('\n')}\n${alerted ? 'أرسلت ليك إنذاراً مبكراً.' : ''} المؤشرات دي للمراجعة وليست إدانة؛ أي إجراء قرارك.`.trim(), ...r, alerted } };
+    },
+  },
+
+  // ======================= Sami — store performance & partner success =======================
+  'sami.performance_report': {
+    title: (r) => `تقرير أداء المنشآت (${r.days || 7} يوم)`,
+    run(task, ctx) {
+      const d = must(ctx, 'stores.performance', { days: task.refs.days || 7 });
+      if (!d.stores.length) return { done: { summary: 'ما في منشآت معتمدة حتى الآن لقياس أدائها.', ...d } };
+      const flagged = d.stores.filter((x) => x.flags.length).sort((a, b) => a.score - b.score);
+      const avg = Math.round(d.stores.reduce((s, x) => s + x.score, 0) / d.stores.length);
+      const lines = flagged.slice(0, 8).map((x) => `• ${x.name} (${x.score}/100): ${list(x.flags.map((f) => f.ar))}`);
+      return { done: { summary: `راجعت أداء ${d.stores.length} منشأة في آخر ${d.days} يوم. متوسط مؤشر الأداء ${avg}/100.${d.top.length ? `\n🏆 الأفضل: ${list(d.top.map((x) => `${x.name} (${x.delivered} طلب)`))} — مرشحين لترويج ليان.` : ''}${flagged.length ? `\n⚠️ محتاجين متابعة (${flagged.length}):\n${lines.join('\n')}` : '\nكل المنشآت ضمن المعايير.'}`, ...d, averageScore: avg } };
+    },
+  },
+  'sami.store_followup': {
+    title: () => 'متابعة أداء المنشآت ونصائح التحسين',
+    run(task, ctx) {
+      const d = must(ctx, 'stores.performance', { days: 7 });
+      const ORDER = ['high_reject', 'slow_accept', 'slow_prep', 'low_rating', 'inactive'];
+      const sent = [];
+      for (const st of d.stores.filter((x) => x.flags.length).slice(0, 15)) {
+        const tip = ORDER.find((k) => st.flags.some((f) => f.key === k));
+        if (!tip) continue;
+        const r = ctx.call('notify.store_tip', { storeId: st.storeId, tip }, { idem: `storetip:${st.storeId}:${tip}:${today()}` });
+        if (r.ok && r.data?.sent) sent.push(st.name);
+      }
+      const needAdmin = d.stores.filter((x) => x.flags.some((f) => f.key === 'faults') || x.score <= 40);
+      return { done: { summary: `${sent.length ? `أرسلت نصائح تحسين لـ ${sent.length} منشأة: ${list(sent)}.` : 'راجعت المنشآت: ما في منشأة محتاجة نصيحة اليوم (أو اتنصحت خلال الأسبوع).'}${needAdmin.length ? `\nمحتاجين نظرتك: ${list(needAdmin.map((x) => `${x.name} (${x.score}/100)`))}.` : ''}`, sent, needAdmin: needAdmin.map((x) => x.storeId) } };
+    },
+  },
+
   // ======================= Ahmed — executive director =======================
   'ahmed.daily_report': {
     title: (r) => `التقرير التنفيذي اليومي ${r.date || today()}`,
@@ -386,6 +432,8 @@ export const PLAYBOOKS = {
         ctx.delegate('maryam', 'maryam.finance_report', { from: date, to: date }, `التقرير المالي ليوم ${date}`);
         ctx.delegate('maryam', 'maryam.discrepancy_scan', { days: 7 }, 'فحص الفروقات (7 أيام)');
         ctx.delegate('youssef', 'youssef.audit_period', { hours: 24 }, 'تدقيق عمليات الموظفين (24 ساعة)');
+        ctx.delegate('sami', 'sami.performance_report', { days: 7 }, 'أداء المنشآت (7 أيام)');
+        ctx.delegate('hind', 'hind.risk_scan', { days: 7 }, 'مسح المخاطر (7 أيام)');
         return { wait: true };
       }
       if (kids.some((k) => !finished(k))) return { wait: true };
@@ -403,6 +451,10 @@ export const PLAYBOOKS = {
       const perf = section('khalid.performance');
       if (perf?.flagged) attention.push(`${perf.flagged} مندوب عليه ملاحظات أداء`);
       if (disc?.status === 'escalated') attention.push(`فروقات مالية: ${disc.result?.count}`);
+      const storesPerf = section('sami.performance_report');
+      if (storesPerf?.flagged) attention.push(`${storesPerf.flagged} منشأة أداؤها محتاج متابعة`);
+      const risk = section('hind.risk_scan');
+      if (risk?.total) attention.push(`مستوى المخاطر ${risk.levelAr}: ${risk.total} مؤشر للمراجعة`);
       if (approvals.length) attention.push(`${approvals.length} طلب موافقة بانتظارك`);
       if (workforce.failed) attention.push(`${workforce.failed} مهمة فاشلة للموظفين`);
       if (missing.length) attention.push(`أقسام ناقصة أو غير متحقق منها: ${list(missing)}`);
@@ -412,6 +464,8 @@ export const PLAYBOOKS = {
         business: section('noura.pending_overview') ? { pending: section('noura.pending_overview').count, ready: section('noura.pending_overview').ready, needVerify: section('noura.pending_overview').needVerify } : null,
         customers: section('sarah.complaints_summary') ? { open: section('sarah.complaints_summary').open, newToday: section('sarah.complaints_summary').newToday, byCategory: section('sarah.complaints_summary').byCategory } : null,
         finance: fin ? { ...fin.delivered, courierSharePct: fin.courierSharePct, statements: fin.statements, courierPayableTotal: fin.courierPayableTotal, discrepancies: disc?.result?.count ?? 0 } : null,
+        storesPerformance: storesPerf ? { stores: storesPerf.stores.length, flagged: storesPerf.flagged, averageScore: storesPerf.averageScore, top: storesPerf.top } : null,
+        risk: risk ? { level: risk.level, levelAr: risk.levelAr, total: risk.total } : null,
         workforce, pendingApprovals: approvals.length, attention,
       };
       ctx.saveReport('daily', date, data);
@@ -420,6 +474,8 @@ export const PLAYBOOKS = {
         data.business ? `• الانضمام: ${data.business.pending} معلّق (${data.business.ready} جاهز)` : '• الانضمام: غير متوفر',
         data.customers ? `• الشكاوى: ${data.customers.open} مفتوحة (${data.customers.newToday} جديدة)` : '• الشكاوى: غير متوفر',
         fin ? `• المالية: ${n(fin.delivered.orders_value)} ج.س قيمة طلبات مسلّمة · رسوم توصيل ${n(fin.delivered.delivery_charges)}` : '• المالية: غير متوفر',
+        storesPerf ? `• أداء المنشآت: متوسط ${storesPerf.averageScore}/100 · ${storesPerf.flagged} محتاجة متابعة` : '• أداء المنشآت: غير متوفر',
+        risk ? `• المخاطر: ${risk.levelAr} (${risk.total} مؤشر)` : '• المخاطر: غير متوفر',
         `• الموظفين: ${workforce.completed} مهمة مكتملة، ${workforce.open} مفتوحة، ${workforce.failed} فاشلة`,
         attention.length ? `⚠️ محتاج انتباهك: ${list(attention)}` : '✅ ما في أمور حرجة.'].join('\n');
       return { done: { summary, report: data } };

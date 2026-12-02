@@ -10,6 +10,7 @@ import { arNorm } from '../db.js';
 const OVERVIEW = {
   khalid: 'khalid.performance', noura: 'noura.pending_overview', omar: 'omar.open_disputes', maryam: 'maryam.finance_report',
   sarah: 'sarah.complaints_summary', youssef: 'youssef.audit_period', lian: 'lian.growth_report',
+  hind: 'hind.risk_scan', sami: 'sami.performance_report',
 };
 const queues = new Map(); // per-meeting promise chain keeps speakers in order
 const enqueue = (id, fn) => { const p = (queues.get(id) || Promise.resolve()).then(fn).catch((e) => console.error('[ai] meeting', e.message)); queues.set(id, p); return p; };
