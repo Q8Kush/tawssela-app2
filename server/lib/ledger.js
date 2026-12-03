@@ -14,13 +14,32 @@
 import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
-/** @param {{type:string, refType:string, refId:number, memo?:string, by?:number|null, lines:{account:string, partyType?:string, partyId?:number, amount:number}[]}} j */
+// Journals that may exist at most once per reference (also enforced by a unique index — see db.js).
+export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'reg_fee', 'ad_campaign'];
+
+/** City dimension of a journal, so every report can be scoped to a supervisor's cities. */
+function cityOf(j) {
+  if (j.cityId !== undefined) return j.cityId;
+  if (j.refType === 'order') return q.get('SELECT city_id FROM orders WHERE id = ?', j.refId)?.city_id ?? null;
+  if (j.refType === 'store') return q.get('SELECT city_id FROM stores WHERE id = ?', j.refId)?.city_id ?? null;
+  if (j.refType === 'courier') return q.get('SELECT city_id FROM courier_profiles WHERE user_id = ?', j.refId)?.city_id ?? null;
+  if (j.refType === 'ad_campaign') return q.get('SELECT city_id FROM ad_campaigns WHERE id = ?', j.refId)?.city_id ?? null;
+  return null;
+}
+
+/** @param {{type:string, refType:string, refId:number, memo?:string, by?:number|null, segment?:string|null, cityId?:number|null, at?:string, lines:{account:string, partyType?:string, partyId?:number, amount:number}[]}} j */
 export function postJournal(j) {
   const lines = j.lines.filter((l) => l.amount !== 0);
+  if (lines.some((l) => !Number.isInteger(l.amount))) throw new Error(`Non-integer amount in journal (${j.type})`);
   const sum = lines.reduce((s, l) => s + l.amount, 0);
   if (sum !== 0) throw new Error(`Unbalanced journal (${j.type}): ${sum}`);
   return tx(() => {
-    const r = q.run('INSERT INTO ledger_journals(type, ref_type, ref_id, memo, created_by, segment) VALUES (?,?,?,?,?,?)', j.type, j.refType, j.refId, j.memo || '', j.by ?? null, j.segment ?? null);
+    if (ONCE_TYPES.includes(j.type)) {
+      const dup = q.get('SELECT id FROM ledger_journals WHERE type = ? AND ref_type = ? AND ref_id = ?', j.type, j.refType, j.refId);
+      if (dup) return dup.id; // idempotent: a reference is booked once, never twice
+    }
+    const r = q.run("INSERT INTO ledger_journals(type, ref_type, ref_id, memo, created_by, segment, city_id, created_at) VALUES (?,?,?,?,?,?,?, COALESCE(?, datetime('now')))",
+      j.type, j.refType, j.refId, j.memo || '', j.by ?? null, j.segment ?? null, cityOf(j), j.at ?? null);
     const id = Number(r.lastInsertRowid);
     for (const l of lines) q.run('INSERT INTO ledger_lines(journal_id, account, party_type, party_id, amount) VALUES (?,?,?,?,?)', id, l.account, l.partyType ?? null, l.partyId ?? null, l.amount);
     return id;
@@ -182,4 +201,33 @@ export function postStatementPayment({ partyType, partyId, direction, amount, me
     type: 'statement_payment', refType: partyType, refId: partyId, memo, by, segment,
     lines: [{ account: money, amount: sign * amount }, { account: party, partyType, partyId, amount: -sign * amount }],
   });
+}
+
+/** Registration fee confirmed as received in Tawseela's bank account → revenue. Idempotent per store. */
+export function postRegFeePaid(store, by = null) {
+  if (!store || store.reg_fee_status !== 'paid' || !(store.reg_fee_amount > 0)) return null;
+  return postJournal({
+    type: 'reg_fee', refType: 'store', refId: store.id, memo: `رسوم تسجيل ${store.name}${store.reg_fee_ref ? ` — ${store.reg_fee_ref}` : ''}`, by, segment: store.vertical,
+    at: store.reg_fee_verified_at ? String(store.reg_fee_verified_at).replace('T', ' ').slice(0, 19) : undefined,
+    lines: [{ account: 'PLATFORM_BANK', amount: store.reg_fee_amount }, { account: 'REG_FEE_REVENUE', amount: -store.reg_fee_amount }],
+  });
+}
+
+/** Paid ad campaign (package / slot) confirmed as received → ad revenue. Pay-on-results fees are booked per order. */
+export function postAdCampaignPaid(c, by = null) {
+  if (!c || c.kind === 'performance' || !(c.price > 0) || !['scheduled', 'active', 'paused', 'expired', 'cancelled'].includes(c.status) || !c.decided_at) return null;
+  const store = q.get('SELECT name, vertical FROM stores WHERE id = ?', c.store_id);
+  return postJournal({
+    type: 'ad_campaign', refType: 'ad_campaign', refId: c.id, memo: `حملة ترويج #${c.id} — ${store?.name || ''}${c.pay_ref ? ` — ${c.pay_ref}` : ''}`, by, segment: store?.vertical ?? null,
+    at: String(c.decided_at).replace('T', ' ').slice(0, 19),
+    lines: [{ account: 'PLATFORM_BANK', amount: c.price }, { account: 'AD_REVENUE', amount: -c.price }],
+  });
+}
+
+/** Boot-time catch-up: book any confirmed registration fees / paid campaigns that are not yet in the ledger. */
+export function backfillRevenueJournals() {
+  let n = 0;
+  for (const s of q.all("SELECT * FROM stores WHERE reg_fee_status = 'paid' AND reg_fee_amount > 0 AND NOT EXISTS (SELECT 1 FROM ledger_journals j WHERE j.type = 'reg_fee' AND j.ref_type = 'store' AND j.ref_id = stores.id)")) { postRegFeePaid(s); n++; }
+  for (const c of q.all("SELECT * FROM ad_campaigns WHERE kind <> 'performance' AND price > 0 AND decided_at IS NOT NULL AND status IN ('scheduled','active','paused','expired','cancelled') AND NOT EXISTS (SELECT 1 FROM ledger_journals j WHERE j.type = 'ad_campaign' AND j.ref_id = ad_campaigns.id)")) { postAdCampaignPaid(c); n++; }
+  return n;
 }

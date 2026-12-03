@@ -10,6 +10,8 @@ import { notify, publish } from '../lib/events.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { courierPosition, settleCourier, storeBalance, courierEarnings, postAdjustment } from '../lib/ledger.js';
+import * as fin from '../lib/finance.js';
+import { config } from '../config.js';
 import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
 import { createBackup, listBackups, backupPath } from '../lib/backup.js';
@@ -49,10 +51,10 @@ export function registerAdmin(r) {
     const w = `WHERE ${cityFilter.sql}`;
     const p = cityFilter.params;
     const today = q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv,
-      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN COALESCE(platform_delivery_share,0) + commission_amount + service_fee - discount END),0) AS revenue,
+      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN COALESCE(platform_delivery_share,0) + commission_amount + service_fee + COALESCE(ad_fee,0) - discount END),0) AS revenue,
       SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
       SUM(CASE WHEN status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed
-      FROM orders ${w} AND date(created_at) = date('now')`, ...p);
+      FROM orders ${w} AND date(created_at, '+${config.timezoneOffsetHours} hours') = date('now', '+${config.timezoneOffsetHours} hours')`, ...p); // Khartoum day, not UTC
     const active = q.get(`SELECT COUNT(*) AS n FROM orders ${w} AND status IN (${ACTIVE.map(() => '?').join(',')})`, ...p, ...ACTIVE).n;
     const onlineCouriers = q.get(`SELECT COUNT(*) AS n FROM courier_profiles ${w} AND online = 1 AND approval_status = 'approved'`, ...p).n;
     const sla = q.get(`SELECT COUNT(*) AS n, AVG((julianday(delivered_at) - julianday(created_at)) * 1440) AS avg_min,
@@ -109,7 +111,7 @@ export function registerAdmin(r) {
         (SELECT COUNT(*) FROM courier_profiles k WHERE k.city_id = c.id AND k.approval_status='approved') AS couriers_count,
         (SELECT COUNT(*) FROM courier_profiles k WHERE k.city_id = c.id AND k.approval_status='approved' AND k.online = 1) AS online_couriers,
         (SELECT COUNT(*) FROM orders o WHERE o.city_id = c.id) AS orders_count,
-        (SELECT COUNT(*) FROM orders o WHERE o.city_id = c.id AND date(o.created_at) = date('now')) AS orders_today
+        (SELECT COUNT(*) FROM orders o WHERE o.city_id = c.id AND date(o.created_at, '+${config.timezoneOffsetHours} hours') = date('now', '+${config.timezoneOffsetHours} hours')) AS orders_today
         FROM cities c WHERE ${cs.sql} ORDER BY c.sort`, ...cs.params),
     };
   });
@@ -824,6 +826,15 @@ export function registerAdmin(r) {
       sharePct: Number(getSetting('courier_delivery_share_pct', 40)),
     };
   });
+  // ---------- Finance centre (ledger-based reports + reconciliation) ----------
+  const finPer = (query) => fin.period({ preset: query.preset, from: query.from, to: query.to });
+  r.get('/api/admin/fin/overview', P('finance.view'), ({ user, query }) => fin.overview(user, finPer(query)));
+  r.get('/api/admin/fin/orders', P('finance.view'), ({ user, query }) => fin.orderRegister(user, finPer(query), { segment: query.segment, storeId: query.storeId, courierId: query.courierId }));
+  r.get('/api/admin/fin/stores', P('finance.view'), ({ user, query }) => fin.storeBalances(user, finPer(query)));
+  r.get('/api/admin/fin/couriers', P('finance.view'), ({ user, query }) => fin.courierBalances(user, finPer(query)));
+  r.get('/api/admin/fin/other', P('finance.view'), ({ user, query }) => fin.otherRevenue(user, finPer(query)));
+  r.get('/api/admin/fin/ledger', P('finance.view'), ({ user, query }) => fin.ledgerLines(user, finPer(query), { account: query.account, partyType: query.partyType, partyId: query.partyId, segment: query.segment, type: query.type }));
+  r.get('/api/admin/fin/integrity', P('finance.view'), () => fin.integrity());
   r.get('/api/admin/finance/ledger', P('finance.view'), ({ query }) => {
     const where = ['1=1'], params = [];
     if (query.account) { where.push('l.account = ?'); params.push(query.account); }

@@ -1,6 +1,7 @@
 // Entry point: opens the database, seeds on first run, starts the HTTP server.
 import { config } from './config.js';
 import { openDb, q } from './db.js';
+import { backfillRevenueJournals } from './lib/ledger.js';
 import { seed } from './seed.js';
 import { resetOperations } from './lib/opsreset.js';
 import { createServer } from './app.js';
@@ -29,6 +30,8 @@ if (!q.get('SELECT 1 FROM cities LIMIT 1')) {
   console.log('First run — seeding database…');
   seed({ demo: process.env.SEED_DEMO !== 'false' });
 }
+// Confirmed registration fees / paid campaigns from before ledger v3 are booked once (idempotent).
+try { const n = backfillRevenueJournals(); if (n) console.log(`[ledger] booked ${n} earlier fee/campaign payment(s)`); } catch (e) { console.error('[ledger] backfill', e.message); }
 // Databases seeded by an earlier version: detect demo data so login hints can show test accounts.
 if (getSetting('demo_mode', null) === null) setSetting('demo_mode', !!q.get("SELECT 1 FROM users WHERE phone = '0912000001'"));
 // One-time «start from zero» requested by the owner (OPS_RESET_ID env): runs once per id, with a backup first.

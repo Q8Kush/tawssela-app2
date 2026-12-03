@@ -954,6 +954,17 @@ function applyFinanceModel() {
   });
 }
 
+/** Ledger v3: a city dimension on every journal (backfilled) and a hard guarantee that an order / fee / campaign is booked once. */
+function applyLedgerV3() {
+  q.run("UPDATE ledger_journals SET city_id = (SELECT city_id FROM orders WHERE orders.id = ledger_journals.ref_id) WHERE city_id IS NULL AND ref_type = 'order'");
+  q.run("UPDATE ledger_journals SET city_id = (SELECT city_id FROM stores WHERE stores.id = ledger_journals.ref_id) WHERE city_id IS NULL AND ref_type = 'store'");
+  q.run("UPDATE ledger_journals SET city_id = (SELECT city_id FROM courier_profiles WHERE courier_profiles.user_id = ledger_journals.ref_id) WHERE city_id IS NULL AND ref_type = 'courier'");
+  q.run('CREATE INDEX IF NOT EXISTS idx_ledger_journals_time ON ledger_journals(created_at)');
+  try {
+    q.run("CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_once ON ledger_journals(type, ref_type, ref_id) WHERE type IN ('order_delivered','order_delivered_direct','reg_fee','ad_campaign')");
+  } catch (e) { console.error('[db] uq_ledger_once not created — duplicate bookings exist, see «سلامة الدفاتر»:', e.message); }
+}
+
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
   ['orders', 'dispatch_alerted', 'INTEGER NOT NULL DEFAULT 0'],
@@ -970,6 +981,7 @@ const MIGRATIONS = [
   ['orders', 'needs_review', 'INTEGER NOT NULL DEFAULT 0'],
   ['stores', 'payment_info', "TEXT NOT NULL DEFAULT ''"],
   ['ledger_journals', 'segment', 'TEXT'],
+  ['ledger_journals', 'city_id', 'INTEGER'],
   ['courier_profiles', 'shift_id', 'INTEGER'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'terms_accepted_at', 'TEXT'],
@@ -1031,6 +1043,7 @@ export function openDb(file = config.dbFile) {
   }
   db.exec(INDEXES);
   applyFinanceModel();
+  applyLedgerV3();
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

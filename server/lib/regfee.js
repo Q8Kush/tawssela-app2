@@ -10,6 +10,7 @@
 import { q, tx, getSetting, setSetting } from '../db.js';
 import { config } from '../config.js';
 import { bad, conflict, notFound } from './http.js';
+import { postRegFeePaid } from './ledger.js';
 
 export const FEE_STATUS_AR = {
   not_required: 'بدون رسوم', waived: 'معفاة', pending_payment: 'بانتظار الدفع', submitted: 'إيصال بانتظار التأكيد', paid: 'مدفوعة', rejected: 'الإيصال مرفوض',
@@ -96,7 +97,10 @@ export function decideFee(storeId, action, actorId, note = '') {
   if (!s) throw notFound('المنشأة غير موجودة');
   if (action === 'confirm') {
     if (s.reg_fee_status !== 'submitted') throw conflict('لا يوجد إيصال بانتظار التأكيد');
-    q.run("UPDATE stores SET reg_fee_status = 'paid', reg_fee_verified_at = datetime('now'), reg_fee_verified_by = ?, reg_fee_note = ? WHERE id = ?", actorId, note || null, s.id);
+    tx(() => {
+      q.run("UPDATE stores SET reg_fee_status = 'paid', reg_fee_verified_at = datetime('now'), reg_fee_verified_by = ?, reg_fee_note = ? WHERE id = ?", actorId, note || null, s.id);
+      postRegFeePaid(q.get('SELECT * FROM stores WHERE id = ?', s.id), actorId); // revenue enters the ledger the moment the money is confirmed
+    });
   } else if (action === 'reject') {
     if (s.reg_fee_status !== 'submitted') throw conflict('لا يوجد إيصال بانتظار التأكيد');
     if (String(note).trim().length < 3) throw bad('اكتب سبب رفض الإيصال');

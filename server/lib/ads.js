@@ -16,6 +16,7 @@ import { q, tx, getSetting, setSetting } from '../db.js';
 import { config } from '../config.js';
 import { bad, conflict, notFound } from './http.js';
 import { notify } from './events.js';
+import { postAdCampaignPaid } from './ledger.js';
 
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
@@ -218,8 +219,11 @@ export function decideCampaign(id, action, actorId, note = '') {
   if (action === 'approve' || action === 'free') {
     if (a.status !== 'submitted') throw conflict('الحملة ليست بانتظار التأكيد');
     if (a.kind !== 'performance' && a.ends_at < today()) throw conflict('انتهت فترة الحملة قبل تأكيدها — اطلب من المتجر حجزاً جديداً');
-    q.run("UPDATE ad_campaigns SET status = ?, decided_at = datetime('now'), decided_by = ?, note = ?, price = CASE WHEN ? = 'free' THEN 0 ELSE price END WHERE id = ?",
-      startStatus(), actorId, note || (action === 'free' ? 'تفعيل مجاني من الإدارة' : null), action, id);
+    tx(() => {
+      q.run("UPDATE ad_campaigns SET status = ?, decided_at = datetime('now'), decided_by = ?, note = ?, price = CASE WHEN ? = 'free' THEN 0 ELSE price END WHERE id = ?",
+        startStatus(), actorId, note || (action === 'free' ? 'تفعيل مجاني من الإدارة' : null), action, id);
+      if (action === 'approve') postAdCampaignPaid(q.get('SELECT * FROM ad_campaigns WHERE id = ?', id), actorId); // paid campaign → ad revenue in the ledger
+    });
   } else if (action === 'reject') {
     if (a.status !== 'submitted') throw conflict('الحملة ليست بانتظار التأكيد');
     if (String(note).trim().length < 3) throw bad('اكتب سبب الرفض');

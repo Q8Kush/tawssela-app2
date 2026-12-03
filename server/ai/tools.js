@@ -7,6 +7,7 @@ import { v } from '../lib/validate.js';
 import { notify } from '../lib/events.js';
 import { REQUIRED_DOCS } from '../routes/auth.js';
 import { splitDelivery } from '../lib/ledger.js';
+import { integrity as booksIntegrity, overview as finOverview, period as finPeriod } from '../lib/finance.js';
 import { regFeeConfig, listCoupons, FEE_STATUS_AR, FEE_CLEARED } from '../lib/regfee.js';
 import { adsSummary, adsConfig, shape as adShape, today as adToday } from '../lib/ads.js';
 
@@ -168,7 +169,9 @@ export const TOOLS = {
       return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances,
         registrationFees: { currentFee: regFeeConfig().fee, collectedInPeriod: regFees.collected, paidStoresInPeriod: regFees.paidStores, awaitingConfirmation: regPending.awaitingConfirmation || 0, awaitingPayment: regPending.awaitingPayment || 0 },
         promotions: (() => { const a = adsSummary(from, to); return { paidCampaignsRevenue: a.paidRevenue, payOnResultsFees: a.performanceFees, total: a.total, awaitingConfirmation: a.counts.submitted || 0 }; })(),
-        model: MODEL_AR };
+        model: MODEL_AR,
+        // Income statement straight from the ledger (accrual: revenue recognised when the order is delivered / the fee is confirmed).
+        incomeStatement: (() => { const o = finOverview({ role: 'super_admin', cityIds: [] }, finPeriod({ from, to })); return { lines: o.pnl.map((r) => ({ account: r.ar, amount: r.total })), grossRevenue: o.gross, netRevenue: o.net, booksBalanced: o.integrity.ok }; })() };
     },
   },
   'finance.discrepancies': {
@@ -201,8 +204,11 @@ export const TOOLS = {
       const byType = {};
       for (const i of issues) byType[i.type] = (byType[i.type] || 0) + 1;
       const seen = {};
+      // Full reconciliation of the books (ledger ↔ orders ↔ statements ↔ payments) — the same suite the finance centre shows.
+      const books = booksIntegrity();
+      for (const c of books.checks.filter((x) => !x.ok)) { issues.push({ type: `books_${c.key}`, ar: `${c.ar} — ${c.count} حالة`, hint: c.hint, severity: c.severity, examples: c.details.slice(0, 5) }); byType[`books_${c.key}`] = c.count; }
       const sample = issues.filter((i) => (seen[i.type] = (seen[i.type] || 0) + 1) <= 15).slice(0, 150);
-      return { from, days, courierSharePct: pct, count: issues.length, countsByType: byType, issues: sample };
+      return { from, days, courierSharePct: pct, count: issues.length, countsByType: byType, issues: sample, booksBalanced: books.clean };
     },
   },
   'stores.reg_fees': {

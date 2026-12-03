@@ -4,6 +4,8 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo
 import { createApi } from '/shared/api.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 import { createAiOffice } from './ai-office.js';
+import { pageFin } from './fin.js';
+import { xtable } from './xtable.js';
 
 const api = createApi('admin');
 const root = $('#root');
@@ -25,8 +27,8 @@ const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
-  ['المالية', [['finance-summary', '📈', 'لوحة المالية', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'], ['finance', '💰', 'أرباح المناديب', 'finance.view'],
-    ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['ledger', '📚', 'دفتر الأستاذ', 'finance.view'], ['settlements', '🗂️', 'تسويات قديمة', 'finance.view']]],
+  ['المالية', [['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
+    ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
@@ -105,7 +107,7 @@ async function pageOverview({ query }) {
   mount(c, html`
     <div class="grid grid-4">
       <div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
-      <a class="stat dark" href="#/finance-summary"><span class="ico">📈</span><span class="k">عمولات ورسوم خدمة اليوم (بعد الخصومات)</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">التفاصيل حسب الفئة ←</span></a>
+      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد توصيلة من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>
       <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
       <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
@@ -364,7 +366,7 @@ async function courierDrawer(id) {
     dr.setFoot(canAct ? html`${['pending', 'rejected'].includes(k.approval_status) ? html`<button class="btn btn-primary" data-act="approve">✓ اعتماد وتفعيل الحساب</button>` : ''}
       ${k.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض / طلب إعادة رفع</button>` : ''}
       ${k.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف</button>` : ''}${k.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
-      ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/finance?settle=${k.user_id}">💰 المحفظة</a>` : ''}
+      ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/fin?tab=couriers">💰 الرصيد المالي</a>` : ''}
       <button class="btn btn-ghost" data-act="resetpw" data-uid="${k.user_id}" data-name="${k.name}">🔑 كلمة مرور مؤقتة</button>` : html`<span class="small muted">🔒 عرض فقط</span>`);
   };
   await render();
@@ -531,12 +533,22 @@ async function pageStatements({ query }) {
     <div class="filters"><select class="input" name="status"><option value="">كل الحالات</option>${Object.entries(d.statusAr).map(([k, v]) => html`<option value="${k}" ${query.status === k ? 'selected' : ''}>${v} (${d.counts[k] || 0})</option>`)}</select><button class="btn btn-dark btn-sm" data-go>تصفية</button><span class="grow"></span>
       ${settle && party === 'store' ? html`<button class="btn btn-primary btn-sm" data-act="gen" data-w="last">إصدار كشوف الأسبوع الماضي</button><button class="btn btn-outline btn-sm" data-act="gen" data-w="current">كشوف الأسبوع الحالي حتى الآن</button>` : ''}</div>
     <p class="small muted" style="margin-bottom:.6rem">الأسبوع من السبت 00:00 إلى الجمعة 23:59 بتوقيت الخرطوم. تُصدر الكشوف تلقائياً كل سبت. الأسبوع الماضي بدأ ${khDay(d.lastWeek.start)}.</p>
-    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>${party === 'store' ? 'المتجر' : 'المندوب'}</th><th>الفترة</th><th>الطلبات</th><th>${party === 'store' ? 'المستحق' : 'الأرباح'}</th><th>المتبقي</th><th>الحالة</th></tr></thead><tbody>
-      ${d.statements.length ? d.statements.map((s) => html`<tr class="click" data-act="open" data-id="${s.id}"><td class="num">${s.id}</td><td><b>${s.party_logo || ''} ${s.party_name}</b>${s.segment ? html`<div class="tiny muted">${SEG_AR[s.segment] || ''}</div>` : ''}</td>
-        <td class="small">${periodText(s)}</td><td class="num">${s.orders_count}</td>
-        <td>${party === 'store' ? (s.closing_balance >= 0 ? html`<span class="indicator owes">المتجر لتوصيلة ${money(s.closing_balance)}</span>` : html`<span class="indicator owed">توصيلة للمتجر ${money(-s.closing_balance)}</span>`) : money(s.closing_balance)}</td>
-        <td>${money(s.remaining)}${s.pending_payments ? html`<div class="tiny amber">بانتظار تحقق ${money(s.pending_payments)}</div>` : ''}</td><td>${statementBadge(s.status)}</td></tr>`)
-      : html`<tr><td colspan="7"><div class="empty">لا توجد كشوف${settle && party === 'store' ? ' — اضغط «إصدار كشوف الأسبوع الماضي»' : ''}</div></td></tr>`}</tbody></table></div>`);
+    <div id="st-grid"></div>`);
+  xtable(c.querySelector('#st-grid'), {
+    filename: party === 'store' ? 'tawseela-store-statements' : 'tawseela-courier-statements', sort: { key: 'id', dir: -1 },
+    empty: `لا توجد كشوف${settle && party === 'store' ? ' — اضغط «إصدار كشوف الأسبوع الماضي»' : ''}`,
+    columns: [
+      { key: 'id', label: '#', type: 'int' },
+      { key: 'party_name', label: party === 'store' ? 'المتجر' : 'المندوب', render: (s) => html`<b>${s.party_logo || ''} ${s.party_name}</b>${s.segment ? html`<div class="tiny muted">${SEG_AR[s.segment] || ''}</div>` : ''}` },
+      { key: 'period_start', label: 'الفترة', render: (s) => html`<span class="small">${periodText(s)}</span>`, value: (s) => `${khDay(s.period_start)} - ${khDay(s.period_end)}` },
+      { key: 'orders_count', label: 'الطلبات', type: 'int', sum: true },
+      { key: 'closing_balance', label: party === 'store' ? 'المستحق (+ على المتجر)' : 'الأرباح', type: 'money', sum: true },
+      { key: 'verified_paid', label: 'المسدَّد', type: 'money', sum: true, blankZero: true },
+      { key: 'remaining', label: 'المتبقي', type: 'money', sum: true, cls: 'bold', render: (s) => html`${money(s.remaining)}${s.pending_payments ? html`<div class="tiny amber">بانتظار تحقق ${money(s.pending_payments)}</div>` : ''}` },
+      { key: 'status_ar', label: 'الحالة', render: (s) => statementBadge(s.status), value: (s) => s.status_ar },
+    ],
+    rows: d.statements, onRow: (s) => statementDrawer(s.id),
+  });
   wireFilters(c, '#/statements', { party });
   bind(c, {
     open: (el) => statementDrawer(Number(el.dataset.id)),
@@ -549,7 +561,7 @@ async function statementDrawer(id) {
   const { statement: s, orders, adjustments } = await api.get(`/api/admin/statements/${id}`);
   const settle = can('finance.settle'), isStore = s.party_type === 'store';
   const toPlat = s.direction === 'to_platform';
-  const canPay = settle && ['approved', 'partially_settled'].includes(s.status) && s.remaining > s.pending_payments;
+  const canPay = settle && ['approved', 'partially_settled'].includes(s.status) && Math.abs(s.remaining) > s.pending_payments; // works for both directions
   const dr = drawer({
     title: `كشف #${s.id} — ${s.party_name}`,
     body: html`<div class="row" style="justify-content:space-between;margin-bottom:.6rem">${statementBadge(s.status)}<span class="small muted">${periodText(s)}</span></div>
@@ -564,14 +576,14 @@ async function statementDrawer(id) {
         <dt>التعديلات</dt><dd>${money(s.adjustments_total)}</dd>
         ${s.previous_balance ? html`<dt>أرصدة سابقة (للعلم)</dt><dd class="muted">${money(s.previous_balance)}</dd>` : ''}
         <dt>${isStore ? (toPlat ? 'المستحق على المتجر لتوصيلة' : 'المستحق من توصيلة للمتجر') : 'المستحق للمندوب'}</dt><dd><b style="font-size:1.15rem">${money(Math.abs(s.closing_balance))}</b></dd>
-        <dt>مدفوع ومتحقق منه</dt><dd class="green">${money(s.verified_paid)}</dd><dt>المتبقي</dt><dd><b class="orange">${money(s.remaining)}</b></dd>
+        <dt>مدفوع ومتحقق منه</dt><dd class="green">${money(s.verified_paid)}</dd><dt>المتبقي</dt><dd><b class="orange">${money(Math.abs(s.remaining))}</b> <span class="tiny muted">${s.direction === "to_platform" ? "يُحصَّل لتوصيلة" : "تصرفه توصيلة"}</span></dd>
         ${s.party_confirmed_at ? html`<dt>أكّده المتجر</dt><dd>${fmtDateTime(s.party_confirmed_at)}</dd>` : ''}${s.approved_at ? html`<dt>اعتُمد</dt><dd>${fmtDateTime(s.approved_at)}</dd>` : ''}</dl></div>
       <h4 style="margin:1rem 0 .4rem">الدفعات</h4>
       ${s.payments.length ? s.payments.map((p) => html`<div class="card" style="padding:.6rem;margin-bottom:.4rem"><div class="row" style="justify-content:space-between"><b>${money(p.amount)}</b>${PSTATUS[p.status]}</div>
         <div class="tiny muted">${PMETHOD_AR[p.method]} · مرجع <span class="num">${p.reference || '—'}</span> · سجّلها ${p.recorded_by_name} ${fmtDateTime(p.recorded_at)}${p.verified_by_name ? ` · ${p.status === 'verified' ? 'تحقق' : 'رفض'}: ${p.verified_by_name}` : ''}</div>
         ${settle && p.status === 'pending_verification' ? html`<div class="row" style="margin-top:.4rem"><button class="btn btn-sm btn-primary" data-act="verify" data-id="${p.id}" data-ok="1">✓ تحققت من وصول المبلغ</button><button class="btn btn-sm btn-ghost" data-act="verify" data-id="${p.id}" data-ok="0">رفض</button></div>` : ''}</div>`) : html`<p class="small muted">لا توجد دفعات بعد</p>`}
       ${canPay ? html`<h4 style="margin:1rem 0 .4rem">تسجيل دفعة ${toPlat ? 'من المتجر' : isStore ? 'للمتجر' : 'للمندوب'}</h4><form id="pf" class="grid grid-2">
-        <div class="field"><label>المبلغ</label><input class="input" type="number" min="1" max="${s.remaining - s.pending_payments}" name="amount" data-type="number" value="${s.remaining - s.pending_payments}" required></div>
+        <div class="field"><label>المبلغ</label><input class="input" type="number" min="1" max="${Math.abs(s.remaining) - s.pending_payments}" name="amount" data-type="number" value="${Math.abs(s.remaining) - s.pending_payments}" required></div>
         <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
         <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60" placeholder="إلزامي للتحويل"></div>
         <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div>
@@ -1674,7 +1686,8 @@ const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
-  ['/finance-summary', authed(pageFinanceSummary)], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(pageLedger)], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
+  ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
+  ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 

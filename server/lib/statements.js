@@ -43,7 +43,7 @@ function financeStaff() {
 }
 
 /** Generate a store statement for a period. Orders are included once (statement_id lock). */
-export function generateStoreStatement(storeId, { periodStart, periodEnd, by = null }) {
+export function generateStoreStatement(storeId, { periodStart, periodEnd, by = null, quiet = false }) {
   return tx(() => {
     const store = q.get('SELECT * FROM stores WHERE id = ?', storeId);
     if (!store) throw notFound('المتجر غير موجود');
@@ -73,7 +73,7 @@ export function generateStoreStatement(storeId, { periodStart, periodEnd, by = n
     const id = Number(r.lastInsertRowid);
     if (orders.length) q.run(`UPDATE orders SET statement_id = ? WHERE id IN (${orders.map(() => '?').join(',')}) AND statement_id IS NULL`, id, ...orders.map((o) => o.id));
     if (adjustments.length) q.run(`UPDATE adjustments SET statement_id = ? WHERE id IN (${adjustments.map(() => '?').join(',')})`, id, ...adjustments.map((a) => a.id));
-    for (const s of financeStaff()) notify(s.id, `كشف تسوية جديد: ${store.name}`, 'بانتظار المراجعة', '#/statements');
+    if (!quiet) for (const s of financeStaff()) notify(s.id, `كشف تسوية جديد: ${store.name}`, 'بانتظار المراجعة', '#/statements');
     return getStatement(id);
   });
 }
@@ -85,7 +85,12 @@ export function generateWeeklyStoreStatements({ periodStart, periodEnd, by = nul
     OR EXISTS (SELECT 1 FROM adjustments a WHERE a.party_type = 'store' AND a.party_id = s.id AND a.statement_id IS NULL)`, periodEnd);
   const made = [];
   for (const s of stores) {
-    try { const st = generateStoreStatement(s.id, { periodStart, periodEnd, by }); if (st) made.push(st); } catch (e) { if (e.status !== 409) throw e; }
+    try { const st = generateStoreStatement(s.id, { periodStart, periodEnd, by, quiet: true }); if (st) made.push(st); } catch (e) { if (e.status !== 409) throw e; }
+  }
+  // One summary notification for the whole batch (not one per store).
+  if (made.length) {
+    const total = made.reduce((a, x) => a + x.closing_balance, 0);
+    for (const f of financeStaff()) notify(f.id, `📒 صدرت ${made.length} كشوف تسوية للمتاجر`, `إجمالي المستحق ${total.toLocaleString('en-US')} ج.س — بانتظار المراجعة والإرسال`, '#/statements');
   }
   return made;
 }
@@ -120,7 +125,8 @@ export function getStatement(id) {
   s.details = JSON.parse(s.details);
   s.remaining = remaining(s);
   s.status_ar = STATEMENT_STATUS_AR[s.status];
-  s.direction = s.party_type === 'store' ? (s.closing_balance > 0 ? 'to_platform' : 'from_platform') : 'from_platform';
+  // store: + store owes Tawseela; courier: + Tawseela owes the courier (a negative courier balance means the courier owes).
+  s.direction = s.party_type === 'store' ? (s.closing_balance > 0 ? 'to_platform' : 'from_platform') : (s.closing_balance >= 0 ? 'from_platform' : 'to_platform');
   s.payments = q.all('SELECT p.*, a.name AS recorded_by_name, b.name AS verified_by_name FROM statement_payments p JOIN users a ON a.id = p.recorded_by LEFT JOIN users b ON b.id = p.verified_by WHERE p.statement_id = ? ORDER BY p.id', id);
   s.pending_payments = s.payments.filter((p) => p.status === 'pending_verification').reduce((a, p) => a + p.amount, 0);
   return s;
