@@ -128,6 +128,20 @@ export function registerCourier(r) {
     return { order: orderDetail(o.id) };
   });
 
+  // Where Tawseela sends the courier's daily earnings.
+  const PAYOUT_METHODS = { bankak: 'بنكك (بنك الخرطوم)', fawry: 'فوري (بنك فيصل)', ocash: 'أوكاش (أم درمان الوطني)', other: 'حساب بنكي آخر' };
+  r.get('/api/courier/payout', guard, ({ user }) => {
+    const p = q.get('SELECT payout_method, payout_account, payout_name FROM courier_profiles WHERE user_id = ?', user.id) || {};
+    return { method: p.payout_method || '', account: p.payout_account || '', name: p.payout_name || '', methods: PAYOUT_METHODS };
+  });
+  r.put('/api/courier/payout', guard, ({ user, body }) => {
+    const b = parse({ method: v.oneOf(Object.keys(PAYOUT_METHODS)), account: v.str({ min: 4, max: 34 }), name: v.str({ min: 3, max: 60 }) }, body);
+    const account = b.account.replace(/[\s-]/g, '');
+    if (!/^[0-9]{4,30}$/.test(account)) throw bad('رقم الحساب أرقام فقط');
+    q.run('UPDATE courier_profiles SET payout_method = ?, payout_account = ?, payout_name = ? WHERE user_id = ?', b.method, account, b.name.trim(), user.id);
+    audit(user, 'courier.payout_account', 'user', user.id, { method: b.method, last4: account.slice(-4) });
+    return { method: b.method, account, name: b.name.trim(), methods: PAYOUT_METHODS };
+  });
   r.get('/api/courier/wallet', guard, ({ user }) => {
     const p = profile(user);
     const trips = q.all(`SELECT o.id, o.code, o.payment_method, o.total, o.courier_fee, o.courier_share, o.tip, o.delivered_at, o.settlement_id, o.courier_statement_id, s.name AS store_name

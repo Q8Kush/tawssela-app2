@@ -37,13 +37,13 @@ function openBalance(partyType, partyId) {
 }
 const hasStatements = (partyType, partyId) => !!q.get("SELECT 1 FROM statements WHERE party_type = ? AND party_id = ? AND status != 'cancelled'", partyType, partyId);
 
-function financeStaff() {
+export function financeStaff() {
   return q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin'
     OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'finance.view')))`);
 }
 
 /** Generate a store statement for a period. Orders are included once (statement_id lock). */
-export function generateStoreStatement(storeId, { periodStart, periodEnd, by = null, quiet = false }) {
+export function generateStoreStatement(storeId, { periodStart, periodEnd, by = null, quiet = false, cycle = 'weekly' }) {
   return tx(() => {
     const store = q.get('SELECT * FROM stores WHERE id = ?', storeId);
     if (!store) throw notFound('المتجر غير موجود');
@@ -64,12 +64,12 @@ export function generateStoreStatement(storeId, { periodStart, periodEnd, by = n
       FROM orders WHERE store_id = ? AND julianday(created_at) >= julianday(?) AND julianday(created_at) < julianday(?)`, storeId, periodStart, periodEnd);
     const sum = (f) => orders.reduce((a, o) => a + f(o), 0);
     const r = q.run(`INSERT INTO statements(party_type, party_id, segment, period_start, period_end, orders_count, orders_value, cancelled_count, failed_count, delivery_fees, service_fees,
-        commissions, tips, discounts, subsidies, adjustments_total, previous_balance, period_net, closing_balance, details, created_by, ad_fees)
-      VALUES ('store',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        commissions, tips, discounts, subsidies, adjustments_total, previous_balance, period_net, closing_balance, details, created_by, ad_fees, cycle)
+      VALUES ('store',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     storeId, store.vertical, periodStart, periodEnd, orders.length, sum((o) => o.subtotal), counts.cancelled || 0, counts.failed || 0,
     sum((o) => o.courier_fee), sum((o) => o.service_fee), sum((o) => o.commission_amount), sum((o) => o.tip), sum((o) => o.discount), sum((o) => o.courier_fee - o.delivery_fee),
     adjustments.reduce((a, x) => a + x.amount, 0), previous, periodNet + legacy, periodNet + legacy,
-    JSON.stringify({ legacyBalance: legacy, orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id), legacyOrders: orders.filter((o) => ['cod', 'bankak'].includes(o.payment_method)).length }), by, sum((o) => o.ad_fee || 0));
+    JSON.stringify({ legacyBalance: legacy, orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id), legacyOrders: orders.filter((o) => ['cod', 'bankak'].includes(o.payment_method)).length }), by, sum((o) => o.ad_fee || 0), cycle);
     const id = Number(r.lastInsertRowid);
     if (orders.length) q.run(`UPDATE orders SET statement_id = ? WHERE id IN (${orders.map(() => '?').join(',')}) AND statement_id IS NULL`, id, ...orders.map((o) => o.id));
     if (adjustments.length) q.run(`UPDATE adjustments SET statement_id = ? WHERE id IN (${adjustments.map(() => '?').join(',')})`, id, ...adjustments.map((a) => a.id));
@@ -96,25 +96,26 @@ export function generateWeeklyStoreStatements({ periodStart, periodEnd, by = nul
 }
 
 /** Courier earnings statement for everything not yet included in a statement. */
-export function generateCourierStatement(courierId, { by = null } = {}) {
+export function generateCourierStatement(courierId, { by = null, periodEnd = null, cycle = 'weekly', quiet = false } = {}) {
   return tx(() => {
     const c = q.get('SELECT u.id, u.name FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', courierId);
     if (!c) throw notFound('المندوب غير موجود');
-    const orders = q.all("SELECT * FROM orders WHERE courier_id = ? AND status = 'DELIVERED' AND courier_statement_id IS NULL AND settlement_id IS NULL ORDER BY delivered_at", courierId);
-    const adjustments = q.all("SELECT * FROM adjustments WHERE party_type = 'courier' AND party_id = ? AND statement_id IS NULL", courierId);
+    const cut = periodEnd || new Date(Date.now() + 1000).toISOString();
+    const orders = q.all("SELECT * FROM orders WHERE courier_id = ? AND status = 'DELIVERED' AND courier_statement_id IS NULL AND settlement_id IS NULL AND julianday(delivered_at) < julianday(?) ORDER BY delivered_at", courierId, cut);
+    const adjustments = q.all("SELECT * FROM adjustments WHERE party_type = 'courier' AND party_id = ? AND statement_id IS NULL AND julianday(created_at) < julianday(?)", courierId, cut);
     if (!orders.length && !adjustments.length) throw bad('لا توجد أرباح جديدة لإصدار كشف');
     const orderJournals = orders.length ? q.all(`SELECT id FROM ledger_journals WHERE ref_type = 'order' AND type IN ${ORDER_JOURNALS} AND ref_id IN (${orders.map(() => '?').join(',')})`, ...orders.map((o) => o.id)).map((j) => j.id) : [];
     const periodNet = -sumLines([...orderJournals, ...adjustments.map((a) => a.journal_id)], "('COURIER_PAYABLE')", 'courier', courierId);
     const previous = openBalance('courier', courierId);
     const start = orders[0]?.delivered_at || adjustments[0]?.created_at;
-    const r = q.run(`INSERT INTO statements(party_type, party_id, period_start, period_end, orders_count, orders_value, delivery_fees, tips, adjustments_total, previous_balance, period_net, closing_balance, details, created_by)
-      VALUES ('courier',?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    courierId, start, new Date().toISOString(), orders.length, orders.reduce((a, o) => a + o.subtotal, 0), orders.reduce((a, o) => a + o.courier_fee, 0), orders.reduce((a, o) => a + o.tip, 0),
-    adjustments.reduce((a, x) => a + x.amount, 0), previous, periodNet, periodNet, JSON.stringify({ orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id) }), by);
+    const r = q.run(`INSERT INTO statements(party_type, party_id, period_start, period_end, orders_count, orders_value, delivery_fees, tips, adjustments_total, previous_balance, period_net, closing_balance, details, created_by, cycle)
+      VALUES ('courier',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    courierId, start, periodEnd || new Date().toISOString(), orders.length, orders.reduce((a, o) => a + o.subtotal, 0), orders.reduce((a, o) => a + o.courier_fee, 0), orders.reduce((a, o) => a + o.tip, 0),
+    adjustments.reduce((a, x) => a + x.amount, 0), previous, periodNet, periodNet, JSON.stringify({ orderIds: orders.map((o) => o.id), adjustmentIds: adjustments.map((a) => a.id) }), by, cycle);
     const id = Number(r.lastInsertRowid);
     if (orders.length) q.run(`UPDATE orders SET courier_statement_id = ? WHERE id IN (${orders.map(() => '?').join(',')})`, id, ...orders.map((o) => o.id));
     if (adjustments.length) q.run(`UPDATE adjustments SET statement_id = ? WHERE id IN (${adjustments.map(() => '?').join(',')})`, id, ...adjustments.map((a) => a.id));
-    notify(courierId, 'كشف أرباح جديد', `${orders.length} توصيلة — بانتظار اعتماد الإدارة`, '#/wallet');
+    if (!quiet) notify(courierId, 'كشف أرباح جديد', `${orders.length} توصيلة — بانتظار اعتماد الإدارة`, '#/wallet');
     return getStatement(id);
   });
 }
@@ -157,7 +158,7 @@ export function sendStatement(id, by) {
   const s = getStatement(id);
   if (s.party_type !== 'store') throw bad('هذا الإجراء لكشوف المتاجر فقط');
   const r = setStatus(id, ['pending_review', 'disputed'], 'awaiting_confirmation', { sent_at: new Date().toISOString(), dispute_reason: null });
-  notify(ownerOf(s), 'كشف التسوية الأسبوعي جاهز', 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
+  notify(ownerOf(s), s.cycle === 'daily' ? '📒 كشف تسوية اليوم جاهز' : 'كشف التسوية الأسبوعي جاهز', s.cycle === 'daily' ? `المطلوب تحويله لتوصيلة: ${Math.max(0, s.closing_balance).toLocaleString('en-US')} ج.س — حوّل وأدخل رقم العملية من «التسويات»` : 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
   if (s.status === 'disputed') maryamSays(ownerOf(s), `راجعنا اعتراضكم على كشف التسوية #${id} وأعدنا إرسال الكشف بعد المراجعة ✅ افتحوا «التسويات الأسبوعية» وراجعوه، ثم أكّدوه أو وضّحوا لو في ملاحظة تانية.`);
   void by;
   return r;
@@ -174,7 +175,9 @@ export function partyConfirm(id, user) {
 export function partyDispute(id, user, reason) {
   const s = getStatement(id);
   if (s.party_type !== 'store' || ownerOf(s) !== user.id) throw forbidden();
-  const r = setStatus(id, ['awaiting_confirmation'], 'disputed', { dispute_reason: reason });
+  // A daily statement can still be disputed after the system approved it, as long as nothing was paid against it.
+  const from = s.cycle === 'daily' && !s.verified_paid && !s.pending_payments ? ['awaiting_confirmation', 'approved'] : ['awaiting_confirmation'];
+  const r = setStatus(id, from, 'disputed', { dispute_reason: reason });
   for (const f of financeStaff()) notify(f.id, '⚠️ اعتراض على كشف تسوية', `الكشف #${id}: ${reason}`, '#/statements');
   maryamSays(user.id, `استلمت اعتراضكم على كشف التسوية #${id} (${s.period_start} ← ${s.period_end}) 📒\nسبب الاعتراض: «${reason}»\nبراجع كل بند في الكشف مع سجل الطلبات والقيود، ورفعت الاعتراض لإدارة المالية للبت فيه. حأبلغكم هنا بالنتيجة، والكشف موقوف لحين المراجعة.`,
     `اعتراض على كشف التسوية #${id} من ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'}: ${reason}`);
@@ -235,6 +238,7 @@ export function verifyPayment(paymentId, by, approve) {
     const s = getStatement(p.statement_id);
     if (!approve) {
       q.run("UPDATE statement_payments SET status = 'rejected', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND status = 'pending_verification'", by.id, p.id);
+      if (p.direction === 'to_platform') notify(ownerOf(s), '⚠️ لم يصل التحويل', `التحويل برقم ${p.reference || '—'} (${p.amount.toLocaleString('en-US')} ج.س) لم يظهر في حساب توصيلة. تأكدوا من التحويل وأعيدوا إدخال رقم العملية من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
       return getStatement(s.id);
     }
     const journalId = postStatementPayment({ partyType: s.party_type, partyId: s.party_id, direction: p.direction, amount: p.amount, method: p.method, by: by.id, segment: s.segment, memo: `كشف #${s.id}${p.reference ? ` — ${p.reference}` : ''}` });
@@ -247,12 +251,42 @@ export function verifyPayment(paymentId, by, approve) {
   });
 }
 
-/** Weekly job: generate last week's store statements once the week has ended. */
+/** Weekly job: generate last week's store statements once the week has ended (only when the weekly cycle is selected). */
 export function weeklyStatementJob() {
+  if (getSetting('settlement_cycle', 'daily') !== 'weekly') return [];
   const { start, end } = weekBounds(new Date(), -1);
   const key = `statements_generated_${start}`;
   if (getSetting(key, false)) return [];
   const made = generateWeeklyStoreStatements({ periodStart: start, periodEnd: end });
   q.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, 'true');
   return made;
+}
+
+/** System approval for daily-close statements: the figures come straight from the ledger, so no manual review step. */
+export function autoApprove(id) {
+  const s = getStatement(id);
+  return setStatus(id, ['pending_review', 'awaiting_confirmation'], s.closing_balance === 0 ? 'settled' : 'approved', { approved_at: new Date().toISOString(), approved_by: null });
+}
+
+/**
+ * The store transfers what it owes and enters the transfer number: in one step it confirms the statement, the statement
+ * is approved, and the payment waits for Tawseela to match it against the bank account (nothing is booked until then).
+ */
+export function storePay(id, user, { amount, reference }) {
+  return tx(() => {
+    const s = getStatement(id);
+    if (s.party_type !== 'store' || ownerOf(s) !== user.id) throw forbidden();
+    if (s.direction !== 'to_platform') throw bad('هذا الكشف لا يتطلب تحويلاً منكم');
+    if (!['awaiting_confirmation', 'approved', 'partially_settled'].includes(s.status)) throw conflict('لا يمكن الدفع على هذا الكشف في حالته الحالية');
+    if (!reference || String(reference).trim().length < 4) throw bad('أدخل رقم عملية التحويل كما يظهر في تطبيق البنك');
+    if (s.status === 'awaiting_confirmation') {
+      setStatus(id, ['awaiting_confirmation'], s.closing_balance === 0 ? 'settled' : 'approved', { party_confirmed_at: new Date().toISOString(), approved_at: new Date().toISOString(), approved_by: null });
+    }
+    const open = Math.abs(getStatement(id).remaining) - getStatement(id).pending_payments;
+    const amt = amount ? Number(amount) : open;
+    if (!Number.isInteger(amt) || amt <= 0) throw bad('المبلغ غير صحيح');
+    const p = recordPayment(id, { id: user.id }, { amount: amt, method: 'bank_transfer', reference: String(reference).trim(), note: 'سجّلها المتجر' });
+    for (const f of financeStaff()) notify(f.id, `💸 ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'} حوّل ${amt.toLocaleString('en-US')} ج.س`, `رقم العملية ${p.reference} — طابقها مع حساب توصيلة`, '#/payouts');
+    return { statement: getStatement(id), payment: p };
+  });
 }

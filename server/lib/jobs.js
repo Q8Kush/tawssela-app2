@@ -10,6 +10,7 @@ import { createBackup, listBackups } from './backup.js';
 import { sendOffsiteBackup } from './offsite.js';
 import { runDispatch } from './dispatch.js';
 import { weeklyStatementJob } from './statements.js';
+import { dailyCloseJob } from './dailyclose.js';
 import { adsHousekeeping } from './ads.js';
 
 function notifyStaff(perm, title, body, link) {
@@ -101,7 +102,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
+    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

@@ -20,7 +20,7 @@ const REJECT_REASONS = ['المبلغ لم يصل لحسابنا', 'رقم ال�
 // ---------------- Shell ----------------
 function shell(active, content, title) {
   const s = st.store;
-  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات الأسبوعية'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص'], ['support', '💬', 'تواصل مع الموظفين']];
+  const nav = [['orders', '📥', 'الطلبات المباشرة'], ['history', '🧾', 'سجل الطلبات'], ['catalog', '📋', 'القائمة والمنتجات'], ['statements', '📒', 'التسويات'], ['store', '⚙️', 'إعدادات المتجر'], ['reports', '📊', 'التقارير والمبيعات'], ['promote', '📣', 'روّج متجرك'], ['documents', '📄', 'المستندات والتراخيص'], ['support', '💬', 'تواصل مع الموظفين']];
   mount(root, html`<div class="shell" id="shell">
     <aside class="sidebar">${brand(true)}<div class="grp">بوابة التجار</div>
       ${nav.map(([k, i, t]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}"><span class="i">${i}</span><span class="lbl">${t}</span>${k === 'orders' ? html`<span class="cnt hidden" id="new-count"></span>` : ''}${k === 'support' ? html`<span class="cnt hidden" id="chat-count"></span>` : ''}</a>`)}
@@ -393,20 +393,56 @@ async function pageReports() {
     </div>`);
 }
 
-// ---------------- Weekly settlement statements ----------------
+// ---------------- Settlement statements (daily close) ----------------
+const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+const owedNow = (x) => (x.closing_balance > 0 ? Math.max(0, x.remaining - x.pending_payments) : 0);
+const canPay = (x) => x.closing_balance > 0 && ['awaiting_confirmation', 'approved', 'partially_settled'].includes(x.status) && owedNow(x) > 0;
 async function pageStatements() {
-  const c = shell('statements', html`<div class="center"><div class="spinner"></div></div>`, 'التسويات الأسبوعية');
-  const { statements } = await api.get('/api/merchant/statements');
+  const c = shell('statements', html`<div class="center"><div class="spinner"></div></div>`, 'التسويات');
+  const d = await api.get('/api/merchant/statements');
+  const { statements } = d;
+  const due = statements.filter(canPay);
+  const dueTotal = due.reduce((a, x) => a + owedNow(x), 0);
   const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
-  mount(c, html`<div class="alert info" style="margin-bottom:1rem">العميل يدفع لكم المبلغ كاملاً. في نهاية كل أسبوع (السبت–الجمعة) يُصدر كشف يوضح ما حصّلتموه نيابةً عن توصيلة (رسوم التوصيل والخدمة والإكرامية) والعمولة المتفق عليها، والرصيد النهائي. راجع الكشف ثم أكّده أو اعترض عليه.</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>الفترة</th><th>الطلبات</th><th>قيمة المبيعات</th><th>الرصيد</th><th>المسدّد</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${statements.length ? statements.map((x) => html`<tr class="click" data-act="open" data-id="${x.id}"><td class="num">${x.id}</td><td class="small">${fmtDay(x.period_start)} – ${fmtDay(new Date(new Date(x.period_end).getTime() - 1))}</td><td class="num">${x.orders_count}</td><td>${money(x.orders_value)}</td>
-      <td><b>${money(Math.abs(x.closing_balance))}</b><div class="tiny muted">${dir(x)}</div></td><td>${money(x.verified_paid)}</td><td>${statementBadge(x.status)}${x.status === 'awaiting_confirmation' && !x.party_confirmed_at ? html` <span class="badge solid">بانتظار تأكيدكم</span>` : ''}</td><td><button class="btn btn-sm btn-outline">عرض</button></td></tr>`)
-      : html`<tr><td colspan="8"><div class="empty">لا توجد كشوف بعد — يصدر أول كشف بعد نهاية الأسبوع</div></td></tr>`}</tbody></table></div>`);
-  bind(c, { open: (el) => statementModal(Number(el.dataset.id)) });
+  mount(c, html`
+    ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
+    ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:#fff">
+        <div class="small">المطلوب تحويله لتوصيلة الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
+        ${d.payTo ? html`<div class="small" style="margin-top:.3rem">حوّل إلى: <b>${d.payTo.name}</b> — <b class="num">${d.payTo.accountNo}</b> (${d.payTo.accountName}) <button class="btn btn-sm" style="background:#fff;color:var(--orange)" data-act="copyacc">📋 نسخ الحساب</button></div>` : ''}
+        <div class="row wrap" style="gap:.4rem;margin-top:.6rem">${due.map((x) => html`<button class="btn btn-sm" style="background:#fff;color:#111" data-act="pay" data-id="${x.id}">💸 ادفع كشف #${x.id} (${money(owedNow(x))})</button>`)}</div></div>` : ''}
+    <div class="alert info" style="margin-bottom:1rem">${d.cycle === 'daily'
+      ? html`العميل يدفع لكم المبلغ كاملاً. <b>كل يوم الساعة ${hh(d.closeHour)} صباحاً</b> بتوقيت الخرطوم يُقفل اليوم ويصدر كشف بما يخص توصيلة (رسوم التوصيل والإكراميات وأي رسوم إعلان). حوّل المبلغ ثم اضغط «ادفع» وأدخل رقم العملية.${d.holdAfterHours ? html` <b>إذا لم يُحوَّل خلال ${d.holdAfterHours} ساعة من الإقفال يتوقف استقبال الطلبات مؤقتاً حتى التحويل.</b>` : ''} لديكم ملاحظة على كشف؟ اضغط «اعتراض» قبل الدفع.`
+      : 'العميل يدفع لكم المبلغ كاملاً. في نهاية كل أسبوع يصدر كشف بما حصّلتموه نيابةً عن توصيلة. راجع الكشف ثم أكّده أو اعترض عليه.'}</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>اليوم / الفترة</th><th>الطلبات</th><th>قيمة المبيعات</th><th>الرصيد</th><th>المسدّد</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${statements.length ? statements.map((x) => html`<tr class="click" data-act="open" data-id="${x.id}"><td class="num">${x.id}</td><td class="small">${x.cycle === 'daily' ? fmtDay(x.period_start) : html`${fmtDay(x.period_start)} – ${fmtDay(new Date(new Date(x.period_end).getTime() - 1))}`}</td><td class="num">${x.orders_count}</td><td>${money(x.orders_value)}</td>
+      <td><b>${money(Math.abs(x.closing_balance))}</b><div class="tiny muted">${dir(x)}</div></td><td>${money(x.verified_paid)}${x.pending_payments ? html`<div class="tiny amber">قيد التحقق ${money(x.pending_payments)}</div>` : ''}</td><td>${statementBadge(x.status)}</td>
+      <td>${canPay(x) ? html`<button class="btn btn-sm btn-primary" data-act="pay" data-id="${x.id}">💸 ادفع</button>` : html`<button class="btn btn-sm btn-outline">عرض</button>`}</td></tr>`)
+      : html`<tr><td colspan="8"><div class="empty">لا توجد كشوف بعد — يصدر أول كشف بعد إقفال اليوم</div></td></tr>`}</tbody></table></div>`);
+  bind(c, {
+    open: (el, e) => { if (e?.target?.closest('[data-act=pay]')) return; statementModal(Number(el.dataset.id), d); },
+    pay: (el, e) => { e?.stopPropagation?.(); payDialog(statements.find((x) => x.id === Number(el.dataset.id)), d); },
+    copyacc: async () => { try { await navigator.clipboard.writeText(d.payTo.accountNo); toast('تم نسخ رقم الحساب', 'success'); } catch { toast(d.payTo.accountNo); } },
+  });
 }
 
-async function statementModal(id) {
+/** «ادفع»: the store transferred in its bank app and enters the transfer number — Tawseela then matches it. */
+function payDialog(s, d) {
+  const amt = owedNow(s);
+  const m = modal({
+    title: `💸 تحويل كشف #${s.id}`,
+    body: html`<div class="card flat" style="text-align:center"><div class="small muted">المبلغ</div><div style="font-size:1.7rem;font-weight:800" class="orange">${money(amt)}</div></div>
+      ${d.payTo ? html`<p class="small" style="margin-top:.8rem">١. حوّل المبلغ إلى <b>${d.payTo.name}</b> — رقم الحساب <b class="num">${d.payTo.accountNo}</b> باسم <b>${d.payTo.accountName}</b>.</p>` : html`<p class="small">١. حوّل المبلغ لحساب توصيلة المعتمد.</p>`}
+      <p class="small">٢. انسخ <b>رقم العملية</b> من تطبيق البنك واكتبه هنا:</p>
+      <form id="pf"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div></form>
+      <p class="tiny muted">بإرسال رقم العملية تؤكدون صحة الكشف. تراجع توصيلة وصول المبلغ وتؤكده — ويصلكم إشعار.</p>`,
+    foot: html`<button class="btn btn-primary" id="ps">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  const go = (e) => { e?.preventDefault(); const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return; busy(m.el.querySelector('#ps'), async () => { await api.post(`/api/merchant/statements/${s.id}/pay`, { reference: f.reference.value.trim() }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); };
+  m.el.querySelector('#ps').addEventListener('click', go);
+  m.el.querySelector('#pf').addEventListener('submit', go);
+}
+
+async function statementModal(id, list = null) {
   const d = await api.get(`/api/merchant/statements/${id}`);
   const s = d.statement;
   const row = (k, v2) => html`<div class="sum-row small"><span>${k}</span><span>${v2}</span></div>`;
@@ -424,10 +460,12 @@ async function statementModal(id) {
         ${d.orders.map((o) => html`<tr><td class="num">${o.code}</td><td>${money(o.subtotal)}</td><td>${money(o.courier_fee)}</td><td>${money(o.service_fee)}</td><td>${money(o.tip)}</td><td>${money(o.commission_amount)}</td><td>${money(o.discount)}</td></tr>`)}</tbody></table></div>
       ${d.adjustments.length ? html`<h4 style="margin:1rem 0 .4rem">التسويات</h4>${d.adjustments.map((a) => row(a.reason, money(a.amount)))}` : ''}
       ${s.payments.length ? html`<h4 style="margin:1rem 0 .4rem">الدفعات</h4>${s.payments.map((p) => row(`${fmtDateTime(p.recorded_at)} · ${p.reference || p.method}`, html`${money(p.amount)} ${p.status === 'verified' ? html`<span class="badge green">مؤكَّدة</span>` : p.status === 'rejected' ? html`<span class="badge red">مرفوضة</span>` : html`<span class="badge amber">قيد التحقق</span>`}`))}` : ''}`,
-    foot: s.status === 'awaiting_confirmation' && !s.party_confirmed_at
-      ? html`<button class="btn btn-primary" id="cf">✓ تأكيد الكشف</button><button class="btn btn-danger" id="dp">اعتراض</button><button class="btn btn-ghost" data-close>إغلاق</button>`
-      : html`${s.party_confirmed_at ? html`<span class="small green">أكّدتم الكشف ${fmtDateTime(s.party_confirmed_at)}</span>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`,
+    foot: html`${canPay(s) ? html`<button class="btn btn-primary" id="py">💸 ادفع ${money(owedNow(s))}</button>` : ''}
+      ${s.status === 'awaiting_confirmation' && !s.party_confirmed_at && s.cycle !== 'daily' ? html`<button class="btn btn-outline" id="cf">✓ تأكيد الكشف</button>` : ''}
+      ${(s.status === 'awaiting_confirmation' || (s.cycle === 'daily' && s.status === 'approved' && !s.verified_paid && !s.pending_payments)) ? html`<button class="btn btn-danger" id="dp">اعتراض</button>` : ''}
+      ${s.party_confirmed_at ? html`<span class="small green">أكّدتم الكشف ${fmtDateTime(s.party_confirmed_at)}</span>` : ''}<button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
+  m.el.querySelector('#py')?.addEventListener('click', async () => { m.close(); payDialog(s, list || await api.get('/api/merchant/statements')); });
   m.el.querySelector('#cf')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api.post(`/api/merchant/statements/${id}/confirm`); m.close(); toast('تم تأكيد الكشف', 'success'); router.run(); }));
   m.el.querySelector('#dp')?.addEventListener('click', async () => {
     const reason = await confirmDialog({ title: 'اعتراض على الكشف', message: 'اذكر سبب الاعتراض بالتفصيل وأرقام الطلبات المعنية.', confirmText: 'إرسال الاعتراض', danger: true, input: { label: 'سبب الاعتراض', required: true, min: 5 } });

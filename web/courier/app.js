@@ -170,16 +170,30 @@ async function pageActive() {
 const STMT = { pending_review: ['قيد مراجعة الإدارة', 'amber'], approved: ['معتمد — بانتظار الصرف', 'orange'], partially_settled: ['صُرف جزئياً', 'amber'], settled: ['تم الصرف', 'green'], cancelled: ['ملغي', 'dark'] };
 async function pageWallet() {
   header('أرباحي');
-  const w = await api.get('/api/courier/wallet');
+  const [w, po] = await Promise.all([api.get('/api/courier/wallet'), api.get('/api/courier/payout')]);
   mount(view, html`
     <div class="card card-dark" style="margin-top:1rem"><div class="small" style="opacity:.85">أرباح مستحقة لك من توصيلة</div><div style="font-size:2rem;font-weight:800">${money(w.earnings)}</div>
-      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. تُصرف عبر كشوف تعتمدها الإدارة، وتظهر "تم الصرف" بعد التحقق من التحويل فعلياً.</div></div>
+      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. كل يوم بعد إقفال اليوم (الساعة 1 صباحاً) تُحوَّل أرباحك لحسابك، ويصلك إشعار «تم صرف» برقم العملية.</div></div>
+    <div class="card" style="margin-top:1rem">
+      <div class="row between"><b>🏦 حساب استلام أرباحك</b>${po.account ? html`<span class="badge green">مضاف</span>` : html`<span class="badge amber">مطلوب</span>`}</div>
+      ${po.account && !st.editPayout ? html`<div class="small" style="margin-top:.4rem">${po.methods[po.method] || ''}: <b class="num">${po.account}</b> · ${po.name}</div><button class="btn btn-sm btn-outline" style="margin-top:.5rem" data-act="editpo">تعديل الحساب</button>`
+        : html`<p class="tiny muted" style="margin:.3rem 0 .6rem">أضف الحساب اللي تستلم عليه أرباحك اليومية. تأكد من الرقم والاسم — التحويل يتم لهذا الحساب.</p>
+        <form id="pof" class="stack"><div class="field"><label>نوع الحساب</label><select class="input" name="method" required>${Object.entries(po.methods).map(([k, t]) => html`<option value="${k}" ${po.method === k ? 'selected' : ''}>${t}</option>`)}</select></div>
+          <div class="field"><label>رقم الحساب</label><input class="input num" name="account" inputmode="numeric" dir="ltr" required minlength="4" maxlength="34" value="${po.account}"></div>
+          <div class="field"><label>الاسم كما في البنك</label><input class="input" name="name" required minlength="3" maxlength="60" value="${po.name}"></div>
+          <button class="btn btn-primary btn-block">حفظ الحساب</button></form>`}</div>
     ${w.position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 نقد بحوزتك من طلبات بالنظام القديم: ${money(w.position.cashHeld)} — يُسلَّم للإدارة.</div>` : ''}
     <div class="section"><h3>كشوف الأرباح</h3>${w.statements.length ? w.statements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>كشف #${s.id}</b><span class="badge ${(STMT[s.status] || ['', ''])[1]}">${(STMT[s.status] || [s.status])[0]}</span></div>
       <div class="row between small" style="margin-top:.3rem"><span><span class="num">${s.orders_count}</span> توصيلة</span><b>${money(s.closing_balance)}</b></div>
       ${s.payments.map((p) => html`<div class="tiny muted">${fmtDateTime(p.recorded_at)} · ${money(p.amount)} · ${p.status === 'verified' ? '✓ مؤكَّد' : p.status === 'rejected' ? 'مرفوض' : 'قيد التحقق'}</div>`)}</div>`) : html`<p class="muted small">لا توجد كشوف بعد${w.unstated ? ` — لديك ${w.unstated} توصيلة بانتظار الكشف القادم` : ''}</p>`}</div>
     <div class="section"><h3>التوصيلات</h3>${w.trips.length ? w.trips.map((t) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="num">#${t.code}</b>${t.courier_statement_id ? html`<span class="badge">ضمن كشف #${t.courier_statement_id}</span>` : t.settlement_id ? html`<span class="badge green">مسوّاة (قديم)</span>` : html`<span class="badge amber">بانتظار الكشف</span>`}</div>
       <div class="row between small"><span>${t.store_name} · ${fmtDateTime(t.delivered_at)}</span><b class="green">+${money(t.earning)}</b></div></div>`) : html`<p class="muted small">لا توجد توصيلات بعد</p>`}</div>`);
+  bind({ editpo: () => { st.editPayout = true; pageWallet(); } });
+  view.querySelector('#pof')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    busy(f.querySelector('button'), async () => { await api.put('/api/courier/payout', { method: f.method.value, account: f.account.value, name: f.name.value }); st.editPayout = false; toast('تم حفظ حساب الاستلام ✅', 'success'); pageWallet(); });
+  });
 }
 
 async function pageAccount() {

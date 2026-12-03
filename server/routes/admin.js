@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { courierPosition, settleCourier, storeBalance, courierEarnings, postAdjustment } from '../lib/ledger.js';
 import * as fin from '../lib/finance.js';
+import * as daily from '../lib/dailyclose.js';
 import { config } from '../config.js';
 import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
@@ -826,6 +827,28 @@ export function registerAdmin(r) {
       sharePct: Number(getSetting('courier_delivery_share_pct', 40)),
     };
   });
+  // ---------- Daily close & payouts («الصرف اليومي») ----------
+  r.get('/api/admin/payouts', P('finance.view'), () => daily.payoutBoard());
+  r.post('/api/admin/payouts/courier/:id', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ reference: v.str({ min: 3, max: 60 }), method: v.oneOf(['bank_transfer', 'cash_office'], { optional: true }) }, body);
+    const st = daily.payCourier(Number(params.id), user, { reference: b.reference, method: b.method || 'bank_transfer' });
+    audit(user, 'payout.courier', 'statement', st.id, { reference: b.reference });
+    return { statement: st };
+  });
+  r.post('/api/admin/payouts/close-now', P('finance.settle'), ({ user }) => {
+    const out = daily.runDailyClose(daily.businessDay(), user.id);
+    audit(user, 'daily_close.manual', 'settings', null, out || {});
+    if (!out) throw conflict('تم إقفال هذا اليوم مسبقاً');
+    return out;
+  });
+  r.put('/api/admin/payouts/config', P('finance.settle'), requireFreshAuth, ({ user, body }) => {
+    if (user.role !== 'super_admin') throw forbidden('إعدادات الإقفال للمدير العام فقط');
+    const b = parse({ settlement_cycle: v.oneOf(['daily', 'weekly']), daily_close_hour: v.int({ min: 0, max: 23 }), store_pay_deadline_hours: v.int({ min: 0, max: 72 }), store_hold_after_hours: v.int({ min: 0, max: 168 }) }, body);
+    for (const [k, val] of Object.entries(b)) setSetting(k, val);
+    audit(user, 'daily_close.config', 'settings', null, b);
+    return daily.payoutBoard();
+  });
+
   // ---------- Finance centre (ledger-based reports + reconciliation) ----------
   const finPer = (query) => fin.period({ preset: query.preset, from: query.from, to: query.to });
   r.get('/api/admin/fin/overview', P('finance.view'), ({ user, query }) => fin.overview(user, finPer(query)));

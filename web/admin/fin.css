@@ -66,3 +66,11 @@
 .check { padding: .7rem .9rem; }
 .check:not(.ok) { grid-column: 1 / -1; }
 @media (max-width: 700px) { .fin-kpis .stat .v { font-size: 1.15rem; } .fin-kpis .stat { padding: .75rem; } .checks { grid-template-columns: 1fr; } }
+.pay-head { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.pay-list { display: grid; gap: .5rem; }
+.pay-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .7rem .9rem; }
+.pay-row.owes { border-inline-start: 4px solid #E03131; }
+.pay-amt { font-size: 1.05rem; white-space: nowrap; }
+.btn-xs { padding: .1rem .35rem; font-size: .75rem; min-height: 0; }
+.pay-form .input { padding: .35rem .5rem; }
+@media (max-width: 600px) { .pay-row .grow { flex-basis: 100%; } .pay-form { flex: 1 1 100%; } .pay-form .input { flex: 1; width: auto !important; } }

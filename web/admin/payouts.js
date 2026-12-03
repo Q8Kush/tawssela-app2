@@ -1,0 +1,111 @@
+// «الصرف اليومي» — the daily-close desk: match store transfers, pay couriers, chase overdue stores.
+// Nothing here moves money by itself: each transfer is made in the bank app, then recorded with its reference.
+import { html, mount, money, toast, busy, confirmDialog, fmtDateTime, modal } from '/shared/ui.js';
+
+const METHOD_AR = { bankak: 'بنكك', fawry: 'فوري', ocash: 'أوكاش', other: 'حساب بنكي' };
+const nf = new Intl.NumberFormat('en-US');
+const khTime = (iso) => new Date(iso).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Khartoum', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+const wa = (phone) => `https://wa.me/${String(phone || '').replace(/^0/, '249').replace(/\D/g, '')}`;
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(String(text)); toast(`تم نسخ ${what}`, 'success'); } catch { toast(String(text)); }
+}
+
+export async function pagePayouts(_ctx, D) {
+  const { shell, can, denied, api, router, statementDrawer } = D;
+  const c = shell('payouts', 'الصرف اليومي');
+  if (!can('finance.view')) return denied(c);
+  const settle = can('finance.settle');
+  const isOwner = api.user?.role === 'super_admin';
+  const d = await api.get('/api/admin/payouts');
+  const cfg = d.config;
+  const T = d.totals;
+  const missingAcc = d.couriers.filter((x) => x.amount > 0 && !x.payoutAccount).length;
+
+  mount(c, html`
+    <div class="card pay-head">
+      <div class="grow">
+        <div class="row wrap" style="gap:.5rem">${cfg.cycle === 'daily' ? html`<span class="badge green">الإقفال اليومي مفعّل</span>` : html`<span class="badge amber">الدورة الحالية: أسبوعية</span>`}
+          <span class="small">يُقفل اليوم الساعة <b class="num">${String(cfg.closeHour).padStart(2, '0')}:00</b> بتوقيت الخرطوم</span></div>
+        <div class="small muted" style="margin-top:.35rem">آخر إقفال: <b>${d.lastClose.label}</b> ${d.lastClose.done ? html`<span class="green">✓ تم</span>${d.lastClose.summary ? html` — ${d.lastClose.summary.stores} متجر · ${d.lastClose.summary.couriers} مندوب` : ''}` : html`<span class="amber">لم يُنفَّذ بعد</span>`} · الإقفال القادم: ${khTime(d.nextClose)}</div>
+        <div class="tiny muted" style="margin-top:.25rem">تذكير المتجر بعد ${cfg.remindAfterHours} ساعة من الإقفال · ${cfg.holdAfterHours ? html`إيقاف استقبال الطلبات بعد ${cfg.holdAfterHours} ساعة حتى يُحوّل` : 'بدون إيقاف تلقائي'}</div>
+      </div>
+      <div class="row wrap" style="gap:.4rem">${settle && cfg.cycle === 'daily' && !d.lastClose.done ? html`<button class="btn btn-primary btn-sm" id="close-now">🌙 إقفال الآن</button>` : ''}${isOwner ? html`<button class="btn btn-outline btn-sm" id="cfg">⚙️ إعدادات الإقفال</button>` : ''}</div>
+    </div>
+    ${d.bank ? html`<div class="alert info small" style="margin-top:.8rem">🏦 حساب توصيلة الذي تحوّل له المتاجر: <b>${d.bank.name}</b> — <b class="num">${d.bank.accountNo}</b> (${d.bank.accountName})</div>`
+      : html`<div class="alert warn small" style="margin-top:.8rem">⚠️ لم يُحدَّد حساب توصيلة لاستلام التحويلات — أضفه من «رسوم التسجيل والأكواد» (حساب الاستلام) حتى يظهر للمتاجر.</div>`}
+    <div class="grid grid-4 fin-kpis">
+      <div class="stat ${T.toMatch ? 'accent' : ''}"><span class="k">تحويلات متاجر بانتظار المطابقة</span><span class="v">${money(T.toMatch)}</span><span class="tiny">${d.pendingStore.length} تحويل</span></div>
+      <div class="stat dark"><span class="k">أرباح مناديب للصرف</span><span class="v">${money(T.toPay)}</span><span class="tiny">${d.couriers.filter((x) => x.amount > 0).length} مندوب${missingAcc ? ` · ${missingAcc} بدون حساب` : ''}</span></div>
+      <div class="stat"><span class="k">محصّل من المتاجر منذ الإقفال</span><span class="v">${money(T.collectedSinceClose)}</span><span class="tiny muted">مصروف للمناديب ${nf.format(T.paidOutSinceClose)}</span></div>
+      <div class="stat"><span class="k">لم تحوّله المتاجر بعد</span><span class="v">${money(T.overdue)}</span><span class="tiny ${T.late ? 'red' : 'muted'}">${T.late ? `متأخر ${nf.format(T.late)} · ` : ''}${d.overdue.filter((x) => x.held).length} متجر موقوف</span></div>
+    </div>
+
+    <section class="fin-sec"><h3>① تحويلات المتاجر — طابقها مع حساب توصيلة</h3>
+      ${d.pendingStore.length ? html`<div class="pay-list">${d.pendingStore.map((p) => html`<div class="card pay-row">
+        <div class="grow"><b>${p.store}</b> <a class="tiny" href="#" data-st="${p.statement_id}">كشف #${p.statement_id}</a><div class="small">رقم العملية: <b class="num">${p.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${p.reference}" data-what="رقم العملية">📋</button></div><div class="tiny muted">${fmtDateTime(p.recorded_at)}</div></div>
+        <b class="pay-amt">${money(p.amount)}</b>
+        ${settle ? html`<div class="row" style="gap:.35rem"><button class="btn btn-success btn-sm" data-verify="${p.id}">✓ وصل</button><button class="btn btn-outline btn-sm" data-reject="${p.id}">✕ لم يصل</button></div>` : ''}</div>`)}</div>`
+        : html`<p class="small muted">لا توجد تحويلات بانتظار المطابقة ✅</p>`}
+    </section>
+
+    <section class="fin-sec"><h3>② أرباح المناديب — حوّل ثم أدخل رقم العملية</h3>
+      <p class="tiny muted">انسخ رقم الحساب والمبلغ، حوّل من تطبيق البنك، ثم اكتب رقم العملية واضغط «تم التحويل». يُسجَّل في الدفاتر فوراً ويصل للمندوب إشعار.</p>
+      ${d.couriers.length ? html`<div class="pay-list">${d.couriers.map((x) => html`<div class="card pay-row ${x.amount < 0 ? 'owes' : ''}">
+        <div class="grow"><b>${x.name}</b> <span class="tiny muted num">${x.phone}</span> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} توصيلة · يوم ${x.day}</span>
+          ${x.amount < 0 ? html`<div class="small red">على المندوب لتوصيلة (خصومات) — يُحصَّل منه</div>`
+            : x.payoutAccount ? html`<div class="small">${METHOD_AR[x.payoutMethod] || ''}: <b class="num">${x.payoutAccount}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.payoutAccount}" data-what="رقم الحساب">📋</button> · ${x.payoutName}</div>`
+            : html`<div class="small amber">⚠️ لم يُضف حساب استلام — <a href="${wa(x.phone)}" target="_blank" rel="noopener">راسله واتساب</a> ليضيفه من «أرباحي»</div>`}</div>
+        <div class="row" style="gap:.3rem"><b class="pay-amt">${money(Math.abs(x.amount))}</b><button class="btn btn-ghost btn-xs" data-copy="${Math.abs(x.amount)}" data-what="المبلغ">📋</button></div>
+        ${settle && x.amount > 0 ? html`<form class="row pay-form" data-pay="${x.id}" style="gap:.35rem"><input class="input" name="ref" placeholder="رقم العملية" required minlength="3" style="width:9.5rem"><button class="btn btn-primary btn-sm">✓ تم التحويل</button></form>` : ''}
+        ${settle && x.amount < 0 ? html`<button class="btn btn-outline btn-sm" data-st="${x.id}">تسجيل التحصيل</button>` : ''}</div>`)}</div>`
+        : html`<p class="small muted">لا توجد أرباح مستحقة للصرف ✅</p>`}
+    </section>
+
+    <section class="fin-sec"><h3>③ متاجر لم تحوّل بعد</h3><p class="tiny muted">يصلها تذكير تلقائي بعد ${cfg.remindAfterHours} ساعة${cfg.holdAfterHours ? ` ويتوقف استقبال طلباتها بعد ${cfg.holdAfterHours} ساعة` : ''}.</p>
+      ${d.overdue.length ? html`<div class="pay-list">${d.overdue.map((o) => html`<div class="card pay-row">
+        <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
+        <b class="pay-amt">${money(o.amount)}</b><a class="btn btn-outline btn-sm" href="${wa(o.phone)}" target="_blank" rel="noopener">💬 واتساب</a></div>`)}</div>`
+        : html`<p class="small muted">كل المتاجر حوّلت ما عليها ✅</p>`}
+    </section>`);
+
+  const reload = () => router.run();
+  c.addEventListener('click', async (e) => {
+    const cp = e.target.closest('[data-copy]');
+    if (cp) { e.preventDefault(); return copy(cp.dataset.copy, cp.dataset.what); }
+    const st = e.target.closest('[data-st]');
+    if (st) { e.preventDefault(); return statementDrawer(Number(st.dataset.st)); }
+    const v = e.target.closest('[data-verify]');
+    if (v) return busy(v, async () => { await api.post(`/api/admin/payments/${v.dataset.verify}/verify`, { approve: true }); toast('تمت المطابقة وسُجّل التحويل في الدفاتر', 'success'); reload(); });
+    const rj = e.target.closest('[data-reject]');
+    if (rj) {
+      if (!(await confirmDialog({ title: 'التحويل لم يصل؟', message: 'سيُرفض هذا التحويل ويُطلب من المتجر التحقق وإعادة الإرسال. متابعة؟', confirmText: 'رفض التحويل', danger: true }))) return;
+      return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false }); toast('تم رفض التحويل'); reload(); });
+    }
+  });
+  c.querySelectorAll('[data-pay]').forEach((f) => f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('button');
+    busy(btn, async () => { await api.post(`/api/admin/payouts/courier/${f.dataset.pay}`, { reference: f.ref.value.trim() }); toast('تم تسجيل الصرف — وصل للمندوب إشعار', 'success'); reload(); });
+  }));
+  c.querySelector('#close-now')?.addEventListener('click', async (e) => {
+    if (!(await confirmDialog({ title: 'إقفال اليوم الآن', message: `سيُقفل يوم ${d.lastClose.label}: تصدر كشوف المتاجر وتُرسل لها، وتُجهَّز أرباح المناديب للصرف. يحدث هذا تلقائياً عادةً عند ${String(cfg.closeHour).padStart(2, '0')}:00.`, confirmText: 'إقفال' }))) return;
+    busy(e.target, async () => { const r = await api.post('/api/admin/payouts/close-now'); toast(`تم الإقفال: ${r.stores} متجر · ${r.couriers} مندوب`, 'success'); reload(); });
+  });
+  c.querySelector('#cfg')?.addEventListener('click', () => {
+    const m = modal({
+      title: '⚙️ إعدادات الإقفال اليومي',
+      body: html`<form id="cf" class="stack">
+        <div class="field"><label>دورة التسوية</label><select class="input" name="settlement_cycle"><option value="daily" ${cfg.cycle === 'daily' ? 'selected' : ''}>يومية (موصى بها)</option><option value="weekly" ${cfg.cycle === 'weekly' ? 'selected' : ''}>أسبوعية</option></select></div>
+        <div class="field"><label>ساعة الإقفال (بتوقيت الخرطوم)</label><select class="input" name="daily_close_hour">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${cfg.closeHour === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`)}</select></div>
+        <div class="field"><label>تذكير المتجر بعد (ساعات من الإقفال)</label><input class="input" type="number" min="0" max="72" name="store_pay_deadline_hours" value="${cfg.remindAfterHours}"></div>
+        <div class="field"><label>إيقاف استقبال الطلبات بعد (ساعات) — 0 = بدون إيقاف</label><input class="input" type="number" min="0" max="168" name="store_hold_after_hours" value="${cfg.holdAfterHours}"></div>
+        <p class="tiny muted">الإيقاف مؤقت ويُرفع تلقائياً بمجرد أن يُدخل المتجر رقم التحويل. العميل يرى «المتجر غير متاح مؤقتاً» فقط.</p></form>`,
+      foot: html`<button class="btn btn-primary" id="sv">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+    });
+    m.el.querySelector('#sv').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const f = m.el.querySelector('#cf');
+      await api.put('/api/admin/payouts/config', { settlement_cycle: f.settlement_cycle.value, daily_close_hour: Number(f.daily_close_hour.value), store_pay_deadline_hours: Number(f.store_pay_deadline_hours.value), store_hold_after_hours: Number(f.store_hold_after_hours.value) });
+      m.close(); toast('تم حفظ إعدادات الإقفال', 'success'); reload();
+    }));
+  });
+}

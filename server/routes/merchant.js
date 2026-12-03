@@ -8,7 +8,9 @@ import { regFeeConfig, feeShape, applyCouponLater, submitFeeReceipt } from '../l
 import { saveDataUrl } from '../lib/files.js';
 import * as ads from '../lib/ads.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
-import { getStatement, statementLines, partyConfirm, partyDispute } from '../lib/statements.js';
+import { getStatement, statementLines, partyConfirm, partyDispute, storePay } from '../lib/statements.js';
+import { dailyConfig, businessDay } from '../lib/dailyclose.js';
+import { getSetting } from '../db.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
 import { storeBalance } from '../lib/ledger.js';
 import { publish } from '../lib/events.js';
@@ -326,7 +328,21 @@ export function registerMerchant(r) {
   };
   r.get('/api/merchant/statements', guard, ({ user }) => {
     const s = myStore(user);
-    return { statements: q.all("SELECT id FROM statements WHERE party_type = 'store' AND party_id = ? AND status != 'pending_review' ORDER BY id DESC LIMIT 60", s.id).map((x) => getStatement(x.id)) };
+    const c = dailyConfig();
+    const bank = getSetting('store_reg_bank', null);
+    return {
+      statements: q.all("SELECT id FROM statements WHERE party_type = 'store' AND party_id = ? AND status != 'pending_review' ORDER BY id DESC LIMIT 60", s.id).map((x) => getStatement(x.id)),
+      cycle: c.cycle, closeHour: c.closeHour, remindAfterHours: c.remindAfterHours, holdAfterHours: c.holdAfterHours, nextClose: businessDay(new Date(Date.now() + 86400e3), 0, c.closeHour).end,
+      payTo: bank?.accountNo ? bank : null, financeHold: !!q.get('SELECT finance_hold FROM stores WHERE id = ?', s.id)?.finance_hold,
+    };
+  });
+  // The store transferred its dues and enters the bank transfer number (Tawseela then matches it).
+  r.post('/api/merchant/statements/:id/pay', guard, ({ user, params, body }) => {
+    myStatement(user, params.id);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), amount: v.int({ min: 1, max: 100_000_000, optional: true }) }, body);
+    const out = storePay(Number(params.id), user, b);
+    audit(user, 'statement.store_paid', 'statement', out.statement.id, { amount: out.payment.amount, reference: out.payment.reference });
+    return out;
   });
   r.get('/api/merchant/statements/:id', guard, ({ user, params }) => {
     const st = myStatement(user, params.id);
