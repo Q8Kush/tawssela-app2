@@ -3,6 +3,7 @@ import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { themeButton } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -32,6 +33,7 @@ function shell(active, content, title) {
     <div class="main">
       <div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><h1 class="grow">${title}</h1>
         ${s.approval_status === 'approved' ? html`<div class="seg" role="group" aria-label="حالة المتجر">${[['open', '🟢 مفتوح'], ['busy', '🟠 مزدحم'], ['closed', '🔴 مغلق']].map(([k, t]) => html`<button class="${s.op_status === k ? 'active' : ''}" data-act="opstatus" data-v="${k}">${t}</button>`)}</div>` : approvalBadge(s.approval_status)}
+        ${raw(themeButton())}
         <button class="icon-btn" data-act="sound" title="التنبيه الصوتي" aria-label="التنبيه الصوتي">${st.soundOn ? '🔔' : '🔕'}</button>
       </div>
       <div class="content" id="content">${content}</div>
@@ -72,7 +74,7 @@ function paymentBlock(o) {
     <div class="row between small"><span>رقم العملية</span><b class="num" dir="ltr">${o.payment_ref || '—'}</b></div>
     ${o.pay_account_no ? html`<div class="tiny muted">حُوّل إلى: ${o.pay_bank_name || ''} <span class="num" dir="ltr">${o.pay_account_no}</span></div>` : ''}
     ${o.payment_receipt ? html`<button type="button" class="rcpt-thumb" data-act="rcpt" data-file="${o.payment_receipt}" style="display:block;width:100%;margin-top:.4rem;padding:0;border:0;background:none;cursor:zoom-in">
-      ${/\.pdf$/.test(o.payment_receipt) ? html`<span class="btn btn-sm btn-outline btn-block">🧾 فتح الإيصال (PDF)</span>` : html`<img data-rcpt="${o.payment_receipt}" alt="إيصال التحويل" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:#f1f3f5;min-height:60px">`}</button>`
+      ${/\.pdf$/.test(o.payment_receipt) ? html`<span class="btn btn-sm btn-outline btn-block">🧾 فتح الإيصال (PDF)</span>` : html`<img data-rcpt="${o.payment_receipt}" alt="إيصال التحويل" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:var(--gray-50);min-height:60px">`}</button>`
       : html`<div class="small red" style="margin-top:.3rem">لا يوجد إيصال مرفق</div>`}
   </div>`;
 }
@@ -406,9 +408,9 @@ async function pageStatements() {
   const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
   mount(c, html`
     ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
-    ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:#fff">
+    ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:var(--on-orange)">
         <div class="small">المطلوب تحويله لتوصيلة الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
-        ${d.payTo ? html`<div class="small" style="margin-top:.3rem">حوّل إلى: <b>${d.payTo.name}</b> — <b class="num">${d.payTo.accountNo}</b> (${d.payTo.accountName}) <button class="btn btn-sm" style="background:#fff;color:var(--orange)" data-act="copyacc">📋 نسخ الحساب</button></div>` : ''}
+        ${d.payTo ? html`<div class="small" style="margin-top:.3rem">حوّل إلى: <b>${d.payTo.name}</b> — <b class="num">${d.payTo.accountNo}</b> (${d.payTo.accountName}) <button class="btn btn-sm" style="background:var(--on-orange);color:var(--orange)" data-act="copyacc">📋 نسخ الحساب</button></div>` : ''}
         <div class="row wrap" style="gap:.4rem;margin-top:.6rem">${due.map((x) => html`<button class="btn btn-sm" style="background:#fff;color:#111" data-act="pay" data-id="${x.id}">💸 ادفع كشف #${x.id} (${money(owedNow(x))})</button>`)}</div></div>` : ''}
     <div class="alert info" style="margin-bottom:1rem">${d.cycle === 'daily'
       ? html`العميل يدفع لكم المبلغ كاملاً. <b>كل يوم الساعة ${hh(d.closeHour)} صباحاً</b> بتوقيت الخرطوم يُقفل اليوم ويصدر كشف بما يخص توصيلة (رسوم التوصيل والإكراميات وأي رسوم إعلان). حوّل المبلغ ثم اضغط «ادفع» وأدخل رقم العملية.${d.holdAfterHours ? html` <b>إذا لم يُحوَّل خلال ${d.holdAfterHours} ساعة من الإقفال يتوقف استقبال الطلبات مؤقتاً حتى التحويل.</b>` : ''} لديكم ملاحظة على كشف؟ اضغط «اعتراض» قبل الدفع.`
@@ -452,7 +454,7 @@ async function statementModal(id, list = null) {
       <div class="grid grid-2 stack-sm" style="margin-top:.8rem">
         <div class="card flat"><h4 style="margin-bottom:.4rem">المبيعات (ملككم)</h4>${row('الطلبات المكتملة', s.orders_count)}${row('قيمة المنتجات', money(s.orders_value))}${row('طلبات ملغاة (لا تُحتسب)', s.cancelled_count)}${row('تعذّر توصيلها', s.failed_count)}</div>
         <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص توصيلة</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${s.ad_fees ? row('رسوم «ادفع على النتيجة» (طلبات جاءت من إعلانك)', money(s.ad_fees)) : ''}${row('خصومات أكواد توصيلة (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
-      <div class="card ${s.closing_balance > 0 ? '' : 'card-dark'}" style="margin-top:.8rem;${s.closing_balance > 0 ? 'background:var(--orange);color:#fff' : ''}">
+      <div class="card ${s.closing_balance > 0 ? '' : 'card-dark'}" style="margin-top:.8rem;${s.closing_balance > 0 ? 'background:var(--orange);color:var(--on-orange)' : ''}">
         <div class="small">${s.closing_balance > 0 ? 'المبلغ المستحق منكم لتوصيلة' : s.closing_balance < 0 ? 'المبلغ المستحق لكم من توصيلة' : 'لا يوجد مبلغ مستحق'}</div><div style="font-size:1.6rem;font-weight:800">${money(Math.abs(s.closing_balance))}</div>
         <div class="small">المسدّد والمؤكَّد: ${money(s.verified_paid)} · المتبقي: ${money(Math.abs(s.remaining))}${s.previous_balance ? html` · أرصدة كشوف سابقة مفتوحة: ${money(s.previous_balance)}` : ''}</div></div>
       ${s.dispute_reason ? html`<div class="alert warn" style="margin-top:.6rem">ملاحظة: ${s.dispute_reason}</div>` : ''}

@@ -1,6 +1,6 @@
 /* «المركز المالي» + spreadsheet grid (xtable) */
 .fin-tabs { display: flex; gap: .35rem; overflow-x: auto; padding-bottom: .3rem; margin-bottom: .9rem; scrollbar-width: thin; }
-.fin-tabs a { flex: none; display: inline-flex; align-items: center; gap: .35rem; padding: .5rem .85rem; border-radius: 12px; background: #fff; box-shadow: var(--shadow); font-weight: 700; font-size: .86rem; color: var(--gray-600, #555); }
+.fin-tabs a { flex: none; display: inline-flex; align-items: center; gap: .35rem; padding: .5rem .85rem; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); font-weight: 700; font-size: .86rem; color: var(--gray-600, #555); }
 .fin-tabs a.active { background: var(--black); color: #fff; }
 .fin-period { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .7rem .9rem; margin-bottom: 1rem; }
 .fin-period .chips { gap: .3rem; }
@@ -17,10 +17,10 @@
 .fin-health small { font-weight: 600; opacity: .85; }
 .split-bar { display: flex; height: 34px; border-radius: 10px; overflow: hidden; font-size: .76rem; font-weight: 800; color: #fff; }
 .split-bar span { display: flex; align-items: center; justify-content: center; min-width: 4.5rem; white-space: nowrap; }
-.split-bar .t { background: var(--orange, #FF5A00); } .split-bar .c { background: #1971C2; }
+.split-bar .t { background: var(--orange); } .split-bar .c { background: #1971C2; }
 .day-bars { display: flex; align-items: flex-end; gap: 4px; height: 140px; padding-top: .5rem; overflow-x: auto; }
 .day-bars .db { flex: 1 0 22px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
-.day-bars .bar { width: 100%; max-width: 30px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, #FF8A3D, var(--orange, #FF5A00)); }
+.day-bars .bar { width: 100%; max-width: 30px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, color-mix(in srgb, var(--orange) 70%, #fff), var(--orange)); }
 .day-bars .bar.neg { background: #E03131; }
 .day-bars small { font-size: .6rem; color: var(--gray-500); direction: ltr; }
 .checks { display: grid; gap: .6rem; }
@@ -28,7 +28,7 @@
 .check.high { border-inline-start: 4px solid #E03131; } .check.medium { border-inline-start: 4px solid #F59F00; } .check.ok { border-inline-start: 4px solid #2F9E44; }
 .check .xt { margin-top: .5rem; }
 
-.xt { background: #fff; border-radius: var(--radius, 16px); box-shadow: var(--shadow); overflow: hidden; }
+.xt { background: var(--surface); border-radius: var(--radius, 16px); box-shadow: var(--shadow); overflow: hidden; }
 .xt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem .75rem; border-bottom: 1px solid var(--gray-100, #eee); }
 .xt-title { font-size: .98rem; }
 .xt-q { width: auto; min-width: 12rem; flex: 0 1 18rem; padding: .35rem .6rem; }
@@ -39,17 +39,17 @@
 .xt-table th:hover { background: #EBEDF0; }
 .xt-table td { padding: .45rem .6rem; border-bottom: 1px solid #F1F3F5; white-space: nowrap; vertical-align: middle; }
 .xt-table tbody tr:nth-child(even) td { background: #FCFCFD; }
-.xt-table tbody tr:hover td { background: #FFF4EC; }
+.xt-table tbody tr:hover td { background: var(--orange-50); }
 .xt-table tbody tr.click { cursor: pointer; }
 .xt-table .n { text-align: left; font-variant-numeric: tabular-nums; }
 .xt-table th.n { text-align: left; }
 .xt-table td:first-child, .xt-table th:first-child { position: sticky; right: 0; z-index: 1; background: inherit; }
-.xt-table tbody td:first-child { background: #fff; }
+.xt-table tbody td:first-child { background: var(--surface); }
 .xt-table tbody tr:nth-child(even) td:first-child { background: #FCFCFD; }
 .xt-table th:first-child { z-index: 3; background: #F4F5F7; }
-.xt-table tfoot td { position: sticky; bottom: 0; background: #FFF4EC; border-top: 2px solid var(--orange, #FF5A00); font-weight: 800; padding: .55rem .6rem; white-space: nowrap; }
+.xt-table tfoot td { position: sticky; bottom: 0; background: var(--orange-50); border-top: 2px solid var(--orange); font-weight: 800; padding: .55rem .6rem; white-space: nowrap; }
 .xt-table .neg { color: #C92A2A; }
-.xt-table .orange { color: var(--orange, #FF5A00); }
+.xt-table .orange { color: var(--orange); }
 .xt-table .bold { font-weight: 800; }
 @media (max-width: 700px) { .xt-q { flex: 1 1 100%; } .xt-table { font-size: .78rem; } .fin-period { padding: .6rem; } }
 @media print {

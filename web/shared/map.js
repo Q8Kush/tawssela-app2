@@ -78,7 +78,9 @@ function arabicLabels(map) {
     } catch { /* style changed */ }
   }
 }
+const brandHex = () => (getComputedStyle(document.documentElement).getPropertyValue('--orange').trim() || '#881337');
 function markerEl(emoji, bg = '#0F0F11', label = '') {
+  if (bg === 'brand') bg = brandHex();
   const el = document.createElement('div');
   el.className = 'tw-marker';
   el.style.setProperty('--bg', /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : '#0F0F11');
@@ -178,7 +180,7 @@ async function glShowMap(el, markers, { zoom = 15, pitch = 45 } = {}) {
   };
   map.on('load', () => {
     map.addSource('tw-route', { type: 'geojson', data: routeLine([]) });
-    map.addLayer({ id: 'tw-route', type: 'line', source: 'tw-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#FF5A00', 'line-width': 4, 'line-opacity': 0.85, 'line-dasharray': [1.5, 1.5] } });
+    map.addLayer({ id: 'tw-route', type: 'line', source: 'tw-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': brandHex(), 'line-width': 4, 'line-opacity': 0.85, 'line-dasharray': [1.5, 1.5] } });
     draw(markers);
   });
   draw(markers);

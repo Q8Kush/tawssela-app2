@@ -7,8 +7,8 @@
   "scope": "/merchant/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0F0F11",
-  "theme_color": "#0F0F11",
+  "background_color": "#FAF8F4",
+  "theme_color": "#065F46",
   "icons": [
     {
       "src": "/icons/icon-192.png",

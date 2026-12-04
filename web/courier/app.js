@@ -1,8 +1,9 @@
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Courier / Rider app — availability, dispatch requests, step-by-step delivery, wallet & COD settlement view.
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
-  bindActions, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
+  bindActions, raw, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { themeButton } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -20,7 +21,7 @@ function header(title, sub = '') {
   top.classList.remove('hidden');
   const p = st.me?.profile;
   mount(top, html`<div class="row between"><div><h2>${title}</h2>${sub ? html`<div class="tiny" style="opacity:.7">${sub}</div>` : ''}</div>
-    ${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}" style="${p.shift_id ? '' : 'background:#24242A'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}</div>`);
+    <div class="row">${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}${raw(themeButton())}</div></div>`);
 }
 async function refreshMe() { st.me = await api.get('/api/courier/me'); return st.me; }
 
@@ -53,7 +54,7 @@ async function pageHome() {
   mount(view, html`
     <div class="online-card ${shift ? 'on' : ''}"><div class="grow"><h2>${shift ? 'ورديتك مفتوحة' : 'لا توجد وردية مفتوحة'}</h2>
       <p class="small" style="opacity:.85">${shift ? html`منذ ${durationAr(shift.started_at)} · <span class="num">${shift.deliveries}</span> توصيلة · ${money(shift.earnings)}` : 'افتح وردية لتصلك عروض التوصيل في مدينتك'}</p></div>
-      <button class="btn ${shift ? 'btn-dark' : 'btn-primary'}" style="${shift ? '' : 'background:#0F0F11'}" data-act="${shift ? 'close' : 'open'}">${shift ? 'إغلاق الوردية' : 'بدء الوردية'}</button></div>
+      <button class="btn ${shift ? 'btn-dark' : 'btn-primary'}" style="${shift ? '' : 'background:var(--gold);color:var(--on-gold)'}" data-act="${shift ? 'close' : 'open'}">${shift ? 'إغلاق الوردية' : 'بدء الوردية'}</button></div>
     ${shift ? html`<div class="alert ${gpsOk ? 'ok' : 'danger'}" style="margin-top:.8rem">${gpsOk ? html`📡 موقعك محدّث (قبل <span class="num">${eligibility.gpsAgeSec}</span> ث)` : '📡 موقعك غير محدّث — افتح التطبيق واسمح بالوصول للموقع، وإلا لن تصلك عروض'}</div>` : ''}
     <div id="push-nudge"></div>
     ${position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 لديك نقد من طلبات قديمة: ${money(position.cashHeld)} — سلّمه للإدارة.</div>` : ''}
@@ -146,7 +147,7 @@ async function pageActive() {
     </div>`);
   const me = st.me?.profile;
   try { st.amap?.map?.remove?.(); } catch { /* */ }
-  showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean)).then((c) => { st.amap = c; }).catch((e) => console.warn('[map]', e));
+  showMap($('#amap'), [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: 'brand', label: 'العميل' }, me?.lat ? { lat: me.lat, lng: me.lng, emoji: '🛵', label: 'موقعي' } : null].filter(Boolean)).then((c) => { st.amap = c; }).catch((e) => console.warn('[map]', e));
   const step = (path, msg) => (el) => busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/${path}`); toast(msg, 'success'); pageActive(); });
   bind({
     arrived: step('arrived', 'تم تأكيد وصولك للمتجر'),

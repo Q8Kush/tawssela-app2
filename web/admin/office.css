@@ -12,7 +12,7 @@
 .office-wall.night .sky { background: linear-gradient(180deg, #1B1F3B, #364FC7); }
 .office-wall.night .orb { background: #F8F9FA; box-shadow: 0 0 14px #E9ECEF; width: 16px; height: 16px; }
 .ow-sign { justify-self: center; text-align: center; background: #1F2128; color: #fff; padding: .45rem 1.2rem; border-radius: 12px; box-shadow: 0 6px 16px rgba(0,0,0,.2); }
-.ow-sign b { display: block; font-size: 1.25rem; color: var(--orange, #FF5A00); letter-spacing: .5px; }
+.ow-sign b { display: block; font-size: 1.25rem; color: var(--orange); letter-spacing: .5px; }
 .ow-sign small { opacity: .85; font-size: .72rem; }
 .ow-clock { text-align: center; background: #fff; border-radius: 14px; padding: .35rem .8rem; box-shadow: 0 4px 12px rgba(0,0,0,.08); border: 2px solid #E6DFD3; }
 .ow-clock b { display: block; font-size: 1.05rem; }
@@ -35,7 +35,7 @@
 .cooler { position: absolute; bottom: .3rem; inset-inline-end: .7rem; font-size: 1.7rem; opacity: .9; pointer-events: none; }
 
 /* ---------- desk ---------- */
-.desk { --c: #FF5A00; position: relative; display: block; color: inherit; text-decoration: none; padding-top: 2.6rem; transition: transform .25s ease; outline: none; }
+.desk { --c: var(--orange); position: relative; display: block; color: inherit; text-decoration: none; padding-top: 2.6rem; transition: transform .25s ease; outline: none; }
 .desk:hover, .desk:focus-visible { transform: translateY(-4px); }
 .desk:focus-visible .desk-front { box-shadow: 0 0 0 3px var(--c); }
 .desk .bubble { position: absolute; top: 0; inset-inline: 6%; z-index: 3; display: flex; gap: .35rem; align-items: center; background: #fff; border-radius: 12px; padding: .3rem .55rem;
@@ -89,7 +89,7 @@
 .desk.s-working .monitor .screen i { opacity: .95; animation: ofc-type 1.4s steps(6) infinite; }
 .desk.s-working .monitor .screen i:nth-child(2) { animation-delay: .3s; } .desk.s-working .monitor .screen i:nth-child(3) { animation-delay: .6s; } .desk.s-working .monitor .screen i:nth-child(4) { animation-delay: .9s; }
 .desk.s-working .extra .steam { animation: ofc-steam 2s ease-in-out infinite; }
-.desk.s-working .lamp, .desk.s-working .tag .dot { background: #FF5A00; box-shadow: 0 0 0 3px rgba(255,90,0,.25); animation: ofc-pulse 1.2s ease-in-out infinite; }
+.desk.s-working .lamp, .desk.s-working .tag .dot { background: var(--orange); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 25%, transparent); animation: ofc-pulse 1.2s ease-in-out infinite; }
 .desk.s-waiting .lamp, .desk.s-waiting .tag .dot { background: #F59F00; box-shadow: 0 0 0 3px rgba(245,159,0,.25); animation: ofc-pulse 2s ease-in-out infinite; }
 .desk.s-under_review .lamp, .desk.s-under_review .tag .dot { background: #1C7ED6; }
 .desk.s-error .lamp, .desk.s-error .tag .dot { background: #E03131; animation: ofc-pulse .8s ease-in-out infinite; }

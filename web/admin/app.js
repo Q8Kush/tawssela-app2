@@ -2,6 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { themeButton } from '/shared/prefs.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 import { createAiOffice } from './ai-office.js';
 import { pageFin } from './fin.js';
@@ -45,7 +46,7 @@ function shell(active, title, actions = '') {
         <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
     <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
-      <h1 class="grow">${title}</h1>${actions}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
+      <h1 class="grow">${title}</h1>${actions}${raw(themeButton())}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
   bindActions(root, {
     logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; location.hash = '#/login'; },
     pw: () => (st.me.role === 'super_admin' ? router.go('#/security') : changePasswordDialog(api)),

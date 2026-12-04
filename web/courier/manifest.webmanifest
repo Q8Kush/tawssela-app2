@@ -7,8 +7,8 @@
   "scope": "/courier/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0F0F11",
-  "theme_color": "#0F0F11",
+  "background_color": "#FAF8F4",
+  "theme_color": "#7A5C0E",
   "icons": [
     {
       "src": "/icons/icon-192.png",

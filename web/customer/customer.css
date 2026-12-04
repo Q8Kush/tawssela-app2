@@ -1,21 +1,21 @@
 /* Customer app (Keeta-style, mobile-first) */
 .c-app { max-width: 760px; margin: 0 auto; min-height: 100vh; background: var(--white); position: relative; padding-bottom: calc(76px + var(--safe-bottom)); }
 @media (min-width: 761px) { body { background: var(--gray-50); } .c-app { box-shadow: 0 0 0 1px var(--gray-100); } }
-.c-top { position: sticky; top: 0; z-index: 50; background: #fff; padding: calc(.7rem + var(--safe-top)) calc(1rem + var(--safe-right)) .6rem calc(1rem + var(--safe-left)); border-bottom: 1px solid transparent; transition: border .2s, box-shadow .2s; }
+.c-top { position: sticky; top: 0; z-index: 50; background: var(--surface); padding: calc(.7rem + var(--safe-top)) calc(1rem + var(--safe-right)) .6rem calc(1rem + var(--safe-left)); border-bottom: 1px solid transparent; transition: border .2s, box-shadow .2s; }
 .c-top.scrolled { border-bottom-color: var(--gray-100); box-shadow: 0 6px 20px rgba(0,0,0,.04); }
 .loc-btn { display: flex; align-items: center; gap: .45rem; border: 0; background: none; cursor: pointer; padding: 0; text-align: right; min-width: 0; }
 .loc-btn .pin { width: 38px; height: 38px; border-radius: 12px; background: var(--orange-50); display: grid; place-items: center; font-size: 1.1rem; flex-shrink: 0; }
 .loc-btn .t1 { font-size: .72rem; color: var(--gray-500); font-weight: 700; }
-.loc-btn .t2 { font-weight: 800; color: var(--black); max-width: 52vw; }
+.loc-btn .t2 { font-weight: 800; color: var(--heading); max-width: 52vw; }
 .searchbar { display: flex; align-items: center; gap: .5rem; background: var(--gray-50); border-radius: 14px; padding: 0 .85rem; height: 46px; margin-top: .6rem; border: 1.5px solid transparent; }
-.searchbar:focus-within { border-color: var(--orange); background: #fff; }
+.searchbar:focus-within { border-color: var(--orange); background: var(--surface); }
 .searchbar input { border: 0; background: transparent; outline: none; flex: 1; height: 100%; min-width: 0; }
 .c-view { padding: 0 1rem 1rem; }
-.c-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 760px; background: #fff; border-top: 1px solid var(--gray-100); display: grid; grid-template-columns: repeat(4, 1fr); z-index: 60; padding-bottom: var(--safe-bottom); }
+.c-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 760px; background: var(--surface); border-top: 1px solid var(--gray-100); display: grid; grid-template-columns: repeat(4, 1fr); z-index: 60; padding-bottom: var(--safe-bottom); }
 .c-nav a { display: flex; flex-direction: column; align-items: center; padding: .45rem 0 .5rem; font-size: .72rem; font-weight: 700; color: var(--gray-500); gap: 1px; }
 .c-nav a span { font-size: 1.25rem; filter: grayscale(1); opacity: .65; }
 .c-nav a.active { color: var(--orange); } .c-nav a.active span { filter: none; opacity: 1; }
-.cart-bar { position: fixed; bottom: calc(66px + var(--safe-bottom)); left: 50%; transform: translateX(-50%); width: calc(100% - 2rem); max-width: 728px; z-index: 55; background: var(--orange); color: #fff; border-radius: 16px; padding: .7rem 1rem; display: flex; align-items: center; gap: .75rem; box-shadow: 0 10px 30px rgba(255,90,0,.4); cursor: pointer; animation: up .25s; border: 0; font-weight: 800; }
+.cart-bar { position: fixed; bottom: calc(66px + var(--safe-bottom)); left: 50%; transform: translateX(-50%); width: calc(100% - 2rem); max-width: 728px; z-index: 55; background: var(--orange); color: var(--on-orange); border-radius: 16px; padding: .7rem 1rem; display: flex; align-items: center; gap: .75rem; box-shadow: 0 10px 30px color-mix(in srgb, var(--orange) 40%, transparent); cursor: pointer; animation: up .25s; border: 0; font-weight: 800; }
 .cart-bar .count { background: rgba(0,0,0,.18); border-radius: 10px; min-width: 32px; height: 32px; display: grid; place-items: center; }
 /* Hero slider */
 .hero-slider { position: relative; margin: .4rem -1rem 0; }
@@ -28,7 +28,7 @@
 .slide p { font-size: .86rem; opacity: .95; max-width: 60%; margin-top: .3rem; }
 .slide .art { position: absolute; left: .6rem; bottom: .2rem; font-size: 3rem; letter-spacing: -.6rem; z-index: 1; filter: drop-shadow(0 8px 12px rgba(0,0,0,.25)); animation: float 4s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-6px) rotate(-3deg); } }
-.slide .cta { align-self: flex-start; background: #fff; color: var(--black); font-weight: 800; font-size: .8rem; padding: .3rem .8rem; border-radius: 99px; }
+.slide .cta { align-self: flex-start; background: #fff; color: #141414; font-weight: 800; font-size: .8rem; padding: .3rem .8rem; border-radius: 99px; }
 .dots { display: flex; justify-content: center; gap: 5px; margin-top: .55rem; }
 .dots i { width: 6px; height: 6px; border-radius: 99px; background: var(--gray-200); transition: .3s; }
 .dots i.on { width: 20px; background: var(--orange); }
@@ -45,7 +45,7 @@
 .hscroll .scard { flex: 0 0 236px; scroll-snap-align: start; }
 .scard .cover { height: 124px; border-radius: 16px; }
 .scard .cover .emoji { font-size: 3rem; }
-.scard .logo { position: absolute; top: 92px; right: 10px; width: 48px; height: 48px; border-radius: 14px; border: 3px solid #fff; box-shadow: var(--shadow); background: #fff; }
+.scard .logo { position: absolute; top: 92px; right: 10px; width: 48px; height: 48px; border-radius: 14px; border: 3px solid #fff; box-shadow: var(--shadow); background: var(--surface); }
 .scard .logo .emoji { font-size: 1.5rem; }
 .scard .body { padding: .6rem .15rem 0; }
 .scard .body.with-logo { padding-top: 1.25rem; }
@@ -63,14 +63,14 @@
 /* Store page */
 .st-cover { height: 190px; margin: 0 -1rem; position: relative; }
 .st-cover .media { height: 100%; } .st-cover .emoji { font-size: 4.5rem; }
-.st-back { position: absolute; top: .8rem; right: .8rem; z-index: 2; background: #fff; }
+.st-back { position: absolute; top: .8rem; right: .8rem; z-index: 2; background: var(--surface); }
 .st-head { margin-top: -2.2rem; position: relative; z-index: 2; }
-.st-head .logo { width: 64px; height: 64px; border-radius: 18px; border: 4px solid #fff; box-shadow: var(--shadow); background: #fff; }
+.st-head .logo { width: 64px; height: 64px; border-radius: 18px; border: 4px solid #fff; box-shadow: var(--shadow); background: var(--surface); }
 .st-head .logo .emoji { font-size: 2rem; }
 .metrics { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; border: 1px solid var(--gray-100); border-radius: 14px; padding: .55rem 0; margin-top: .75rem; }
 .metrics > div + div { border-right: 1px solid var(--gray-100); }
 .metrics b { display: block; font-size: .92rem; } .metrics span { font-size: .7rem; color: var(--gray-500); font-weight: 700; }
-.cat-tabs { position: sticky; top: var(--top-h, 66px); z-index: 40; background: #fff; margin: 0 -1rem; padding: .55rem 1rem; border-bottom: 1px solid var(--gray-100); }
+.cat-tabs { position: sticky; top: var(--top-h, 66px); z-index: 40; background: var(--surface); margin: 0 -1rem; padding: .55rem 1rem; border-bottom: 1px solid var(--gray-100); }
 .prod-row { display: flex; gap: .8rem; padding: .9rem 0; border-bottom: 1px solid var(--gray-100); cursor: pointer; }
 .prod-row .media { width: 96px; height: 96px; border-radius: 14px; flex-shrink: 0; }
 .prod-row.oos { opacity: .5; cursor: default; }
@@ -91,12 +91,12 @@
 
 /* Install button (top bar) */
 .install-btn { display: inline-flex; align-items: center; gap: .25rem; border: 1px solid var(--orange); background: var(--orange-50); color: var(--orange); font-weight: 800; font-size: .72rem; padding: .28rem .55rem; border-radius: 999px; cursor: pointer; white-space: nowrap; }
-.install-btn:hover { background: var(--orange); color: #fff; }
+.install-btn:hover { background: var(--orange); color: var(--on-orange); }
 @media (max-width: 360px) { .install-btn span { display: none; } }
-.install-step { flex: 0 0 28px; height: 28px; border-radius: 50%; background: var(--orange); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.install-step { flex: 0 0 28px; height: 28px; border-radius: 50%; background: var(--orange); color: var(--on-orange); display: grid; place-items: center; font-weight: 800; }
 /* Free promotion spaces */
 .slide.ad-space { background: repeating-linear-gradient(135deg, #1b1b20 0 14px, #222228 14px 28px); border: 2px dashed rgba(255,138,61,.7); text-decoration: none; }
-.slide.ad-space .cta { background: var(--orange); color: #fff; }
+.slide.ad-space .cta { background: var(--orange); color: var(--on-orange); }
 .ad-space-card .cover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; border: 2px dashed var(--orange); background: var(--orange-50); color: var(--orange); }
 .ad-space-card .cover span { font-size: 1.8rem; } .ad-space-card .cover small { color: var(--gray-500); font-weight: 700; }
 /* Footer (compact) */
@@ -112,6 +112,30 @@
 .c-view { padding-left: calc(1rem + var(--safe-left)); padding-right: calc(1rem + var(--safe-right)); }
 .c-nav { padding-left: var(--safe-left); padding-right: var(--safe-right); }
 
-.install-card { width: 100%; display: flex; align-items: center; gap: .7rem; text-align: right; border: 1px solid var(--orange); background: linear-gradient(135deg, #fff4ec, #fff); border-radius: 16px; padding: .75rem .9rem; cursor: pointer; font: inherit; color: inherit; margin-top: .8rem; }
+.install-card { width: 100%; display: flex; align-items: center; gap: .7rem; text-align: right; border: 1px solid var(--orange); background: linear-gradient(135deg, var(--orange-50), var(--surface)); border-radius: 16px; padding: .75rem .9rem; cursor: pointer; font: inherit; color: inherit; margin-top: .8rem; }
 .install-card > span:first-child { font-size: 1.6rem; } .install-card div { flex: 1; display: flex; flex-direction: column; } .install-card small { color: var(--gray-500); font-size: .74rem; }
-.install-card .go { background: var(--orange); color: #fff; font-weight: 800; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px; }
+.install-card .go { background: var(--orange); color: var(--on-orange); font-weight: 800; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px; }
+
+/* ===== Theme v2 «الأناقة الهادئة» (see styles.css theme layer) ===== */
+/* ---------- Customer & courier apps: editorial header, floating nav ---------- */
+.c-app { background: var(--canvas); padding-bottom: calc(96px + var(--safe-bottom)); }
+@media (min-width: 761px) { body { background: var(--canvas-2); } .c-app { box-shadow: 0 0 0 1px var(--gray-100); } }
+.c-top { background: var(--canvas); }
+.c-top::after { content: ''; position: absolute; inset-inline: 1rem; bottom: 0; height: 1px; background: color-mix(in srgb, var(--gold) 55%, transparent); }
+.c-top.scrolled { border-bottom-color: transparent; box-shadow: 0 10px 24px rgba(20,16,10,.06); }
+.c-top h2 { font-size: 1.4rem; }
+.c-top .tiny { color: var(--gold-text); font-weight: 600; opacity: 1 !important; }
+.searchbar { background: var(--surface); border-radius: 999px; box-shadow: 0 1px 2px rgba(20,16,10,.04), 0 6px 18px rgba(20,16,10,.06); border-color: transparent; }
+.loc-btn .pin { border-radius: 50%; border: 1px solid var(--gold); background: transparent; }
+.loc-btn .t1 { color: var(--gold-text); }
+.c-nav { bottom: calc(12px + var(--safe-bottom)); width: calc(100% - 28px); max-width: 520px; border-radius: 999px; background: var(--brand-deep); border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); box-shadow: 0 14px 34px rgba(20,16,10,.28); padding: 6px; gap: 4px; }
+.c-nav a { color: #D9CBA0; border-radius: 999px; padding: .35rem 0 .4rem; font-weight: 600; }
+.c-nav a span { filter: grayscale(1) brightness(1.6); opacity: .75; }
+.c-nav a.active { background: var(--gold); color: var(--on-gold); font-weight: 700; }
+.c-nav a.active span { filter: none; opacity: 1; }
+html[data-theme="dark"] .c-nav { background: #0B0A0D; }
+.cart-bar { bottom: calc(88px + var(--safe-bottom)); border-radius: 999px; box-shadow: 0 12px 28px color-mix(in srgb, var(--orange) 35%, transparent); }
+
+.vtile.dark { background: var(--brand-deep); }
+html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var(--gray-100); }
+@media (max-width: 480px) { .c-top .install-btn span { display: none; } .c-top .icon-btn { width: 36px; height: 36px; } .loc-btn .t2 { max-width: 40vw; } }

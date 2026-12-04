@@ -2,6 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { themeButton } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -107,10 +108,11 @@ function renderTop({ search = true, title = null, back = null } = {}) {
   top.classList.remove('hidden');
   const a = currentAddress();
   mount(top, html`
-    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div><span></span></div>` : html`
+    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div>${raw(themeButton())}</div>` : html`
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">
+        ${raw(themeButton())}
         ${canOfferInstall() ? html`<button class="install-btn" data-act="install" aria-label="تحميل التطبيق">📲 <span>تحميل التطبيق</span></button>` : ''}
         ${api.token ? html`<a class="icon-btn" href="#/notifications" aria-label="الإشعارات">🔔<span class="dot hidden" id="notif-dot"></span></a>` : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
         <a class="icon-btn" href="#/cart" aria-label="السلة">🛒${cart.count() ? html`<span class="dot num">${cart.count()}</span>` : ''}</a>
@@ -617,7 +619,7 @@ async function pageOrder({ params }) {
         <div class="tiny" style="opacity:.7">طلب رقم <span class="num">${o.code}</span></div>
         <h2 style="margin:.3rem 0">${failed ? ({ REJECTED: 'تعذر على المتجر قبول طلبك', DELIVERY_FAILED: 'تعذّر توصيل الطلب', CANCELLED: 'تم إلغاء الطلب' }[o.status]) : o.status === 'READY_FOR_PICKUP' ? orderStageAr(o) : TRACK_STEPS[idx]?.[1]}</h2>
         <p class="small" style="opacity:.85;max-width:70%">${failed ? (o.reject_reason || o.cancel_reason || o.failure_reason || '') : o.status === 'DELIVERED' ? 'بالهناء والشفاء! 🧡' : eta !== null ? `الوصول المتوقع خلال ${eta} دقيقة تقريباً` : 'سنخبرك فور قبول المتجر'}</p>
-        ${failed && o.payment_status === 'confirmed' ? html`<p class="small" style="color:#FFB27A;margin-top:.4rem">دفعت للمتجر مسبقاً؟ تواصل مع الدعم لمتابعة الاسترداد مع المتجر</p>` : ''}
+        ${failed && o.payment_status === 'confirmed' ? html`<p class="small" style="color:var(--gold-soft);margin-top:.4rem">دفعت للمتجر مسبقاً؟ تواصل مع الدعم لمتابعة الاسترداد مع المتجر</p>` : ''}
         ${!failed ? html`<div class="progress" style="margin-top:.9rem;background:rgba(255,255,255,.15)"><i style="width:${((idx + 1) / TRACK_STEPS.length) * 100}%"></i></div>` : ''}
       </div>
       ${o.courier && !failed && o.status !== 'DELIVERED' ? html`<div class="card row" style="margin-top:.8rem"><div class="media" style="width:48px;height:48px;border-radius:50%"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
@@ -660,8 +662,8 @@ async function pageOrder({ params }) {
     mapCtl = null;
     const el = $('#tmap');
     if (el) {
-      const markers = [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: '#FF5A00', label: 'عنوانك' }];
-      if (o.courier?.lat) markers.push({ lat: o.courier.lat, lng: o.courier.lng, emoji: '🛵', bg: '#FF5A00', label: o.courier.name });
+      const markers = [{ lat: o.store.lat, lng: o.store.lng, emoji: '🏪', label: o.store.name }, { lat: o.lat, lng: o.lng, emoji: '🏠', bg: 'brand', label: 'عنوانك' }];
+      if (o.courier?.lat) markers.push({ lat: o.courier.lat, lng: o.courier.lng, emoji: '🛵', bg: 'brand', label: o.courier.name });
       showMap(el, markers).then((c) => { if (!el.isConnected) { try { c?.map?.remove?.(); } catch { /* */ } return; } mapCtl = c; mapCtl.base = markers.slice(0, 2); }).catch((e) => console.warn('[map]', e));
     }
     const rating = {};
@@ -705,7 +707,7 @@ async function pageOrder({ params }) {
   await load();
   const off = api.on((ev, d) => {
     if (ev === 'order' && d.id === Number(params.id)) { load(); if (d.status === 'DELIVERED') toast('تم توصيل طلبك 🎉', 'success'); }
-    if (ev === 'courier_location' && d.orderId === Number(params.id) && mapCtl?.base) mapCtl.update([...mapCtl.base, { lat: d.lat, lng: d.lng, emoji: '🛵', bg: '#FF5A00', label: 'المندوب' }]);
+    if (ev === 'courier_location' && d.orderId === Number(params.id) && mapCtl?.base) mapCtl.update([...mapCtl.base, { lat: d.lat, lng: d.lng, emoji: '🛵', bg: 'brand', label: 'المندوب' }]);
   });
   onLeave(off);
 }
