@@ -999,6 +999,12 @@ function applyDuesPolicyV1() {
   db.prepare("UPDATE settings SET value = '1' WHERE key = 'store_pay_deadline_hours' AND value = '2'").run();
   db.prepare("INSERT INTO settings(key,value) VALUES ('dues_policy_v1','true')").run();
 }
+/** Owner's choice (Dec 2026): the red point comes 6 hours after the close, with a countdown in the store app. */
+function applyDuesPolicyV2() {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'dues_policy_v2'").get()) return;
+  db.prepare("UPDATE settings SET value = '6' WHERE key = 'store_pay_deadline_hours' AND value IN ('1','2')").run();
+  db.prepare("INSERT INTO settings(key,value) VALUES ('dues_policy_v2','true')").run();
+}
 
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
@@ -1102,6 +1108,7 @@ export function openDb(file = config.dbFile) {
   applyFinanceModel();
   applyLedgerV3();
   applyDuesPolicyV1();
+  applyDuesPolicyV2();
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

@@ -143,6 +143,7 @@ export function storeDiscipline(storeId) {
   const fine = openFine(storeId) || q.get('SELECT * FROM store_fines WHERE store_id = ? ORDER BY id DESC LIMIT 1', storeId);
   return {
     points: s.red_points, total: s.red_points_total, fineAt: c.fineAt, banOver: c.banOver, nagMinutes: c.nagMinutes,
+    warnHours: int(getSetting('store_pay_deadline_hours', 6), 6, 0, 72), holdHours: int(getSetting('store_hold_after_hours', 24), 24, 0, 168),
     fineHold: !!s.fine_hold, banned: !!s.banned_at, bannedAt: s.banned_at,
     fine: fine ? { ...fine, statusAr: FINE_STATUS_AR[fine.status], open: ['awaiting_amount', 'due', 'submitted'].includes(fine.status) } : null,
     history: q.all('SELECT id, statement_id, kind, note, created_at, cleared_at FROM store_red_points WHERE store_id = ? ORDER BY id DESC LIMIT 40', storeId).map((p) => ({ ...p, kindAr: POINT_KIND_AR(p.kind) })),

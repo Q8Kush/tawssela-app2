@@ -52,13 +52,13 @@ before(async () => {
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-test('owner policy defaults: warn after 1 hour, pause after a full day, nag every 20 minutes, fine at 5, removal above 15', () => {
+test('owner policy defaults: warn after 6 hours, pause after a full day, nag every 20 minutes, fine at 5, removal above 15', () => {
   const c = D.dailyConfig(), x = X.disciplineConfig();
-  assert.equal(c.remindAfterHours, 1); assert.equal(c.holdAfterHours, 24);
+  assert.equal(c.remindAfterHours, 6); assert.equal(c.holdAfterHours, 24);
   assert.deepEqual([x.nagMinutes, x.fineAt, x.banOver], [20, 5, 15]);
 });
 
-test('a reminder every 20 minutes, then the warning + one red point at 1 hour, then the pause after a full day', async () => {
+test('a reminder every 20 minutes, then the warning + one red point at 6 hours, then the pause after a full day', async () => {
   let m = lastNote();
   ago('-25 minutes'); D.storeDuesJob();
   assert.deepEqual(notes(store.owner_id, m), ['🔔 تذكير: ادفع مستحقات اليوم']);
@@ -69,7 +69,7 @@ test('a reminder every 20 minutes, then the warning + one red point at 1 hour, t
   assert.equal(notes(store.owner_id, m).length, 1, 'again after 20 minutes');
   assert.equal(reload().red_points, 0, 'no point before the hour');
 
-  m = lastNote(); ago('-70 minutes'); D.storeDuesJob();
+  m = lastNote(); ago('-370 minutes'); D.storeDuesJob();
   assert.ok(notes(store.owner_id, m).includes('⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً'));
   assert.equal(reload().red_points, 1); assert.equal(reload().finance_hold, 0, 'not paused yet');
   D.storeDuesJob();

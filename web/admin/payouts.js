@@ -65,7 +65,7 @@ export async function pagePayouts(_ctx, D) {
 
     <section class="fin-sec"><h3>③ متاجر لم تحوّل بعد</h3><p class="tiny muted">تنبيه بصوت كل ${cfg.nagMinutes} دقيقة · تحذير + نقطة حمراء بعد ${cfg.remindAfterHours} ساعة${cfg.holdAfterHours ? ` · إيقاف مؤقت بعد ${cfg.holdAfterHours} ساعة (+ نقطة عن كل يوم)` : ''} · غرامة عند ${cfg.fineAt} نقاط · إيقاف نهائي فوق ${cfg.banOver} نقطة.</p>
       ${d.overdue.length ? html`<div class="pay-list">${d.overdue.map((o) => html`<div class="card pay-row">
-        <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} ${o.points ? html`<span class="badge red" title="النقاط الحالية / مجموع السجل">🔴 ${o.points} · ${o.pointsTotal}</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
+        <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} ${o.points ? html`<span class="badge red" title="النقاط الحالية / مجموع السجل">🔴 ${o.points} · ${o.pointsTotal}</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">${!o.late ? html`⏳ نقطة حمراء بعد <span class="num" data-until="${o.pointAt}"></span> · ` : o.holdAt && Date.parse(o.holdAt) > Date.now() ? html`⛔ إيقاف بعد <span class="num" data-until="${o.holdAt}"></span> · ` : ''}يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
         <b class="pay-amt">${money(o.amount)}</b><a class="btn btn-outline btn-sm" href="${wa(o.phone)}" target="_blank" rel="noopener">💬 واتساب</a></div>`)}</div>`
         : html`<p class="small muted">كل المتاجر حوّلت ما عليها ✅</p>`}
     </section>
@@ -84,6 +84,8 @@ export async function pagePayouts(_ctx, D) {
     </section>`);
 
   const reload = () => router.run();
+  const tick = () => c.querySelectorAll('[data-until]').forEach((el) => { const t = Math.max(0, Math.floor((Date.parse(el.dataset.until) - Date.now()) / 1000)); el.textContent = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60].map((n) => String(n).padStart(2, '0')).join(':'); });
+  tick(); const timer = setInterval(() => { if (!document.body.contains(c)) return clearInterval(timer); tick(); }, 1000);
   c.addEventListener('click', async (e) => {
     const fl = e.target.closest('[data-file]');
     if (fl) { e.preventDefault(); return viewFile(fl.dataset.file, /\.pdf$/i.test(fl.dataset.file) ? 'application/pdf' : 'image/*'); }

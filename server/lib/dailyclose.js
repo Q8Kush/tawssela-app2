@@ -20,7 +20,7 @@ const int = (v, d, lo, hi) => { const n = Number(v); return Number.isInteger(n) 
 export const dailyConfig = () => ({
   cycle: getSetting('settlement_cycle', 'daily') === 'weekly' ? 'weekly' : 'daily',
   closeHour: int(getSetting('daily_close_hour', 1), 1, 0, 23),
-  remindAfterHours: int(getSetting('store_pay_deadline_hours', 1), 1, 0, 72), // the warning + first red point
+  remindAfterHours: int(getSetting('store_pay_deadline_hours', 6), 6, 0, 72), // the warning + first red point (owner: 6 hours after the close)
   holdAfterHours: int(getSetting('store_hold_after_hours', 24), 24, 0, 168), // 0 = never pause the store
 });
 
@@ -149,7 +149,7 @@ export function payoutBoard(now = new Date()) {
   const lastRun = getSetting(`daily_close_${last.end}`, null);
   const pendingStore = q.all(`SELECT p.*, s.party_id, st.name AS store, ou.phone AS store_phone FROM statement_payments p JOIN statements s ON s.id = p.statement_id JOIN stores st ON st.id = s.party_id JOIN users ou ON ou.id = st.owner_id
     WHERE p.status = 'pending_verification' AND s.party_type = 'store' ORDER BY p.recorded_at`);
-  const overdue = overdueStores(now).map((s) => { const st = q.get('SELECT s.name, u.phone, s.finance_hold, s.fine_hold, s.red_points, s.red_points_total FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id); return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, held: !!(st?.finance_hold || st?.fine_hold), points: st?.red_points || 0, pointsTotal: st?.red_points_total || 0, amount: s.remaining - s.pending_payments, day: s.cycle === 'daily' ? localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) : localDay(s.period_start), hoursLate: Math.floor(s.hoursLate), late: s.hoursLate >= c.remindAfterHours }; });
+  const overdue = overdueStores(now).map((s) => { const st = q.get('SELECT s.name, u.phone, s.finance_hold, s.fine_hold, s.red_points, s.red_points_total FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id); return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, held: !!(st?.finance_hold || st?.fine_hold), points: st?.red_points || 0, pointsTotal: st?.red_points_total || 0, amount: s.remaining - s.pending_payments, day: s.cycle === 'daily' ? localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) : localDay(s.period_start), hoursLate: Math.floor(s.hoursLate), late: s.hoursLate >= c.remindAfterHours, pointAt: new Date(Date.parse(s.created_at.replace(' ', 'T') + 'Z') + c.remindAfterHours * 3600e3).toISOString(), holdAt: c.holdAfterHours ? new Date(Date.parse(s.created_at.replace(' ', 'T') + 'Z') + c.holdAfterHours * 3600e3).toISOString() : null }; });
   const couriers = q.all(`SELECT s.id FROM statements s WHERE s.party_type = 'courier' AND s.status IN ('approved','partially_settled') ORDER BY s.id`).map((r) => getStatement(r.id))
     .filter((s) => s.remaining - s.pending_payments !== 0)
     .map((s) => { const u = q.get('SELECT u.name, u.phone, p.payout_method, p.payout_account, p.payout_name FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', s.party_id);

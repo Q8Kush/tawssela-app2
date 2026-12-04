@@ -342,9 +342,11 @@ export function registerMerchant(r) {
   r.get('/api/merchant/dues', guard, ({ user }) => {
     const s = myStore(user);
     const c = dailyConfig();
-    const due = overdueStores().filter((x) => x.party_id === s.id).map((x) => ({ id: x.id, amount: x.remaining - x.pending_payments, hoursLate: Math.round(x.hoursLate * 10) / 10 }));
+    const at = (st, h) => new Date(Date.parse(st.created_at.replace(' ', 'T') + 'Z') + h * 3600e3).toISOString();
+    const due = overdueStores().filter((x) => x.party_id === s.id).map((x) => ({ id: x.id, amount: x.remaining - x.pending_payments, hoursLate: Math.round(x.hoursLate * 10) / 10,
+      closedAt: at(x, 0), pointAt: at(x, c.remindAfterHours), holdAt: c.holdAfterHours ? at(x, c.holdAfterHours) : null, pointGiven: !!x.warned_at }));
     const d = storeDiscipline(s.id);
-    return { overdue: due, warnAfterHours: c.remindAfterHours, holdAfterHours: c.holdAfterHours, financeHold: !!s.finance_hold,
+    return { serverNow: new Date().toISOString(), overdue: due, warnAfterHours: c.remindAfterHours, holdAfterHours: c.holdAfterHours, financeHold: !!s.finance_hold,
       points: d.points, total: d.total, fineAt: d.fineAt, banOver: d.banOver, nagMinutes: d.nagMinutes, fineHold: d.fineHold, banned: d.banned, fine: d.fine?.open ? d.fine : null };
   });
   r.post('/api/merchant/fine/pay', guard, ({ user, body }) => {

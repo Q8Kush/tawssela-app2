@@ -416,8 +416,8 @@ function disciplineCard(x) {
     <details style="margin-top:.6rem"><summary class="small bold" style="cursor:pointer">كيف تُحسب النقاط؟</summary>
       <ul class="small" style="margin:.4rem 0 0;padding-inline-start:1.1rem;line-height:1.9">
         <li>بعد إقفال اليوم (الساعة ١ صباحاً) يصلكم تنبيه صوتي كل <b class="num">${x.nagMinutes}</b> دقيقة حتى تدخلوا رقم عملية التحويل.</li>
-        <li>بعد ساعة من الإقفال بدون سداد: تحذير + <b class="red">نقطة حمراء</b>.</li>
-        <li>بعد يوم كامل بدون سداد: يتوقف المتجر مؤقتاً حتى السداد + نقطة حمراء عن كل يوم تأخير.</li>
+        <li>يبدأ <b>عدّاد تنازلي</b> من لحظة الإقفال: إذا انتهى (<b class="num">${x.warnHours}</b> ساعة) بدون إدخال رقم التحويل: تحذير + <b class="red">نقطة حمراء</b>.</li>
+        <li>بعد <b class="num">${x.holdHours}</b> ساعة من الإقفال بدون سداد: يتوقف المتجر مؤقتاً حتى السداد + نقطة حمراء عن كل يوم تأخير.</li>
         <li>عند <b class="num">${x.fineAt}</b> نقاط: يتوقف المتجر حتى دفع غرامة تحددها الإدارة، ثم تُصفَّر النقاط.</li>
         <li>إذا تجاوز مجموع سجلكم <b class="num">${x.banOver}</b> نقطة: إيقاف نهائي وإزالة من التطبيق.</li></ul></details>
     ${x.history.length ? html`<details style="margin-top:.4rem"><summary class="small bold" style="cursor:pointer">سجل النقاط (${x.history.length})</summary>
@@ -452,22 +452,54 @@ function duesBeep(force = false) {
   try { localStorage.setItem(DUES_BEEP, String(Date.now())); } catch { /* ignore */ }
   beep(3);
 }
+// Live countdown: every [data-until] element shows the time left (server clock), refreshed each second.
+let clockSkew = 0;
+const left = (iso) => Math.max(0, Date.parse(iso) - (Date.now() + clockSkew));
+const hms = (ms) => { const t = Math.floor(ms / 1000); return [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60].map((n) => String(n).padStart(2, '0')).join(':'); };
+setInterval(() => {
+  document.querySelectorAll('[data-until]').forEach((el) => {
+    const ms = left(el.dataset.until);
+    el.textContent = hms(ms);
+    if (ms === 0 && !el.dataset.done) { el.dataset.done = '1'; setTimeout(refreshDues, 65e3); }
+  });
+}, 1000);
+/** Where the oldest unpaid statement stands: before the red point, before the pause, or paused. */
+function duesStage(d) {
+  const o = d?.overdue?.length ? [...d.overdue].sort((x, y) => x.closedAt.localeCompare(y.closedAt))[0] : null;
+  if (!o) return null;
+  if (left(o.pointAt) > 0 && !o.pointGiven) return { o, stage: 'due', until: o.pointAt };
+  if (o.holdAt && left(o.holdAt) > 0) return { o, stage: 'warn', until: o.holdAt };
+  return { o, stage: 'held', until: null };
+}
+function countdownCard(d) {
+  const x = duesStage(d);
+  if (!x) return '';
+  const owed = d.overdue.reduce((a, y) => a + y.amount, 0);
+  return html`<div class="card countdown ${x.stage}" style="margin-bottom:1rem">
+    <div class="small bold">${x.stage === 'due' ? '⏳ الوقت المتبقي قبل تسجيل نقطة حمراء' : x.stage === 'warn' ? '⚠️ سُجّلت نقطة حمراء — الوقت المتبقي قبل إيقاف المتجر' : '⛔ المتجر متوقف — ادفع لإعادة التشغيل'}</div>
+    ${x.until ? html`<div class="cd-time num" data-until="${x.until}">${hms(left(x.until))}</div>` : ''}
+    <div class="small">المطلوب <b>${money(owed)}</b> · العدّ بدأ من إقفال اليوم ${fmtDateTime(x.o.closedAt)}. أدخل رقم التحويل مع الإيصال والفاتورة قبل انتهاء العدّاد.</div></div>`;
+}
 function renderDuesBanner() {
   const el = document.getElementById('dues-banner');
   if (!el) return;
   const d = dues.data;
   const owed = d?.overdue?.reduce((a, x) => a + x.amount, 0) || 0;
   if (!d || (!owed && !d.fine && !d.banned)) { el.innerHTML = ''; return; }
-  const late = d.overdue?.length ? Math.max(...d.overdue.map((x) => x.hoursLate)) : 0;
-  const stage = d.banned ? 'banned' : d.fine ? 'fine' : d.financeHold ? 'held' : late >= d.warnAfterHours ? 'warn' : 'due';
+  const x = duesStage(d);
+  const stage = d.banned ? 'banned' : d.fine ? 'fine' : d.financeHold || x?.stage === 'held' ? 'held' : x?.stage || 'due';
   mount(el, html`<a class="dues-banner ${stage}" href="#/statements">
-    <span class="grow">${stage === 'banned' ? '🚫 المنشأة موقوفة نهائياً' : stage === 'fine' ? '⛔ المتجر متوقف حتى دفع غرامة التأخير' : stage === 'held' ? '⛔ المتجر متوقف مؤقتاً — ادفع لإعادة التشغيل' : stage === 'warn' ? '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً' : '🔔 ادفع مستحقات اليوم لتوصيلة'}
+    <span class="grow">${stage === 'banned' ? '🚫 المنشأة موقوفة نهائياً' : stage === 'fine' ? '⛔ المتجر متوقف حتى دفع غرامة التأخير' : stage === 'held' ? '⛔ المتجر متوقف مؤقتاً — ادفع لإعادة التشغيل' : stage === 'warn' ? '⚠️ نقطة حمراء — ادفع قبل إيقاف المتجر' : '🔔 ادفع مستحقات اليوم قبل النقطة الحمراء'}
       ${owed ? html`<b class="num" style="margin-inline-start:.4rem">${money(owed)}</b>` : ''}</span>
+    ${x?.until && ['due', 'warn'].includes(stage) ? html`<span class="cd-chip">⏳ <span class="num" data-until="${x.until}">${hms(left(x.until))}</span></span>` : ''}
     ${rdots(Math.min(d.points, d.fineAt), d.fineAt)}<span class="bold">ادفع ←</span></a>`);
+  const cc = document.getElementById('dues-countdown');
+  if (cc) mount(cc, countdownCard(d));
 }
 async function refreshDues() {
   if (!api.token) return;
   try { dues.data = await api.get('/api/merchant/dues'); } catch { return; }
+  if (dues.data.serverNow) clockSkew = Date.parse(dues.data.serverNow) - Date.now();
   renderDuesBanner();
   if (dues.data.overdue?.length) duesBeep();
 }
@@ -485,6 +517,7 @@ async function pageStatements() {
   const dueTotal = due.reduce((a, x) => a + owedNow(x), 0);
   const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
   mount(c, html`
+    <div id="dues-countdown"></div>
     ${disciplineCard(d.discipline)}
     ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
     ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:var(--on-orange)">
