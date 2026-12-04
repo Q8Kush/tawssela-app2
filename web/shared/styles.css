@@ -367,3 +367,13 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; } h4
 .card, .stat { padding: .85rem; }
 .stat .v { font-size: 1.35rem; }
 .modal-head { padding: .8rem 1rem; } .modal-body { padding: 1rem; }
+
+/* ---------- ZOL FOOD wordmark: «zol» + gold smile + Arabic name, in each app's own colour ---------- */
+.brand { gap: .65rem; font-weight: 700; }
+.brand .zol-word { display: inline-flex; flex-direction: column; align-items: center; direction: ltr; font-family: 'Fredoka', 'IBM Plex Sans Arabic', system-ui, sans-serif; font-weight: 700; font-size: 2.1rem; line-height: .85; letter-spacing: -.02em; color: var(--orange); }
+.brand .zol-smile { width: 1.25em; height: .3em; margin-top: .02em; overflow: visible; }
+.brand .zol-smile path { fill: none; stroke: var(--gold); stroke-width: 9; stroke-linecap: round; }
+.brand .zol-ar { font-family: 'Marhey', var(--font); font-weight: 700; font-size: 1.05rem; color: var(--heading); white-space: nowrap; }
+.brand.light .zol-word, .brand.light .zol-ar { color: #fff; }
+.sidebar .brand .zol-word { color: #fff; }
+.sidebar .brand .zol-smile path { stroke: var(--gold); }

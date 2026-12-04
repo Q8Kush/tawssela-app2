@@ -292,7 +292,8 @@ export function beep(times = 3) {
 }
 
 export const stars = (n) => html`<span class="orange" aria-label="${n} من 5">${'★'.repeat(Math.round(n || 0))}<span style="color:var(--gray-200)">${'★'.repeat(5 - Math.round(n || 0))}</span></span>`;
-export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}"><span class="logo">🛵</span><span>زول فود</span></div>`;
+/** ZOL FOOD wordmark: «zol» with the gold smile, and the Arabic name. Coloured with each app's own brand colour. */
+export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}" role="img" aria-label="زول فود ZOL FOOD"><span class="zol-word" aria-hidden="true">zol<svg class="zol-smile" viewBox="0 0 120 26"><path d="M8 6q52 30 104 0"/></svg></span><span class="zol-ar" aria-hidden="true">زول فود</span></div>`;
 
 // ---------- Show / hide password (eye button) ----------
 // Every password field in every portal gets a small eye button automatically, including fields added later.

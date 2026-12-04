@@ -1,5 +1,5 @@
 // Network-first service worker: installable app shell, works offline for static files, never caches API.
-const CACHE = 'tawseela-customer-v23';
+const CACHE = 'tawseela-customer-v24';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/customer/", "/customer/app.js", "/shared/styles.css", "/shared/theme-boot.js", "/shared/prefs.js", "/shared/ui.js", "/shared/api.js", "/shared/map.js", "/icons/icon-192.png", "/customer/customer.css"])).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-customer') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
@@ -12,7 +12,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'زول فود', body: e.data?.text() || '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'زول فود', {
-    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', dir: 'rtl', lang: 'ar',
+    body: d.body || '', icon: '/icons/customer/icon-192.png', badge: '/icons/customer/badge-96.png', dir: 'rtl', lang: 'ar',
     tag: d.link || undefined, renotify: true, vibrate: [120, 60, 120], data: { url: '/customer/' + (d.link || '') },
   }));
 });
