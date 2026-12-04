@@ -10,7 +10,7 @@ const TABS = [['overview', '📊', 'الملخص وقائمة الدخل'], ['or
 const SEG = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبرماركت', other: '🏢 أخرى' };
 const nf = new Intl.NumberFormat('en-US');
 const KEY_AR = { id: 'المعرّف', code: 'الطلب', journal: 'القيد', journals: 'عدد القيود', diff: 'الفرق', status: 'الحالة', name: 'الاسم', store: 'المتجر', storeId: 'رقم المتجر', courierId: 'رقم المندوب',
-  ledger: 'رصيد الدفاتر', statementsAndUnbilled: 'الكشوف + غير المفوتر', courier_fee: 'رسوم التوصيل', courier_share: 'نصيب المندوب', platform_delivery_share: 'حصة توصيلة', total: 'الإجمالي',
+  ledger: 'رصيد الدفاتر', statementsAndUnbilled: 'الكشوف + غير المفوتر', courier_fee: 'رسوم التوصيل', courier_share: 'نصيب المندوب', platform_delivery_share: 'حصة زول فود', total: 'الإجمالي',
   subtotal: 'الأصناف', delivery_fee: 'رسوم العميل', service_fee: 'الخدمة', tip: 'الإكرامية', discount: 'الخصم', verified_paid: 'المدفوع', payments: 'مجموع الدفعات', closing_balance: 'الرصيد',
   statement_id: 'الكشف', amount: 'المبلغ', reg_fee_amount: 'الرسوم', price: 'السعر', store_id: 'المتجر', delivered_at: 'التسليم', recorded_at: 'تاريخ التسجيل' };
 
@@ -47,31 +47,31 @@ export async function pageFin({ query }, D) {
       <a class="fin-health ${d.integrity.ok ? (d.integrity.issues ? 'warn' : 'ok') : 'bad'}" href="#/fin?tab=integrity">
         ${d.integrity.ok && !d.integrity.issues ? '✅ الدفاتر متوازنة ومطابقة للطلبات والكشوف والدفعات' : d.integrity.ok ? `🟡 الدفاتر متوازنة — ${d.integrity.issues} تنبيه متابعة` : `⛔ ${d.integrity.issues} ملاحظة في سلامة الدفاتر — راجعها الآن`}<span class="grow"></span><small>فحص آلي لحظي ←</small></a>
       <div class="grid grid-4 fin-kpis">
-        <div class="stat accent"><span class="k">صافي إيراد توصيلة</span><span class="v">${money(d.net)}</span><span class="tiny">بعد الخصومات والتسويات · ${nf.format(v.netPerOrder)} للطلب</span></div>
+        <div class="stat accent"><span class="k">صافي إيراد زول فود</span><span class="v">${money(d.net)}</span><span class="tiny">بعد الخصومات والتسويات · ${nf.format(v.netPerOrder)} للطلب</span></div>
         <div class="stat"><span class="k">إجمالي الإيرادات</span><span class="v">${money(d.gross)}</span><span class="tiny muted">قبل الخصومات</span></div>
         <div class="stat dark"><span class="k">الطلبات المسلّمة</span><span class="v num">${nf.format(v.orders)}</span><span class="tiny">متوسط الطلب ${nf.format(v.avgOrder)} · ملغي ${v.cancelled} · متعثّر ${v.failed}</span></div>
         <a class="stat" href="#/fin?tab=stores"><span class="k">مستحق على المتاجر الآن</span><span class="v">${money(pos.storesOwe)}</span><span class="tiny muted">منها لم يدخل كشفاً ${nf.format(pos.unbilledStores)}</span></a>
-        <a class="stat" href="#/fin?tab=couriers"><span class="k">مستحق للمناديب الآن</span><span class="v">${money(pos.owedToCouriers)}</span>${pos.couriersOwe ? html`<span class="tiny red">على مناديب لتوصيلة ${nf.format(pos.couriersOwe)}</span>` : html`<span class="tiny muted">أرباح لم تُصرف بعد</span>`}</a>
+        <a class="stat" href="#/fin?tab=couriers"><span class="k">مستحق للمناديب الآن</span><span class="v">${money(pos.owedToCouriers)}</span>${pos.couriersOwe ? html`<span class="tiny red">على مناديب لزول فود ${nf.format(pos.couriersOwe)}</span>` : html`<span class="tiny muted">أرباح لم تُصرف بعد</span>`}</a>
         <div class="stat"><span class="k">صافي حركة النقد في الفترة</span><span class="v">${acct(d.flows.net)} <small>ج.س</small></span><span class="tiny muted">وارد ${nf.format(d.flows.cashIn)} · صادر ${nf.format(d.flows.cashOut)}</span></div>
         <a class="stat" href="#/statements"><span class="k">دفعات بانتظار التحقق</span><span class="v"><span class="num">${d.pendingPayments.n}</span> · ${money(d.pendingPayments.s)}</span><span class="tiny muted">طابقها مع كشف البنك</span></a>
-        ${pos.bank !== null ? html`<div class="stat"><span class="k">رصيد حسابات توصيلة (دفترياً)</span><span class="v">${acct(pos.bank)} <small>ج.س</small></span><span class="tiny muted">البنك + الخزينة منذ البداية</span></div>` : html`<div class="stat"><span class="k">مستحق من توصيلة للمتاجر</span><span class="v">${money(pos.owedToStores)}</span></div>`}
+        ${pos.bank !== null ? html`<div class="stat"><span class="k">رصيد حسابات زول فود (دفترياً)</span><span class="v">${acct(pos.bank)} <small>ج.س</small></span><span class="tiny muted">البنك + الخزينة منذ البداية</span></div>` : html`<div class="stat"><span class="k">مستحق من زول فود للمتاجر</span><span class="v">${money(pos.owedToStores)}</span></div>`}
       </div>
       <div id="pnl" class="fin-sec"></div>
       <div class="grid grid-2 stack-sm fin-sec">
         <div class="card">
-          <h3>🚚 توزيع رسوم التوصيل (${100 - d.period.sharePct}% توصيلة / ${d.period.sharePct}% المندوب)</h3>
-          ${v.deliveryFees ? html`<div class="split-bar"><span style="flex:${v.platformShare}" class="t">توصيلة ${nf.format(v.platformShare)}</span><span style="flex:${v.courierShare}" class="c">المناديب ${nf.format(v.courierShare)}</span></div>` : html`<p class="muted small">لا توجد توصيلات في الفترة</p>`}
+          <h3>🚚 توزيع رسوم التوصيل (${100 - d.period.sharePct}% زول فود / ${d.period.sharePct}% المندوب)</h3>
+          ${v.deliveryFees ? html`<div class="split-bar"><span style="flex:${v.platformShare}" class="t">زول فود ${nf.format(v.platformShare)}</span><span style="flex:${v.courierShare}" class="c">المناديب ${nf.format(v.courierShare)}</span></div>` : html`<p class="muted small">لا توجد توصيلات في الفترة</p>`}
           <dl class="kv" style="margin-top:.7rem">
             <dt>إجمالي رسوم التوصيل</dt><dd>${money(v.deliveryFees)}</dd>
             <dt>منها دفعه العملاء</dt><dd>${money(v.deliveryCharged)}</dd>
             <dt>توصيل مجاني على حساب المتاجر</dt><dd>${money(v.storeFundedDelivery)}</dd>
             <dt>إكراميات (100% للمندوب)</dt><dd>${money(v.tips)}</dd>
-            <dt>خصومات وكوبونات على حساب توصيلة</dt><dd class="red">${money(v.discounts)}</dd>
-            <dt>مبيعات المتاجر <span class="tiny muted">(للمتاجر — ليست إيراداً لتوصيلة)</span></dt><dd>${money(v.sales)}</dd>
+            <dt>خصومات وكوبونات على حساب زول فود</dt><dd class="red">${money(v.discounts)}</dd>
+            <dt>مبيعات المتاجر <span class="tiny muted">(للمتاجر — ليست إيراداً لزول فود)</span></dt><dd>${money(v.sales)}</dd>
           </dl>
         </div>
         <div class="card">
-          <h3>💵 حركة النقد في حسابات توصيلة</h3>
+          <h3>💵 حركة النقد في حسابات زول فود</h3>
           <dl class="kv">
             <dt>محصّل من المتاجر (كشوف)</dt><dd>${money(d.flows.fromStores)}</dd>
             <dt>مدفوع للمناديب (كشوف)</dt><dd>${money(d.flows.toCouriers)}</dd>
@@ -85,11 +85,11 @@ export async function pageFin({ query }, D) {
         </div>
       </div>
       ${d.daily.length ? html`<div class="card fin-sec"><h3>📈 صافي الإيراد اليومي</h3><div class="day-bars">${d.daily.map((x) => html`<div class="db" title="${x.day}: ${nf.format(x.net)} ج.س · ${x.orders} طلب"><span class="bar ${x.net < 0 ? 'neg' : ''}" style="height:${Math.max(3, Math.round((Math.abs(x.net) / maxDay) * 100))}%"></span><small>${x.day.slice(5)}</small></div>`)}</div></div>` : ''}
-      <p class="tiny muted fin-sec">💡 النموذج المعتمد: العميل يدفع للمتجر مباشرة. المتجر يحوّل لتوصيلة رسوم التوصيل (+ أي رسوم إعلان على النتيجة) عبر الكشف الأسبوعي، وتوصيلة تصرف للمندوب ${d.period.sharePct}% من رسوم التوصيل + إكرامياته. الإيراد يُثبت عند تسليم الطلب أو تأكيد استلام الرسوم.</p>`);
+      <p class="tiny muted fin-sec">💡 النموذج المعتمد: العميل يدفع للمتجر مباشرة. المتجر يحوّل لزول فود رسوم التوصيل (+ أي رسوم إعلان على النتيجة) عبر الكشف الأسبوعي، وزول فود تصرف للمندوب ${d.period.sharePct}% من رسوم التوصيل + إكرامياته. الإيراد يُثبت عند تسليم الطلب أو تأكيد استلام الرسوم.</p>`);
     const pnlRows = d.pnl.map((r) => ({ ...r, ...r.bySeg }));
     xtable(body.querySelector('#pnl'), {
-      title: '📑 قائمة الدخل حسب القطاع', filename: 'tawseela-income-statement', search: false, totalLabel: 'صافي إيراد توصيلة',
-      note: 'الإيرادات موجبة، والخصومات على حساب توصيلة سالبة بين قوسين. الأرقام من دفتر الأستاذ مباشرة.',
+      title: '📑 قائمة الدخل حسب القطاع', filename: 'tawseela-income-statement', search: false, totalLabel: 'صافي إيراد زول فود',
+      note: 'الإيرادات موجبة، والخصومات على حساب زول فود سالبة بين قوسين. الأرقام من دفتر الأستاذ مباشرة.',
       columns: [{ key: 'ar', label: 'البند', render: (r) => html`${r.group === 'expense' ? '➖' : '➕'} ${r.ar}` },
         ...['restaurant', 'pharmacy', 'supermarket', 'other'].map((k) => ({ key: k, label: SEG[k], type: 'money', sum: true, blankZero: true })),
         { key: 'total', label: 'الإجمالي', type: 'money', sum: true, cls: 'bold' }],
@@ -108,7 +108,7 @@ export async function pageFin({ query }, D) {
     body.querySelector('#seg').addEventListener('change', (e) => go({ segment: e.target.value }));
     xtable(body.querySelector('#grid'), {
       filename: 'tawseela-orders-register', sort: { key: 'delivered_at', dir: -1 },
-      note: 'كل طلب مسلّم ببنوده المالية: ما يحوّله المتجر لتوصيلة = نصيب المندوب + الإكرامية + صافي توصيلة. قيمة الأصناف يستلمها المتجر كاملة.',
+      note: 'كل طلب مسلّم ببنوده المالية: ما يحوّله المتجر لزول فود = نصيب المندوب + الإكرامية + صافي زول فود. قيمة الأصناف يستلمها المتجر كاملة.',
       columns: [
         { key: 'code', label: 'الطلب', render: (r) => html`<b class="num">${r.code}</b>` },
         { key: 'delivered_at', label: 'التسليم', type: 'date' },
@@ -116,12 +116,12 @@ export async function pageFin({ query }, D) {
         { key: 'subtotal', label: 'قيمة الأصناف (للمتجر)', type: 'money', sum: true },
         { key: 'courier_fee', label: 'رسوم التوصيل', type: 'money', sum: true },
         { key: 'courier_share', label: 'نصيب المندوب', type: 'money', sum: true },
-        { key: 'platform_delivery_share', label: 'حصة توصيلة', type: 'money', sum: true },
+        { key: 'platform_delivery_share', label: 'حصة زول فود', type: 'money', sum: true },
         { key: 'tip', label: 'إكرامية', type: 'money', sum: true, blankZero: true },
-        { key: 'discount', label: 'خصم على توصيلة', type: 'money', sum: true, blankZero: true, value: (r) => -r.discount },
+        { key: 'discount', label: 'خصم على زول فود', type: 'money', sum: true, blankZero: true, value: (r) => -r.discount },
         { key: 'ad_fee', label: 'رسوم إعلان', type: 'money', sum: true, blankZero: true },
-        { key: 'storeOwes', label: 'على المتجر لتوصيلة', type: 'money', sum: true, cls: 'bold' },
-        { key: 'tawseela', label: 'صافي توصيلة', type: 'money', sum: true, cls: 'orange bold' },
+        { key: 'storeOwes', label: 'على المتجر لزول فود', type: 'money', sum: true, cls: 'bold' },
+        { key: 'tawseela', label: 'صافي زول فود', type: 'money', sum: true, cls: 'orange bold' },
         { key: 'statementAr', label: 'الكشف', render: (r) => (r.statement_id ? html`<a href="#/statements?open=${r.statement_id}" class="small">#${r.statement_id} · ${r.statementAr}</a>` : html`<span class="tiny amber">${r.statementAr}</span>`), value: (r) => (r.statement_id ? `#${r.statement_id} ${r.statementAr}` : r.statementAr) },
       ],
       rows: d.rows, empty: 'لا توجد طلبات مسلّمة في هذه الفترة',
@@ -136,14 +136,14 @@ export async function pageFin({ query }, D) {
     mount(body, html`<div id="grid"></div>`);
     xtable(body.querySelector('#grid'), {
       filename: 'tawseela-store-balances', sort: { key: 'balance', dir: -1 },
-      note: 'الرصيد الحالي (منذ البداية): موجب = على المتجر لتوصيلة، وسالب بين قوسين = لتوصيلة على المتجر. «لم يدخل كشفاً» يصدر في كشف السبت القادم. اضغط الصف لعرض طلبات المتجر.',
+      note: 'الرصيد الحالي (منذ البداية): موجب = على المتجر لزول فود، وسالب بين قوسين = لزول فود على المتجر. «لم يدخل كشفاً» يصدر في كشف السبت القادم. اضغط الصف لعرض طلبات المتجر.',
       columns: [
         { key: 'name', label: 'المتجر', render: (r) => html`<b>${r.name}</b>${r.active ? '' : html` <span class="badge gray">غير نشط</span>`}${r.disputed ? html` <span class="badge red">اعتراض</span>` : ''}` , value: (r) => r.name },
         { key: 'segAr', label: 'القطاع' }, { key: 'city', label: 'المدينة' },
         { key: 'orders', label: 'طلبات الفترة', type: 'int', sum: true },
         { key: 'sales', label: 'مبيعات الفترة', type: 'money', sum: true },
         { key: 'periodOwes', label: 'المستحق من الفترة', type: 'money', sum: true },
-        { key: 'tawseela', label: 'صافي توصيلة من الفترة', type: 'money', sum: true },
+        { key: 'tawseela', label: 'صافي زول فود من الفترة', type: 'money', sum: true },
         { key: 'paidInPeriod', label: 'المسدَّد في الفترة', type: 'money', sum: true, blankZero: true },
         { key: 'balance', label: 'الرصيد الحالي', type: 'money', sum: true, cls: 'bold' },
         { key: 'statementsRemaining', label: 'في كشوف مفتوحة', type: 'money', sum: true, blankZero: true },
@@ -170,7 +170,7 @@ export async function pageFin({ query }, D) {
     mount(body, html`<div id="grid"></div>`);
     xtable(body.querySelector('#grid'), {
       filename: 'tawseela-courier-balances', sort: { key: 'owed', dir: -1 },
-      note: 'أرباح المندوب = نصيبه من رسوم التوصيل + الإكراميات. «المستحق الآن» موجب = لتوصيلة أن تصرفه للمندوب. اضغط الصف لعرض توصيلاته.',
+      note: 'أرباح المندوب = نصيبه من رسوم التوصيل + الإكراميات. «المستحق الآن» موجب = لزول فود أن تصرفه للمندوب. اضغط الصف لعرض توصيلاته.',
       columns: [
         { key: 'name', label: 'المندوب', render: (r) => html`<b>${r.name}</b>${r.active ? '' : html` <span class="badge gray">غير نشط</span>`}<div class="tiny muted num">${r.phone}</div>`, value: (r) => r.name },
         { key: 'city', label: 'المدينة' },
@@ -210,7 +210,7 @@ export async function pageFin({ query }, D) {
       <div id="grid" class="fin-sec"></div>`);
     xtable(body.querySelector('#grid'), {
       filename: 'tawseela-fees-and-ads', sort: { key: 'created_at', dir: -1 },
-      note: 'تُقيَّد كإيراد لحظة تأكيد وصول التحويل لحساب توصيلة. رسوم «ادفع على النتيجة» تظهر في سجل الطلبات لأنها تُحصّل عبر كشف المتجر.',
+      note: 'تُقيَّد كإيراد لحظة تأكيد وصول التحويل لحساب زول فود. رسوم «ادفع على النتيجة» تظهر في سجل الطلبات لأنها تُحصّل عبر كشف المتجر.',
       columns: [{ key: 'created_at', label: 'تاريخ التأكيد', type: 'date' }, { key: 'typeAr', label: 'النوع' }, { key: 'memo', label: 'البيان' }, { key: 'segAr', label: 'القطاع' }, { key: 'city', label: 'المدينة' }, { key: 'amount', label: 'المبلغ', type: 'money', sum: true }],
       rows: d.rows, empty: 'لا توجد رسوم أو حملات مدفوعة في الفترة',
     });

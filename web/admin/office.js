@@ -61,7 +61,7 @@ export function renderOffice(el, overview, { api }) {
   mount(el, html`<section class="office" aria-label="المكتب الإلكتروني">
     <div class="office-wall ${night(hourKhartoum()) ? 'night' : ''}">
       <div class="ow-window"><span class="sky"></span><span class="orb"></span><span class="bars"></span></div>
-      <div class="ow-sign"><b>توصيلة</b><small>المكتب الإلكتروني · ${emps.length} موظفين</small></div>
+      <div class="ow-sign"><b>زول فود</b><small>المكتب الإلكتروني · ${emps.length} موظفين</small></div>
       <div class="ow-clock"><b class="num" id="office-clock">${clockFmt.format(new Date())}</b><small>توقيت الخرطوم</small></div>
       <div class="ow-board" id="office-board">${board(emps)}</div>
     </div>

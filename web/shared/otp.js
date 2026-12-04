@@ -65,7 +65,7 @@ export function wirePhoneOtp(root, api, role) {
 
   api.get('/api/auth/otp/config').then((c) => {
     mode = c.mode || 'template';
-    if (mode === 'inbound') { sendBtn.textContent = 'تحقق عبر واتساب'; box.querySelector('.hint').textContent = 'ستُرسل رمزاً من واتساب على هذا الرقم إلى رقم توصيلة · You will send a code from this WhatsApp number to Tawseela'; }
+    if (mode === 'inbound') { sendBtn.textContent = 'تحقق عبر واتساب'; box.querySelector('.hint').textContent = 'ستُرسل رمزاً من واتساب على هذا الرقم إلى رقم زول فود · You will send a code from this WhatsApp number to Tawseela'; }
     if (!c.enabled) { sendBtn.disabled = true; show('التسجيل متوقف مؤقتاً: خدمة التحقق عبر واتساب لم تُفعَّل بعد.\nRegistration is temporarily unavailable: WhatsApp verification is not configured yet.', 'warn'); }
   }).catch(() => {});
 

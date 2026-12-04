@@ -110,7 +110,7 @@ async function pageOverview({ query }) {
   mount(c, html`
     <div class="grid grid-4">
       <div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
-      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد توصيلة من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>
+      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد زول فود من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>
       <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
       <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
@@ -196,8 +196,8 @@ async function pageRegFees() {
   const cnt = Object.fromEntries(cfg.counts.map((x) => [x.status, x.n]));
   const gm = isGM();
   mount(c, html`
-    <div class="alert info small">💡 <b>نموذج الأرباح المعتمد:</b> المتجر يستلم قيمة الأصناف كاملة · رسوم التوصيل: <b>40%</b> للمندوب و<b>60%</b> لتوصيلة · لا عمولة على المتجر ولا رسوم خدمة على العميل.
-      <br>مثال: طلب 75,000 + توصيل 25,000 = 100,000 ← المتجر 75,000 · المندوب 10,000 · توصيلة 15,000.</div>
+    <div class="alert info small">💡 <b>نموذج الأرباح المعتمد:</b> المتجر يستلم قيمة الأصناف كاملة · رسوم التوصيل: <b>40%</b> للمندوب و<b>60%</b> لزول فود · لا عمولة على المتجر ولا رسوم خدمة على العميل.
+      <br>مثال: طلب 75,000 + توصيل 25,000 = 100,000 ← المتجر 75,000 · المندوب 10,000 · زول فود 15,000.</div>
     <div class="grid grid-4 stack-sm" style="margin-top:1rem">
       <div class="card kpi"><div class="small muted">رسوم التسجيل الحالية</div><b>${cfg.fee ? money(cfg.fee) : 'مجاني'}</b></div>
       <div class="card kpi"><div class="small muted">إيصالات بانتظار التأكيد</div><b class="num">${cnt.submitted || 0}</b></div>
@@ -213,7 +213,7 @@ async function pageRegFees() {
     <form id="ff" class="card grid grid-2" style="max-width:760px">
       <div class="field"><label>مبلغ رسوم التسجيل (ج.س) — 0 = التسجيل مجاني</label><input class="input" type="number" min="0" name="fee" data-type="number" value="${cfg.fee}" ${gm ? '' : 'disabled'}></div>
       <div class="field"><label>البنك</label><input class="input" name="bankName" maxlength="40" value="${cfg.bank?.name || 'بنكك'}" ${gm ? '' : 'disabled'}></div>
-      <div class="field"><label>رقم حساب توصيلة (تحوّل له المنشآت)</label><input class="input" name="accountNo" dir="ltr" maxlength="30" value="${cfg.bank?.accountNo || ''}" ${gm ? '' : 'disabled'}></div>
+      <div class="field"><label>رقم حساب زول فود (تحوّل له المنشآت)</label><input class="input" name="accountNo" dir="ltr" maxlength="30" value="${cfg.bank?.accountNo || ''}" ${gm ? '' : 'disabled'}></div>
       <div class="field"><label>اسم صاحب الحساب</label><input class="input" name="accountName" maxlength="80" value="${cfg.bank?.accountName || ''}" ${gm ? '' : 'disabled'}></div>
       <p class="hint" style="grid-column:1/-1">يظهر المبلغ والحساب للمنشأة في نموذج التسجيل. المنشآت المسجلة قبل تفعيل الرسوم لا تُطالَب بها.</p>
       ${gm ? html`<div style="grid-column:1/-1"><button class="btn btn-primary" id="fsave">حفظ رسوم التسجيل</button></div>` : ''}</form>
@@ -304,7 +304,7 @@ async function merchantDrawer(id) {
         <div class="row wrap" style="margin-top:.6rem">${f.receipt ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${f.receipt}" data-mime="${/\.pdf$/i.test(f.receipt) ? 'application/pdf' : 'image/*'}">👁 عرض الإيصال</button>` : ''}
           ${canAct && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="feeok">✓ تأكيد وصول الرسوم</button><button class="btn btn-sm btn-danger" data-act="feeno">✕ رفض الإيصال</button>` : ''}
           ${isGM() && !f.cleared ? html`<button class="btn btn-sm btn-ghost" data-act="feewaive">🎁 إعفاء من الرسوم</button>` : ''}</div>
-        ${f.status === 'submitted' ? html`<p class="tiny muted" style="margin-top:.4rem">طابق رقم العملية والمبلغ مع كشف حساب توصيلة قبل التأكيد.</p>` : ''}</div>` : ''}
+        ${f.status === 'submitted' ? html`<p class="tiny muted" style="margin-top:.4rem">طابق رقم العملية والمبلغ مع كشف حساب زول فود قبل التأكيد.</p>` : ''}</div>` : ''}
       ${disciplineSection(d.discipline)}
       <h3 style="margin:1rem 0 .6rem">📄 المستندات والتراخيص الحكومية</h3>
       <div class="col">${['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'].filter((t) => d.requiredDocs.includes(t) || d.documents.some((x) => x.doc_type === t)).map((t) => {
@@ -346,15 +346,15 @@ async function merchantDrawer(id) {
       if (!v) return; if (!(amount > 0)) { toast('أدخل مبلغاً صحيحاً', 'error'); return; }
       await api.post(`/api/admin/merchants/${id}/fine`, { amount }); toast('تم إرسال مبلغ الغرامة للمتجر', 'success'); await render();
     },
-    fineok: async (el) => { if (await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب توصيلة ورقم العملية مطابق؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' })) { await api.post(`/api/admin/fines/${el.dataset.fine}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); await render(); } },
+    fineok: async (el) => { if (await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب زول فود ورقم العملية مطابق؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' })) { await api.post(`/api/admin/fines/${el.dataset.fine}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); await render(); } },
     fineno: async (el) => { const note = await confirmDialog({ title: 'لم يصل مبلغ الغرامة', message: 'سيصل السبب للمتجر.', confirmText: 'إرسال', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (note) { await api.post(`/api/admin/fines/${el.dataset.fine}/decide`, { ok: false, note }); toast('تم إبلاغ المتجر', 'success'); await render(); } },
     finewaive: async () => { const note = await confirmDialog({ title: 'إعفاء من الغرامة', message: 'سيعود المتجر وتُصفَّر النقاط الحالية بدون دفع.', confirmText: 'إعفاء', input: { label: 'السبب', required: true, min: 3 } }); if (note) { await api.post(`/api/admin/merchants/${id}/fine/waive`, { note }); toast('تم الإعفاء', 'success'); await render(); } },
     reinstate: async () => { if (await confirmDialog({ title: 'إعادة تفعيل المنشأة', message: 'ستعود المنشأة للتطبيق بسجل نقاط جديد (صفر).', confirmText: 'إعادة التفعيل' })) { await api.post(`/api/admin/merchants/${id}/reinstate`); toast('تمت إعادة التفعيل', 'success'); await render(); } },
     reject: async () => { const reason = await confirmDialog({ title: 'رفض طلب الانضمام', message: 'السبب إلزامي وسيظهر للتاجر.', confirmText: 'رفض', danger: true, choices: ['مستندات غير واضحة', 'السجل التجاري منتهي', 'ترخيص الصيدلة غير موجود', 'بيانات غير مكتملة'], input: { label: 'سبب الرفض', required: true, min: 3 } }); if (reason) act('reject', 'تم رفض الطلب', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),
-    feeok: async () => { if (await confirmDialog({ title: 'تأكيد رسوم التسجيل', message: 'تأكدت أن المبلغ وصل لحساب توصيلة ورقم العملية مطابق؟', confirmText: 'نعم، وصل المبلغ' })) act('reg-fee', 'تم تأكيد الرسوم', { action: 'confirm' }); },
-    feeno: async () => { const note = await confirmDialog({ title: 'رفض إيصال الرسوم', message: 'السبب سيظهر للتاجر ليرفع إيصالاً صحيحاً.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب توصيلة', 'رقم العملية غير مطابق', 'الإيصال غير واضح', 'المبلغ أقل من المطلوب'], input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم رفض الإيصال', { action: 'reject', note }); },
+    feeok: async () => { if (await confirmDialog({ title: 'تأكيد رسوم التسجيل', message: 'تأكدت أن المبلغ وصل لحساب زول فود ورقم العملية مطابق؟', confirmText: 'نعم، وصل المبلغ' })) act('reg-fee', 'تم تأكيد الرسوم', { action: 'confirm' }); },
+    feeno: async () => { const note = await confirmDialog({ title: 'رفض إيصال الرسوم', message: 'السبب سيظهر للتاجر ليرفع إيصالاً صحيحاً.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'الإيصال غير واضح', 'المبلغ أقل من المطلوب'], input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم رفض الإيصال', { action: 'reject', note }); },
     feewaive: async () => { const note = await confirmDialog({ title: 'إعفاء من رسوم التسجيل', message: 'سيُعفى المتجر من الرسوم نهائياً.', confirmText: 'إعفاء', input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم الإعفاء', { action: 'waive', note }); },
     resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
     save: (el) => busy(el, async () => { const f = dr.el.querySelector('#mf'); if (!f.reportValidity()) return; const b = formData(f); await api.patch(`/api/admin/merchants/${id}`, { ...b, featured: !!b.featured, free_delivery: !!b.free_delivery, promo_text: b.promo_text || '', tags: b.tags || '' }); toast('تم الحفظ', 'success'); await render(); }),
@@ -520,8 +520,8 @@ async function pageSettlements({ query }) {
 
 const SEG_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت' };
 const ACC_AR = { STORE_RECEIVABLE: 'مستحقات على المتاجر', MERCHANT_PAYABLE: 'مستحقات للمتاجر (قديم)', COURIER_PAYABLE: 'أرباح مستحقة للمناديب', COURIER_CASH: 'نقد لدى المناديب (قديم)',
-  PLATFORM_DELIVERY_SHARE: 'حصة توصيلة من رسوم التوصيل', COMMISSION_REVENUE: 'إيراد العمولات', SERVICE_FEE_REVENUE: 'إيراد رسوم الخدمة', PROMO_EXPENSE: 'مصروف الخصومات والعروض',
-  ADJUSTMENTS: 'التعديلات', PLATFORM_BANK: 'حساب توصيلة البنكي', PLATFORM_CASH: 'صندوق توصيلة النقدي', PLATFORM_REVENUE: 'إيراد المنصة (قديم)' };
+  PLATFORM_DELIVERY_SHARE: 'حصة زول فود من رسوم التوصيل', COMMISSION_REVENUE: 'إيراد العمولات', SERVICE_FEE_REVENUE: 'إيراد رسوم الخدمة', PROMO_EXPENSE: 'مصروف الخصومات والعروض',
+  ADJUSTMENTS: 'التعديلات', PLATFORM_BANK: 'حساب زول فود البنكي', PLATFORM_CASH: 'صندوق زول فود النقدي', PLATFORM_REVENUE: 'إيراد المنصة (قديم)' };
 const PMETHOD_AR = { cash_office: 'نقداً بالمكتب', bank_transfer: 'تحويل بنكي / بنكك' };
 const PSTATUS = { pending_verification: html`<span class="badge amber">بانتظار التحقق</span>`, verified: html`<span class="badge green">✓ تم التحقق</span>`, rejected: html`<span class="badge red">مرفوضة</span>` };
 const khDay = (iso) => new Date(iso).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Khartoum', day: 'numeric', month: 'long' });
@@ -534,18 +534,18 @@ async function pageFinanceSummary({ query }) {
   const S = Object.values(d.segments);
   const sum = (k) => S.reduce((a, x) => a + x[k], 0);
   const rows = [['orders', 'عدد الطلبات المسلّمة', true], ['sales', 'مبيعات المتاجر (يدفعها العميل للمتجر)'], ['delivery_fees', 'رسوم التوصيل'], ['courier_share', `نصيب المناديب (${d.sharePct}%)`],
-    ['platform_share', `حصة توصيلة من التوصيل (${100 - d.sharePct}%)`], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
+    ['platform_share', `حصة زول فود من التوصيل (${100 - d.sharePct}%)`], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
   mount(c, html`
-    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. توصيلة لا تستلم أموال العملاء؛ المتجر يحوّل لتوصيلة رسوم التوصيل والخدمة والعمولة عبر كشف التسوية الأسبوعي، وتوصيلة تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
+    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. زول فود لا تستلم أموال العملاء؛ المتجر يحوّل لزول فود رسوم التوصيل والخدمة والعمولة عبر كشف التسوية الأسبوعي، وزول فود تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
     <div class="filters"><label class="small">من</label><input class="input" type="date" name="from" value="${(d.from || '').slice(0, 10)}"><label class="small">إلى</label><input class="input" type="date" name="to" value="${(d.to || '').slice(0, 10)}"><button class="btn btn-dark btn-sm" data-go>عرض</button><span class="small muted">الافتراضي: الأسبوع الحالي (سبت ← جمعة)</span></div>
     <div class="grid grid-4">
-      <a class="stat accent" href="#/statements"><span class="k">مستحق على المتاجر لتوصيلة</span><span class="v">${money(d.outstanding.storesOweTawseela)}</span></a>
-      <div class="stat"><span class="k">مستحق من توصيلة للمتاجر</span><span class="v">${money(d.outstanding.tawseelaOwesStores)}</span></div>
+      <a class="stat accent" href="#/statements"><span class="k">مستحق على المتاجر لزول فود</span><span class="v">${money(d.outstanding.storesOweTawseela)}</span></a>
+      <div class="stat"><span class="k">مستحق من زول فود للمتاجر</span><span class="v">${money(d.outstanding.tawseelaOwesStores)}</span></div>
       <a class="stat dark" href="#/finance"><span class="k">أرباح مستحقة للمناديب</span><span class="v">${money(d.outstanding.courierEarningsOwed)}</span></a>
       <a class="stat" href="#/statements?status=awaiting_confirmation"><span class="k">دفعات بانتظار التحقق</span><span class="v"><span class="num">${d.pendingVerification.n}</span> · ${money(d.pendingVerification.s)}</span></a></div>
     <div class="table-wrap" style="margin-top:1rem"><table class="table"><thead><tr><th>البند</th>${Object.keys(d.segments).map((k) => html`<th>${SEG_AR[k]}</th>`)}<th>الإجمالي</th></tr></thead><tbody>
       ${rows.map(([k, t, n]) => html`<tr><td>${t}</td>${S.map((x) => html`<td>${n ? html`<span class="num">${x[k]}</span>` : money(x[k])}</td>`)}<td><b>${n ? html`<span class="num">${sum(k)}</span>` : money(sum(k))}</b></td></tr>`)}
-      <tr><td><b>صافي إيراد توصيلة</b><div class="tiny muted">حصة التوصيل + العمولات + رسوم الخدمة − الخصومات</div></td>${S.map((x) => html`<td><b>${money(x.platform_share + x.commissions + x.service_fees - x.discounts)}</b></td>`)}<td><b class="orange">${money(sum('platform_share') + sum('commissions') + sum('service_fees') - sum('discounts'))}</b></td></tr>
+      <tr><td><b>صافي إيراد زول فود</b><div class="tiny muted">حصة التوصيل + العمولات + رسوم الخدمة − الخصومات</div></td>${S.map((x) => html`<td><b>${money(x.platform_share + x.commissions + x.service_fees - x.discounts)}</b></td>`)}<td><b class="orange">${money(sum('platform_share') + sum('commissions') + sum('service_fees') - sum('discounts'))}</b></td></tr>
     </tbody></table></div>
     <div class="grid grid-3" style="margin-top:1rem">
       <div class="stat"><span class="k">دفعات متحقق منها من المتاجر</span><span class="v">${money(d.payments.fromStores)}</span></div>
@@ -605,11 +605,11 @@ async function statementDrawer(id) {
         ${isStore ? html`<dt>قيمة الطلبات (استلمها المتجر)</dt><dd>${money(s.orders_value)}</dd>
           <dt>ملغاة / متعثّرة</dt><dd class="num">${s.cancelled_count} / ${s.failed_count}</dd>
           <dt>رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>رسوم الخدمة</dt><dd>${money(s.service_fees)}</dd><dt>العمولات</dt><dd>${money(s.commissions)}</dd>${s.ad_fees ? html`<dt>رسوم الإعلانات (ادفع على النتيجة)</dt><dd>${money(s.ad_fees)}</dd>` : ''}
-          <dt>الإكراميات</dt><dd>${money(s.tips)}</dd><dt>خصومات تتحملها توصيلة</dt><dd>− ${money(s.discounts)}</dd>` : html`<dt>نصيب رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>الإكراميات</dt><dd>${money(s.tips)}</dd>`}
+          <dt>الإكراميات</dt><dd>${money(s.tips)}</dd><dt>خصومات تتحملها زول فود</dt><dd>− ${money(s.discounts)}</dd>` : html`<dt>نصيب رسوم التوصيل</dt><dd>${money(s.delivery_fees)}</dd><dt>الإكراميات</dt><dd>${money(s.tips)}</dd>`}
         <dt>التعديلات</dt><dd>${money(s.adjustments_total)}</dd>
         ${s.previous_balance ? html`<dt>أرصدة سابقة (للعلم)</dt><dd class="muted">${money(s.previous_balance)}</dd>` : ''}
-        <dt>${isStore ? (toPlat ? 'المستحق على المتجر لتوصيلة' : 'المستحق من توصيلة للمتجر') : 'المستحق للمندوب'}</dt><dd><b style="font-size:1.15rem">${money(Math.abs(s.closing_balance))}</b></dd>
-        <dt>مدفوع ومتحقق منه</dt><dd class="green">${money(s.verified_paid)}</dd><dt>المتبقي</dt><dd><b class="orange">${money(Math.abs(s.remaining))}</b> <span class="tiny muted">${s.direction === "to_platform" ? "يُحصَّل لتوصيلة" : "تصرفه توصيلة"}</span></dd>
+        <dt>${isStore ? (toPlat ? 'المستحق على المتجر لزول فود' : 'المستحق من زول فود للمتجر') : 'المستحق للمندوب'}</dt><dd><b style="font-size:1.15rem">${money(Math.abs(s.closing_balance))}</b></dd>
+        <dt>مدفوع ومتحقق منه</dt><dd class="green">${money(s.verified_paid)}</dd><dt>المتبقي</dt><dd><b class="orange">${money(Math.abs(s.remaining))}</b> <span class="tiny muted">${s.direction === "to_platform" ? "يُحصَّل لزول فود" : "تصرفه زول فود"}</span></dd>
         ${s.party_confirmed_at ? html`<dt>أكّده المتجر</dt><dd>${fmtDateTime(s.party_confirmed_at)}</dd>` : ''}${s.approved_at ? html`<dt>اعتُمد</dt><dd>${fmtDateTime(s.approved_at)}</dd>` : ''}</dl></div>
       <h4 style="margin:1rem 0 .4rem">الدفعات</h4>
       ${s.payments.length ? s.payments.map((p) => html`<div class="card" style="padding:.6rem;margin-bottom:.4rem"><div class="row" style="justify-content:space-between"><b>${money(p.amount)}</b>${PSTATUS[p.status]}</div>
@@ -659,9 +659,9 @@ async function statementDrawer(id) {
       const ok = el.dataset.ok === '1';
       const kind = el.dataset.kind || 'not_received';
       let note = '';
-      if (ok) { if (!(await confirmDialog({ title: 'تأكيد استلام المبلغ', message: 'أؤكد أن المبلغ وصل فعلياً إلى حساب توصيلة/الصندوق. سيُسجَّل القيد ولا يمكن التراجع.', confirmText: 'نعم، تم الاستلام' }))) return; }
+      if (ok) { if (!(await confirmDialog({ title: 'تأكيد استلام المبلغ', message: 'أؤكد أن المبلغ وصل فعلياً إلى حساب زول فود/الصندوق. سيُسجَّل القيد ولا يمكن التراجع.', confirmText: 'نعم، تم الاستلام' }))) return; }
       else {
-        note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'استخدمه عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب توصيلة. ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
+        note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'استخدمه عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب زول فود. ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
         if (note === false) return;
       }
       busy(el, async () => { await api.post(`/api/admin/payments/${el.dataset.id}/verify`, { approve: ok, ...(ok ? {} : { kind, note: note || '' }) }); toast(ok ? 'تم تأكيد الاستلام وتسجيل القيد' : kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ', 'success'); dr.close?.(); refreshBadges(); statementDrawer(id); });
@@ -718,7 +718,7 @@ async function adjustmentForm(pre = {}) {
   const sync = () => {
     const st = pt.value === 'store';
     m.el.querySelector('#as').style.display = st ? '' : 'none'; m.el.querySelector('#ac').style.display = st ? 'none' : '';
-    m.el.querySelector('#ahint').textContent = st ? 'موجب = يزيد ما على المتجر لتوصيلة · سالب = تعويض للمتجر (يقلل ما عليه)' : 'موجب = يزيد أرباح المندوب المستحقة · سالب = خصم من أرباحه';
+    m.el.querySelector('#ahint').textContent = st ? 'موجب = يزيد ما على المتجر لزول فود · سالب = تعويض للمتجر (يقلل ما عليه)' : 'موجب = يزيد أرباح المندوب المستحقة · سالب = خصم من أرباحه';
   };
   pt.addEventListener('change', sync); sync();
   m.el.querySelector('#ago').addEventListener('click', (e) => busy(e.currentTarget, async () => {
@@ -820,7 +820,7 @@ async function pageChatThread({ params }) {
       <button class="btn btn-sm btn-outline" data-act="case" data-a="store_right" data-id="${k.id}">${k.respondent.roleAr} على حق — أقفل</button>
       ${k.joint ? html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="unjoint" data-id="${k.id}">🔒 إغلاق الغرفة المشتركة</button>` : html`<button class="btn btn-sm btn-ghost" data-act="case" data-a="joint" data-id="${k.id}">👥 فتح غرفة مشتركة (الخيار 2)</button>`}
       <button class="btn btn-sm btn-ghost" data-act="case" data-a="close" data-id="${k.id}">إقفال بدون قرار</button></div>
-      <p class="tiny muted" style="margin-top:.3rem">${k.remedyMode === 'remedy' ? '«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من توصيلة.' : `«${k.complainant.roleAr} على حق»: تُسجَّل مخالفة على ${k.respondent.roleAr} (إنذار عند الثانية خلال 30 يوماً، واقتراح إيقاف عند الثالثة)${k.complainant.role === 'customer' ? '، ويحصل العميل على كوبون 10٪ هدية' : ''}.`}</p>` : ''}
+      <p class="tiny muted" style="margin-top:.3rem">${k.remedyMode === 'remedy' ? '«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من زول فود.' : `«${k.complainant.roleAr} على حق»: تُسجَّل مخالفة على ${k.respondent.roleAr} (إنذار عند الثانية خلال 30 يوماً، واقتراح إيقاف عند الثالثة)${k.complainant.role === 'customer' ? '، ويحصل العميل على كوبون 10٪ هدية' : ''}.`}</p>` : ''}
   </div>`;
   const bubble = (m) => m.sender === 'system' ? html`<div class="chat-sys">${m.body}</div>`
     : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
@@ -1137,7 +1137,7 @@ async function pageStats({ query }) {
       const esc = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
       const block = (title, head, rows) => [[title], head, ...rows, []];
       const lines = [
-        [`إحصاء توصيلة — ${d.label} (${d.from === '0000-01-01' ? 'كل البيانات' : d.from} إلى ${d.to}) — ${withDemo ? 'شامل' : 'بدون'} البيانات التجريبية`], [],
+        [`إحصاء زول فود — ${d.label} (${d.from === '0000-01-01' ? 'كل البيانات' : d.from} إلى ${d.to}) — ${withDemo ? 'شامل' : 'بدون'} البيانات التجريبية`], [],
         ...block('زوار التطبيق', ['التطبيق', 'زوار فريدون', 'زوار جدد', 'زوار عائدون', 'مسجّلون دخول', 'مشاهدات'], appRows),
         ...block('مستخدمو التطبيق', ['البند', 'العدد'], userRows),
         ...block('المنشآت', ['النوع', 'الإجمالي', 'منشورة', 'قيد المراجعة', 'مرفوضة', 'موقوفة', 'فاتحة الآن', 'جديدة', 'عليها طلبات'], [...storeRows, ['المجموع', ...Object.values(sumStores)]]),
@@ -1162,9 +1162,9 @@ async function pageSupportTickets(c, query) {
   const status = query.status || 'open';
   const d = await api.get(`/api/admin/support-tickets?status=${status}`);
   const CLS = { open: 'amber', handled: 'green', closed: '' };
-  const wa = (n, code) => `https://wa.me/${n}?text=${encodeURIComponent(`مرحباً، معك فريق خدمة عملاء توصيلة بخصوص طلبك ${code}`)}`;
+  const wa = (n, code) => `https://wa.me/${n}?text=${encodeURIComponent(`مرحباً، معك فريق خدمة عملاء زول فود بخصوص طلبك ${code}`)}`;
   mount(c, html`<div class="tabs"><a href="#/complaints">← الشكاوى</a>${[['open', 'جديدة'], ['handled', 'تم الرد'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/complaints?tab=whatsapp&status=${k}" class="${status === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
-    <div class="alert info small">💬 رسائل وصلت لواتساب توصيلة، وسارة صنّفتها وحوّلتها للقسم المختص. الشكاوى من العملاء المسجلين تتحول تلقائياً لقائمة الشكاوى، وهنا يظهر الباقي. اضغط «رد عبر واتساب» ثم «تم الرد».</div>
+    <div class="alert info small">💬 رسائل وصلت لواتساب زول فود، وسارة صنّفتها وحوّلتها للقسم المختص. الشكاوى من العملاء المسجلين تتحول تلقائياً لقائمة الشكاوى، وهنا يظهر الباقي. اضغط «رد عبر واتساب» ثم «تم الرد».</div>
     <div class="col gap-lg" style="margin-top:1rem">${d.tickets.length ? d.tickets.map((t) => html`<div class="card">
       <div class="row between wrap"><div class="row wrap"><b class="num">${t.code}</b><span class="badge">${t.dept_ar}</span><span class="badge ${CLS[t.status]}">${t.status_ar}</span></div><span class="tiny muted">${timeAgo(t.created_at)}</span></div>
       <p class="small" style="white-space:pre-line;overflow-wrap:anywhere;margin:.5rem 0">${t.body}</p>
@@ -1225,7 +1225,7 @@ async function pageAds({ query }) {
 
     <h3 style="margin:1.4rem 0 .6rem">⚙️ إعدادات الإعلانات ${gm ? '' : html`<span class="tiny muted">(للمدير العام فقط)</span>`}</h3>
     <form id="adf" class="card" style="max-width:900px">
-      ${!d.bank ? html`<div class="alert warn small">أضف حساب توصيلة البنكي من <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a> قبل تفعيل الباقات — المتاجر بتحوّل له.</div>` : ''}
+      ${!d.bank ? html`<div class="alert warn small">أضف حساب زول فود البنكي من <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a> قبل تفعيل الباقات — المتاجر بتحوّل له.</div>` : ''}
       <label class="check"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} ${dis}> <b>تفعيل الباقات وحجز المساحات</b></label>
       <h4 style="margin:.8rem 0 .4rem">🎁 أسعار الباقات (لكل أسبوع)</h4>
       <div class="grid grid-3 stack-sm">${Object.entries(d.packages).map(([k, p]) => html`<div class="field"><label>${p.icon} ${p.ar}</label><input class="input" type="number" min="0" name="pkg_${k}" value="${cfg.packages[k]}" ${dis}><span class="hint">${p.perks.slice(-1)[0]}</span></div>`)}</div>
@@ -1253,8 +1253,8 @@ async function pageAds({ query }) {
       const act = el.dataset.a, id = el.dataset.id;
       const a = d.campaigns.find((x) => x.id === Number(id));
       let note = '';
-      if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب توصيلة ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
-      else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب توصيلة', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
+      if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب زول فود ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
+      else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'cancel') { note = await confirmDialog({ title: 'إلغاء الحملة', message: 'سيتوقف ظهورها فوراً. أي استرداد يتم خارج التطبيق.', confirmText: 'إلغاء الحملة', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'free') { note = await confirmDialog({ title: 'تفعيل مجاني', message: 'الحملة تتفعّل بدون دفع (مثلاً خلال فترة الإطلاق).', confirmText: 'تفعيل مجاناً', input: { label: 'ملاحظة', required: false } }); if (note === false || note === null) return; }
       await busy(el, async () => { await api.post(`/api/admin/ads/${id}/decide`, { action: act, note: typeof note === 'string' ? note : '' }); toast('تم', 'success'); refreshBadges(); router.run(); });
@@ -1284,14 +1284,14 @@ async function pageSettings() {
   const { settings: s } = await api.get('/api/admin/settings');
   const dis = can('content.manage') ? '' : 'disabled';
   mount(c, html`<form id="sf" class="card" style="max-width:640px">
-    <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}><span class="hint">النموذج المعتمد: 0 — لا رسوم خدمة على العميل. ربح توصيلة من 60% من رسوم التوصيل.</span></div>
+    <div class="field"><label>رسوم الخدمة لكل طلب (ج.س)</label><input class="input" type="number" min="0" name="service_fee" data-type="number" value="${s.service_fee}" ${dis}><span class="hint">النموذج المعتمد: 0 — لا رسوم خدمة على العميل. ربح زول فود من 60% من رسوم التوصيل.</span></div>
     <div class="field"><label>أقصى مسافة توصيل (كم)</label><input class="input" type="number" min="1" max="200" name="max_delivery_km" data-type="number" value="${s.max_delivery_km}" ${dis}></div>
-    <div class="field"><label>رقم هاتف الدعم (اختياري)</label><input class="input" name="support_phone" dir="ltr" inputmode="tel" placeholder="مثال: 0912xxxxxx" value="${s.support_phone}" ${dis}><span class="hint">الدعم الأساسي هو «تواصل مع الموظفين» وواتساب توصيلة. إذا كتبت رقماً هنا يظهر للعملاء زر اتصال إضافي؛ اتركه فارغاً لإخفائه.</span></div>
+    <div class="field"><label>رقم هاتف الدعم (اختياري)</label><input class="input" name="support_phone" dir="ltr" inputmode="tel" placeholder="مثال: 0912xxxxxx" value="${s.support_phone}" ${dis}><span class="hint">الدعم الأساسي هو «تواصل مع الموظفين» وواتساب زول فود. إذا كتبت رقماً هنا يظهر للعملاء زر اتصال إضافي؛ اتركه فارغاً لإخفائه.</span></div>
     <div class="field"><label>مهلة قبول الطلب من المتجر (دقيقة) — بعدها يُلغى تلقائياً</label><input class="input" type="number" min="0" max="120" name="merchant_accept_timeout_min" data-type="number" value="${s.merchant_accept_timeout_min}" ${dis}><span class="hint">0 = بدون إلغاء تلقائي</span></div>
     <hr><h4 style="margin-bottom:.6rem">نظام المناديب</h4>
     <div class="field"><label>مهلة رد المندوب على عرض التوصيل (ثانية)</label><input class="input" type="number" min="15" max="600" name="offer_timeout_sec" data-type="number" value="${s.offer_timeout_sec}" ${dis}></div>
     <div class="field"><label>أقصى عمر مقبول لموقع GPS المندوب (ثانية)</label><input class="input" type="number" min="30" max="3600" name="gps_max_age_sec" data-type="number" value="${s.gps_max_age_sec}" ${dis}></div>
-    <div class="field"><label>نصيب المندوب من رسوم التوصيل % (المعتمد: 40% للمندوب / 60% لتوصيلة)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
+    <div class="field"><label>نصيب المندوب من رسوم التوصيل % (المعتمد: 40% للمندوب / 60% لزول فود)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
@@ -1527,7 +1527,7 @@ function recoveryCodesView(box, codes, onDone) {
     <div class="row" style="margin:.8rem 0;gap:.5rem"><button class="btn btn-outline btn-sm" id="cp">📋 نسخ</button><button class="btn btn-outline btn-sm" id="dl">⬇️ تنزيل ملف</button></div>
     <label class="check"><input type="checkbox" id="saved"> <span class="small">حفظت الرموز في مكان آمن (خارج هذا الجهاز)</span></label>
     <button class="btn btn-primary btn-lg btn-block" id="cont" disabled style="margin-top:.8rem">متابعة</button>`);
-  const text = `Tawseela owner recovery codes (${new Date().toISOString().slice(0, 10)})\n${codes.join('\n')}\n`;
+  const text = `ZOL FOOD owner recovery codes (${new Date().toISOString().slice(0, 10)})\n${codes.join('\n')}\n`;
   $('#cp', box).addEventListener('click', () => navigator.clipboard?.writeText(text).then(() => toast('تم النسخ', 'success')).catch(() => toast('انسخ الرموز يدوياً', 'error')));
   $('#dl', box).addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'tawseela-recovery-codes.txt'; a.click(); });
   $('#saved', box).addEventListener('change', (e) => { $('#cont', box).disabled = !e.target.checked; });

@@ -206,7 +206,7 @@ function complainantChoice(c, act) {
     const coupon = k.coupon && k.complainant === 'customer' ? issueCoupon(c) : null;
     finish(upd(c, { coupon_code: coupon }, { who: k.complainant, what: 'remedy_confirmed' }), { fault: true, outcome: `تم الحل: ${REMEDY_AR[c.remedy] || ''}` });
     toComplainant(c, coupon
-      ? `الحمد لله إنو المشكلة اتحلت 🌷 وكاعتذار وهدية مننا في توصيلة، ده كود خصم ${COUPON_PCT}٪ خاص بيك على طلبك الجاي:\n🎁 ${coupon}\n(صالح ${COUPON_DAYS} يوم، استخدمه في صفحة إتمام الطلب)`
+      ? `الحمد لله إنو المشكلة اتحلت 🌷 وكاعتذار وهدية مننا في زول فود، ده كود خصم ${COUPON_PCT}٪ خاص بيك على طلبك الجاي:\n🎁 ${coupon}\n(صالح ${COUPON_DAYS} يوم، استخدمه في صفحة إتمام الطلب)`
       : 'الحمد لله إنو الموضوع اتحل 🌷 شكراً على صبرك، ولو حصل أي شيء تاني إحنا هنا.', { choices: [choice('resolved', '✅ تم حل مشكلتي')] });
     toRespondent(c, `تم إقفال القضية ${c.code} ✅ شكراً على التجاوب.`);
   } else if (act === 'not' && c.status === 'awaiting_customer_confirm') {
@@ -283,8 +283,8 @@ function mirror(c, fromSide, body) {
 function issueCoupon(c) {
   const code = `SORRY${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   q.run(`INSERT INTO promo_codes(code, description, type, value, per_user_limit, usage_limit, user_id, ends_at, active)
-    VALUES (?, ?, 'percent', ?, 1, 1, ?, ?, 1)`, code, `تعويض وهدية من توصيلة — القضية ${c.code}`, COUPON_PCT, c.customer_id, new Date(Date.now() + COUPON_DAYS * 864e5).toISOString());
-  notify(c.customer_id, `🎁 هدية من توصيلة: خصم ${COUPON_PCT}٪`, `كودك الخاص: ${code} — صالح ${COUPON_DAYS} يوم`, '#/chat');
+    VALUES (?, ?, 'percent', ?, 1, 1, ?, ?, 1)`, code, `تعويض وهدية من زول فود — القضية ${c.code}`, COUPON_PCT, c.customer_id, new Date(Date.now() + COUPON_DAYS * 864e5).toISOString());
+  notify(c.customer_id, `🎁 هدية من زول فود: خصم ${COUPON_PCT}٪`, `كودك الخاص: ${code} — صالح ${COUPON_DAYS} يوم`, '#/chat');
   return code;
 }
 function finish(c, { fault, outcome, status = 'resolved' }) {

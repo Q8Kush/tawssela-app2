@@ -15,13 +15,13 @@ async function post(path, body) {
   return data;
 }
 
-const agent = (msg) => html`<div class="agent"><span class="av">🎧</span><div><b>سارة</b> <span class="small muted">— خدمة عملاء توصيلة</span><div class="small">${msg}</div></div></div>`;
+const agent = (msg) => html`<div class="agent"><span class="av">🎧</span><div><b>سارة</b> <span class="small muted">— خدمة عملاء زول فود</span><div class="small">${msg}</div></div></div>`;
 
 function invalid(msg) {
   mount(box, html`${agent('ما قدرت أفتح الرابط ده.')}
     <div class="alert danger" style="margin-bottom:.9rem">${msg}</div>
-    <p class="small" style="line-height:1.9">اطلب رابطاً جديداً: أرسل <b>نسيت كلمة المرور</b> من واتساب رقمك المسجّل إلى رقم توصيلة، أو اضغط «نسيت كلمة المرور؟» في صفحة الدخول.</p>
-    <a class="btn btn-outline btn-block" href="/customer/">الذهاب لتطبيق توصيلة</a>`);
+    <p class="small" style="line-height:1.9">اطلب رابطاً جديداً: أرسل <b>نسيت كلمة المرور</b> من واتساب رقمك المسجّل إلى رقم زول فود، أو اضغط «نسيت كلمة المرور؟» في صفحة الدخول.</p>
+    <a class="btn btn-outline btn-block" href="/customer/">الذهاب لتطبيق زول فود</a>`);
 }
 
 async function start() {

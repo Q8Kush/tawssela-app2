@@ -37,7 +37,7 @@ export function storeAccount(storeId) {
       closing_balance: x.closing_balance, verified_paid: x.verified_paid, pending: x.pending_payments, remaining: x.remaining, status: x.status, statusAr: STATEMENT_STATUS_AR[x.status] || x.status }));
   const payments = q.all(`SELECT p.*, u.name AS recorded_by_name, v.name AS verified_by_name FROM statement_payments p JOIN statements st ON st.id = p.statement_id
       JOIN users u ON u.id = p.recorded_by LEFT JOIN users v ON v.id = p.verified_by WHERE st.party_type = 'store' AND st.party_id = ? ORDER BY p.id DESC`, s.id)
-    .map((p) => ({ ...p, statusAr: p.status === 'rejected' ? (REJECT_AR[p.reject_kind] || 'مرفوضة') : PAY_STATUS_AR[p.status], directionAr: p.direction === 'to_platform' ? 'من المنشأة لتوصيلة' : 'من توصيلة للمنشأة' }));
+    .map((p) => ({ ...p, statusAr: p.status === 'rejected' ? (REJECT_AR[p.reject_kind] || 'مرفوضة') : PAY_STATUS_AR[p.status], directionAr: p.direction === 'to_platform' ? 'من المنشأة لزول فود' : 'من زول فود للمنشأة' }));
   const fines = q.all('SELECT * FROM store_fines WHERE store_id = ? ORDER BY id DESC', s.id).map((f) => ({ ...f, statusAr: FINE_STATUS_AR[f.status] }));
   const ads = q.all("SELECT id, kind, price, status, pay_ref, pay_receipt, COALESCE(submitted_at, starts_at) AS created_at, decided_at FROM ad_campaigns WHERE store_id = ? AND price > 0 ORDER BY id DESC", s.id);
   const regFee = s.reg_fee_status && s.reg_fee_status !== 'not_required' ? { status: s.reg_fee_status, amount: s.reg_fee_amount, ref: s.reg_fee_ref, receipt: s.reg_fee_receipt, submittedAt: s.reg_fee_submitted_at, verifiedAt: s.reg_fee_verified_at } : null;

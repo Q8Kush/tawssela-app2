@@ -2,7 +2,7 @@
 //
 // 1) Packages (fixed weekly price):
 //    silver   → "⭐ مميز" badge + top of its section (restaurants / pharmacies / supermarkets)
-//    gold     → silver + the "مميز في توصيلة" row on the home page
+//    gold     → silver + the "مميز في زول فود" row on the home page
 //    platinum → gold + a banner in the home slider + one promotional notification to the city's customers
 // 2) Slots (booked by week, limited per city, position 1 costs more than position 5):
 //    banner (home slider) · home_featured (home featured row) · section_top (top of the store's section)
@@ -20,12 +20,12 @@ import { postAdCampaignPaid } from './ledger.js';
 
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
-  gold: { ar: 'الباقة الذهبية', icon: '🥈', placements: ['section_top', 'home_featured'], perks: ['كل مزايا الفضية', 'ظهور في صف «مميز في توصيلة» بالصفحة الرئيسية'] },
+  gold: { ar: 'الباقة الذهبية', icon: '🥈', placements: ['section_top', 'home_featured'], perks: ['كل مزايا الفضية', 'ظهور في صف «مميز في زول فود» بالصفحة الرئيسية'] },
   platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك'] },
 };
 export const PLACEMENTS = {
   banner: { ar: 'بانر الواجهة الرئيسية', icon: '🖼️' },
-  home_featured: { ar: 'صف «مميز في توصيلة»', icon: '⭐' },
+  home_featured: { ar: 'صف «مميز في زول فود»', icon: '⭐' },
   section_top: { ar: 'أعلى قسم متجرك', icon: '🔝' },
 };
 export const STATUS_AR = {
@@ -264,7 +264,7 @@ export function adsHousekeeping() {
     if (q.get("SELECT 1 FROM ad_campaigns WHERE city_id = ? AND date(push_sent_at, '+' || ? || ' hours') = ?", a.city_id, config.timezoneOffsetHours, d)) continue;
     q.run("UPDATE ad_campaigns SET push_sent_at = datetime('now') WHERE id = ?", a.id);
     const users = q.all(`SELECT DISTINCT u.id FROM users u JOIN addresses ad ON ad.user_id = u.id WHERE u.role = 'customer' AND u.status = 'active' AND ad.city_id = ? LIMIT 5000`, a.city_id);
-    for (const u of users) notify(u.id, `🔥 ${a.store_name}`, a.banner_title || 'عرض مميز في توصيلة', `#/store/${a.store_id}`);
+    for (const u of users) notify(u.id, `🔥 ${a.store_name}`, a.banner_title || 'عرض مميز في زول فود', `#/store/${a.store_id}`);
     q.run('UPDATE ad_campaigns SET push_count = ? WHERE id = ?', users.length, a.id);
   }
   return { started: started.length };

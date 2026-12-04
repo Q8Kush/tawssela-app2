@@ -209,14 +209,14 @@ export function registerAuth(r) {
   r.post('/api/auth/password-reset/check', ({ body, ip }) => {
     limit(`pwreset-check:${ip}`, 30, 15 * 60e3);
     const r0 = findReset(body?.token);
-    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب توصيلة.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
+    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب زول فود.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
     return resetPublicInfo(r0);
   });
   r.post('/api/auth/password-reset', ({ body, ip, ua }) => {
     limit(`pwreset:${ip}`, 10, 15 * 60e3);
     const b = parse({ token: v.str({ min: 20, max: 100 }), password }, body);
     const r0 = findReset(b.token);
-    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب توصيلة.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
+    if (!r0) throw err(400, 'رابط الاسترجاع غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من واتساب زول فود.', 'This reset link is invalid or has expired. Request a new one on WhatsApp.', { code: 'RESET_INVALID' });
     const digits = b.password.replace(/\D/g, '');
     if (digits.length >= 8 && String(r0.phone).replace(/\D/g, '').includes(digits)) {
       q.run('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?', r0.id);
@@ -234,7 +234,7 @@ export function registerAuth(r) {
     audit({ id: r0.user_id, name: r0.name }, 'user.password_reset_self', 'user', r0.user_id, { via: 'whatsapp' });
     recordResetDone(r0);
     const wa = toWhatsAppNumber(r0.phone);
-    if (wa) sendText(wa, '✅ تم تغيير كلمة مرور حسابك في توصيلة، واتسجّل خروجك من كل الأجهزة.\nلو ما عملت ده إنت، اكتب لينا هنا فوراً: نسيت كلمة المرور').catch(() => {});
+    if (wa) sendText(wa, '✅ تم تغيير كلمة مرور حسابك في زول فود، واتسجّل خروجك من كل الأجهزة.\nلو ما عملت ده إنت، اكتب لينا هنا فوراً: نسيت كلمة المرور').catch(() => {});
     return { ok: true, portal: r0.role, ttlMin: RESET_POLICY.ttlMin };
   });
 

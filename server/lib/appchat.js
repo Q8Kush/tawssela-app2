@@ -77,7 +77,7 @@ export const sys = (t, body, meta) => addMsg(t, 'system', body, { meta });
 const stripSign = (s) => String(s || '').split('\n').filter((l) => !/^\s*—\s/.test(l)).join('\n').trim();
 
 function menuFor(t, name) {
-  return { text: `أهلاً${name ? ` ${name}` : ''} 👋 معاك سارة من خدمة ${t.role === 'customer' ? 'العملاء' : 'الشركاء'} في توصيلة.\nاكتب سؤالك أو مشكلتك مباشرة، أو اختار القسم وأنا أحوّلك للموظف المختص.`,
+  return { text: `أهلاً${name ? ` ${name}` : ''} 👋 معاك سارة من خدمة ${t.role === 'customer' ? 'العملاء' : 'الشركاء'} في زول فود.\nاكتب سؤالك أو مشكلتك مباشرة، أو اختار القسم وأنا أحوّلك للموظف المختص.`,
     meta: { choices: DEPTS[t.role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) } };
 }
 
@@ -113,7 +113,7 @@ function orderFacts(id, userId, field = 'customer_id') {
     timeline: q.all('SELECT to_status, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: STATUS_AR[e.to_status] || e.to_status, note: e.note, at: e.created_at })) };
 }
 function factsFor2(t, user, text) {
-  const base = { platform: 'توصيلة — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] } };
+  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] } };
   const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
   if (t.role === 'customer') {
     const f = { ...base, ...factsFor(`app:${user.id}`, user, text) };
@@ -135,7 +135,7 @@ function factsFor2(t, user, text) {
       todayOrders: Object.fromEntries(today.map((x) => [STATUS_AR[x.status] || x.status, x.n])),
       recentOrders: q.all('SELECT o.code, o.status, o.total, o.created_at FROM orders o WHERE o.store_id = ? ORDER BY o.id DESC LIMIT 6', s.id).map((o) => ({ ...o, status: STATUS_AR[o.status] || o.status })),
       orderInQuestion: m ? (q.get('SELECT id FROM orders WHERE code = ? AND store_id = ?', `TW${m[1]}`, s.id) ? orderFacts(q.get('SELECT id FROM orders WHERE code = ?', `TW${m[1]}`).id, s.id, 'store_id') : 'ليس من طلبات متجرك') : undefined,
-      balance: { amount: storeBalance(s.id), meaning: 'موجب = على المتجر لتوصيلة، سالب = لتوصيلة على المتجر للمتجر' },
+      balance: { amount: storeBalance(s.id), meaning: 'موجب = على المتجر لزول فود، سالب = لزول فود على المتجر للمتجر' },
       statements: q.all("SELECT period_start, period_end, status, orders_count, period_net, closing_balance, verified_paid FROM statements WHERE party_type = 'store' AND party_id = ? ORDER BY id DESC LIMIT 4", s.id),
       payments: q.all('SELECT amount, method, reference, created_at FROM merchant_settlements WHERE store_id = ? ORDER BY id DESC LIMIT 3', s.id),
       documents: q.all('SELECT doc_type, verify_status, note FROM store_documents WHERE store_id = ?', s.id),
@@ -210,7 +210,7 @@ async function employeeReply(t, user, emp, text) {
   const facts = safeCols(() => factsFor2(t, user, text)) || {};
   const others = DEPTS[t.role].filter((d) => d.emp !== emp || d.key !== t.dept).map((d) => `${d.key}=${d.label.replace(/^\S+\s/, '')}`).join('، ');
   const prompt = `${ROLE_PROMPT[emp] || ROLE_PROMPT.sarah}
-إنت موظف في تطبيق «توصيلة» وبتتكلم مع ${ROLE_AR[t.role]} داخل محادثة الدعم في التطبيق. القسم الحالي: ${deptLabel(t.role, t.dept) || 'الاستقبال'}.
+إنت موظف في تطبيق «زول فود» وبتتكلم مع ${ROLE_AR[t.role]} داخل محادثة الدعم في التطبيق. القسم الحالي: ${deptLabel(t.role, t.dept) || 'الاستقبال'}.
 اكتب بالعربي بلهجة سودانية مهذبة ومختصرة (حتى 6 أسطر). لا تكرر تقديم نفسك في كل رسالة. كمّل المحادثة بشكل طبيعي واسأل سؤال واحد واضح لو محتاج معلومة.
 قواعد صارمة:
 - استخدم فقط «الحقائق» أدناه. أي رقم أو مبلغ أو حالة أو وقت لازم يكون موجود فيها. ممنوع التخمين أو الاختراع.
@@ -529,7 +529,7 @@ export function teamNote(userId, emp, body, { dept = 'finance', escalate = null,
   let t = openThread(u);
   if (t.stage !== 'manager') t = setThread(t, { stage: 'dept', dept, assignee: emp });
   say(t, emp, body, choices ? { choices } : null);
-  notify(u.id, `💬 رسالة من ${EMP[emp]?.name || 'فريق توصيلة'}`, String(body).slice(0, 100), u.role === 'customer' ? '#/chat' : '#/support');
+  notify(u.id, `💬 رسالة من ${EMP[emp]?.name || 'فريق زول فود'}`, String(body).slice(0, 100), u.role === 'customer' ? '#/chat' : '#/support');
   if (escalate) {
     t = setThread(reload(t.id), { stage: 'manager', escalated_at: now(), escalation_reason: String(escalate).slice(0, 300), manager_alerted_at: now(), unread_staff: 1 });
     alertManagers(t, `🧑🏾‍💼 ${String(escalate).slice(0, 60)}`, `${ROLE_AR[t.role]}: ${u.name}`);

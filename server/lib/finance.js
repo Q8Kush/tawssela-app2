@@ -9,17 +9,17 @@ import { citySql } from './auth.js';
 import { weekBounds, remaining, STATEMENT_STATUS_AR } from './statements.js';
 
 export const ACCOUNTS = {
-  PLATFORM_DELIVERY_SHARE: { ar: 'حصة توصيلة من رسوم التوصيل', group: 'revenue', order: 1 },
+  PLATFORM_DELIVERY_SHARE: { ar: 'حصة زول فود من رسوم التوصيل', group: 'revenue', order: 1 },
   COMMISSION_REVENUE: { ar: 'عمولات المتاجر', group: 'revenue', order: 2 },
   SERVICE_FEE_REVENUE: { ar: 'رسوم الخدمة', group: 'revenue', order: 3 },
   AD_REVENUE: { ar: 'الإعلانات والترويج', group: 'revenue', order: 4 },
   REG_FEE_REVENUE: { ar: 'رسوم تسجيل المنشآت', group: 'revenue', order: 5 },
   FINE_REVENUE: { ar: 'غرامات تأخير السداد', group: 'revenue', order: 5.5 },
   PLATFORM_REVENUE: { ar: 'إيرادات النموذج القديم (دفع للمنصة)', group: 'revenue', order: 6 },
-  PROMO_EXPENSE: { ar: 'خصومات وكوبونات على حساب توصيلة', group: 'expense', order: 7 },
+  PROMO_EXPENSE: { ar: 'خصومات وكوبونات على حساب زول فود', group: 'expense', order: 7 },
   ADJUSTMENTS: { ar: 'تسويات ومعالجات مالية (صافي)', group: 'expense', order: 8 },
-  PLATFORM_BANK: { ar: 'حساب توصيلة البنكي', group: 'asset', order: 10 },
-  PLATFORM_CASH: { ar: 'خزينة توصيلة النقدية', group: 'asset', order: 11 },
+  PLATFORM_BANK: { ar: 'حساب زول فود البنكي', group: 'asset', order: 10 },
+  PLATFORM_CASH: { ar: 'خزينة زول فود النقدية', group: 'asset', order: 11 },
   STORE_RECEIVABLE: { ar: 'أرصدة المتاجر (مدين = على المتجر)', group: 'party', order: 12 },
   MERCHANT_PAYABLE: { ar: 'مستحقات المتاجر — النموذج القديم', group: 'party', order: 13 },
   COURIER_PAYABLE: { ar: 'مستحقات المناديب (دائن = لهم)', group: 'party', order: 14 },
@@ -261,10 +261,10 @@ export function integrity() {
   add('no_ghost', 'لا توجد قيود لطلبات غير مسلَّمة',
     q.all(`SELECT j.id AS journal, o.code, o.status FROM ledger_journals j JOIN orders o ON o.id = j.ref_id WHERE j.ref_type = 'order' AND j.type IN ('order_delivered','order_delivered_direct') AND o.status <> 'DELIVERED'`),
     'قيد لطلب لم يُسلَّم — يجب عكسه بتسوية مالية موثقة.');
-  add('split', 'تقسيم رسوم التوصيل صحيح (المندوب + توصيلة = الرسوم)',
+  add('split', 'تقسيم رسوم التوصيل صحيح (المندوب + زول فود = الرسوم)',
     q.all(`SELECT id, code, courier_fee, courier_share, platform_delivery_share FROM orders WHERE status = 'DELIVERED' AND payment_method = 'direct_store'
       AND (courier_share IS NULL OR platform_delivery_share IS NULL OR courier_share + platform_delivery_share <> courier_fee OR courier_share < 0 OR platform_delivery_share < 0)`),
-    'نصيب المندوب ونصيب توصيلة لا يساويان رسوم التوصيل.');
+    'نصيب المندوب ونصيب زول فود لا يساويان رسوم التوصيل.');
   add('order_amounts', 'مبالغ الطلبات سليمة (لا قيم سالبة، الإجمالي = البنود)',
     q.all(`SELECT id, code, total, subtotal, delivery_fee, service_fee, tip, discount FROM orders WHERE status = 'DELIVERED'
       AND (subtotal < 0 OR delivery_fee < 0 OR service_fee < 0 OR tip < 0 OR discount < 0 OR total <> subtotal + delivery_fee + service_fee + tip - discount)`),

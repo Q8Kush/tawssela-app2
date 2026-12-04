@@ -122,13 +122,13 @@ export async function sendOffsiteBackup({ force = false } = {}) {
   }
   const ok = await sendMail({
     to: owner.email,
-    subject: `توصيلة — النسخة الاحتياطية الأسبوعية ${day}`,
-    text: `مرفق نسخة احتياطية مشفّرة من بيانات توصيلة بتاريخ ${day}.\n\n`
+    subject: `زول فود — النسخة الاحتياطية الأسبوعية ${day}`,
+    text: `مرفق نسخة احتياطية مشفّرة من بيانات زول فود بتاريخ ${day}.\n\n`
       + `المحتوى: ${r.included === 'full' ? 'قاعدة البيانات وكل الملفات المرفوعة' : 'قاعدة البيانات (الملفات المرفوعة أكبر من حجم البريد)'}.\n`
       + `الحجم: ${(r.bundle.length / 1048576).toFixed(1)} ميجابايت · بصمة المفتاح: ${s.fingerprint}\n\n`
       + 'الملف ما بيتفتح إلا بمفتاح النسخ الاحتياطي اللي حفظته عند التفعيل. احتفظ بالرسالة دي، وما تشارك المفتاح مع أي زول.\n'
       + 'للاستعادة: scripts/restore-backup.mjs <الملف> <المفتاح> <مجلد>\n\n'
-      + `Encrypted weekly backup of Tawseela (${day}). Key fingerprint ${s.fingerprint}. Restore with scripts/restore-backup.mjs.`,
+      + `Encrypted weekly backup of ZOL FOOD (${day}). Key fingerprint ${s.fingerprint}. Restore with scripts/restore-backup.mjs.`,
     attachments: [{ filename: `tawseela-backup-${day}.twbk`, content: r.bundle }],
   });
   const next = { ...s, lastError: ok ? null : 'email not accepted' };

@@ -47,7 +47,7 @@ if (process.env.JOBS_DISABLED !== 'true') { startJobs(); startAiWorker(); }
 
 const server = createServer({ quiet: process.env.LOG_REQUESTS === 'false' });
 server.listen(config.port, config.host, () => {
-  console.log(`\nتوصيلة | Tawseela running on http://localhost:${config.port}`);
+  console.log(`\nزول فود | ZOL FOOD running on http://localhost:${config.port}`);
   console.log(`  Customer  → http://localhost:${config.port}/customer/`);
   console.log(`  Merchant  → http://localhost:${config.port}/merchant/`);
   console.log(`  Courier   → http://localhost:${config.port}/courier/`);

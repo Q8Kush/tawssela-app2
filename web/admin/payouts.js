@@ -32,8 +32,8 @@ export async function pagePayouts(_ctx, D) {
       </div>
       <div class="row wrap" style="gap:.4rem">${settle && cfg.cycle === 'daily' && !d.lastClose.done ? html`<button class="btn btn-primary btn-sm" id="close-now">🌙 إقفال الآن</button>` : ''}${isOwner ? html`<button class="btn btn-outline btn-sm" id="cfg">⚙️ إعدادات الإقفال</button>` : ''}</div>
     </div>
-    ${d.bank ? html`<div class="alert info small" style="margin-top:.8rem">🏦 حساب توصيلة الذي تحوّل له المتاجر: <b>${d.bank.name}</b> — <b class="num">${d.bank.accountNo}</b> (${d.bank.accountName})</div>`
-      : html`<div class="alert warn small" style="margin-top:.8rem">⚠️ لم يُحدَّد حساب توصيلة لاستلام التحويلات — أضفه من «رسوم التسجيل والأكواد» (حساب الاستلام) حتى يظهر للمتاجر.</div>`}
+    ${d.bank ? html`<div class="alert info small" style="margin-top:.8rem">🏦 حساب زول فود الذي تحوّل له المتاجر: <b>${d.bank.name}</b> — <b class="num">${d.bank.accountNo}</b> (${d.bank.accountName})</div>`
+      : html`<div class="alert warn small" style="margin-top:.8rem">⚠️ لم يُحدَّد حساب زول فود لاستلام التحويلات — أضفه من «رسوم التسجيل والأكواد» (حساب الاستلام) حتى يظهر للمتاجر.</div>`}
     <div class="grid grid-4 fin-kpis">
       <div class="stat ${T.toMatch ? 'accent' : ''}"><span class="k">تحويلات متاجر بانتظار المطابقة</span><span class="v">${money(T.toMatch)}</span><span class="tiny">${d.pendingStore.length} تحويل</span></div>
       <div class="stat dark"><span class="k">أرباح مناديب للصرف</span><span class="v">${money(T.toPay)}</span><span class="tiny">${d.couriers.filter((x) => x.amount > 0).length} مندوب${missingAcc ? ` · ${missingAcc} بدون حساب` : ''}</span></div>
@@ -41,7 +41,7 @@ export async function pagePayouts(_ctx, D) {
       <div class="stat"><span class="k">لم تحوّله المتاجر بعد</span><span class="v">${money(T.overdue)}</span><span class="tiny ${T.late ? 'red' : 'muted'}">${T.late ? `متأخر ${nf.format(T.late)} · ` : ''}${d.overdue.filter((x) => x.held).length} متجر موقوف</span></div>
     </div>
 
-    <section class="fin-sec"><h3>① تحويلات المتاجر — طابقها مع حساب توصيلة</h3>
+    <section class="fin-sec"><h3>① تحويلات المتاجر — طابقها مع حساب زول فود</h3>
       ${d.pendingStore.length ? html`<div class="pay-list">${d.pendingStore.map((p) => html`<div class="card pay-row">
         <div class="grow"><b>${p.store}</b> <a class="tiny" href="#" data-st="${p.statement_id}">كشف #${p.statement_id}</a><div class="small">رقم العملية: <b class="num">${p.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${p.reference}" data-what="رقم العملية">📋</button></div><div class="tiny muted">${fmtDateTime(p.recorded_at)}</div></div>
         <b class="pay-amt">${money(p.amount)}</b>
@@ -54,7 +54,7 @@ export async function pagePayouts(_ctx, D) {
       <p class="tiny muted">انسخ رقم الحساب والمبلغ، حوّل من تطبيق البنك، ثم اكتب رقم العملية واضغط «تم التحويل». يُسجَّل في الدفاتر فوراً ويصل للمندوب إشعار.</p>
       ${d.couriers.length ? html`<div class="pay-list">${d.couriers.map((x) => html`<div class="card pay-row ${x.amount < 0 ? 'owes' : ''}">
         <div class="grow"><b>${x.name}</b> <span class="tiny muted num">${x.phone}</span> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} توصيلة · يوم ${x.day}</span>
-          ${x.amount < 0 ? html`<div class="small red">على المندوب لتوصيلة (خصومات) — يُحصَّل منه</div>`
+          ${x.amount < 0 ? html`<div class="small red">على المندوب لزول فود (خصومات) — يُحصَّل منه</div>`
             : x.payoutAccount ? html`<div class="small">${METHOD_AR[x.payoutMethod] || ''}: <b class="num">${x.payoutAccount}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.payoutAccount}" data-what="رقم الحساب">📋</button> · ${x.payoutName}</div>`
             : html`<div class="small amber">⚠️ لم يُضف حساب استلام — <a href="${wa(x.phone)}" target="_blank" rel="noopener">راسله واتساب</a> ليضيفه من «أرباحي»</div>`}</div>
         <div class="row" style="gap:.3rem"><b class="pay-amt">${money(Math.abs(x.amount))}</b><button class="btn btn-ghost btn-xs" data-copy="${Math.abs(x.amount)}" data-what="المبلغ">📋</button></div>
@@ -96,13 +96,13 @@ export async function pagePayouts(_ctx, D) {
     const v = e.target.closest('[data-verify]');
     if (v) return busy(v, async () => { await api.post(`/api/admin/payments/${v.dataset.verify}/verify`, { approve: true }); toast('تمت المطابقة وسُجّل التحويل في الدفاتر', 'success'); reload(); });
     const fo = e.target.closest('[data-fine-ok]');
-    if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب توصيلة؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
+    if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب زول فود؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
     const fn = e.target.closest('[data-fine-no]');
     if (fn) { const kind = fn.dataset.kind || 'not_received'; const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض دفع الغرامة' : 'لم يتم استلام مبلغ الغرامة', message: 'يصل ذلك للمتجر ليصحّح ويعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } }); if (note === false) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, kind, note: note || '' }); toast('تم إبلاغ المتجر'); reload(); }); }
     const rj = e.target.closest('[data-reject]');
     if (rj) {
       const kind = rj.dataset.kind || 'not_received';
-      const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب توصيلة — ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
+      const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب زول فود — ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
       if (note === false) return;
       return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false, kind, note: note || '' }); toast(kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ'); reload(); });
     }

@@ -69,7 +69,7 @@ export function setFineAmount(storeId, amount, by, note = '') {
   if (f.status === 'submitted') throw bad('المتجر أرسل رقم عملية الدفع — راجعه أولاً');
   q.run("UPDATE store_fines SET amount = ?, status = 'due', note = ?, set_by = ?, set_at = datetime('now') WHERE id = ?", amount, note, by.id, f.id);
   const s = getStore(storeId), bank = payTo();
-  notify(s.owner_id, `💳 غرامة التأخير: ${fmt(amount)} ج.س`, `حوّل المبلغ${bank ? ` إلى ${bank.name} — ${bank.accountNo} (${bank.accountName})` : ' إلى حساب توصيلة'} ثم أدخل رقم العملية من «التسويات». بعد التأكيد يعود المتجر وتُصفَّر النقاط.`, '#/statements');
+  notify(s.owner_id, `💳 غرامة التأخير: ${fmt(amount)} ج.س`, `حوّل المبلغ${bank ? ` إلى ${bank.name} — ${bank.accountNo} (${bank.accountName})` : ' إلى حساب زول فود'} ثم أدخل رقم العملية من «التسويات». بعد التأكيد يعود المتجر وتُصفَّر النقاط.`, '#/statements');
   return fineView(f.id);
 }
 
@@ -103,7 +103,7 @@ export function decideFine(fineId, ok, by, note = '', kind = 'not_received') {
       notify(s.owner_id, '✅ تم تأكيد دفع الغرامة', 'عاد متجركم للعمل وتم تصفير النقاط الحمراء. نرجو الالتزام بالسداد اليومي.', '#/');
     } else {
       q.run("UPDATE store_fines SET status = 'due', decided_by = ?, decided_at = datetime('now'), note = ? WHERE id = ?", by.id, note, f.id);
-      notify(s.owner_id, kind === 'rejected' ? '✕ رُفض دفع الغرامة' : '⚠️ لم يتم استلام مبلغ الغرامة', `${note || (kind === 'rejected' ? 'بيانات الدفع غير صحيحة.' : 'لم نجد التحويل في حساب توصيلة.')} صحّح وأعد الإرسال مع الإيصال من «التسويات».`, '#/statements');
+      notify(s.owner_id, kind === 'rejected' ? '✕ رُفض دفع الغرامة' : '⚠️ لم يتم استلام مبلغ الغرامة', `${note || (kind === 'rejected' ? 'بيانات الدفع غير صحيحة.' : 'لم نجد التحويل في حساب زول فود.')} صحّح وأعد الإرسال مع الإيصال من «التسويات».`, '#/statements');
     }
     return fineView(f.id);
   });

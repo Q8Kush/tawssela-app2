@@ -121,7 +121,7 @@ export function verifyTotp(secret, code, lastCounter = -1, now = Date.now()) {
   }
   return null;
 }
-export const otpauthUri = (secret, account, issuer = 'Tawseela') =>
+export const otpauthUri = (secret, account, issuer = 'ZOL FOOD') =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 
 // Recovery codes: 10 one-time codes like ABCD-EFGH-JK, stored hashed.

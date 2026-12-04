@@ -92,7 +92,7 @@ export const PLAYBOOKS = {
       }
       if (!app.feeCleared) {
         const f = app.regFee;
-        const why = f.status === 'submitted' ? `رفعت إيصال رسوم التسجيل (${n(f.amount)} ج.س، رقم العملية ${f.ref || '—'}) وهو بانتظار تأكيدك بعد مطابقته مع حساب توصيلة`
+        const why = f.status === 'submitted' ? `رفعت إيصال رسوم التسجيل (${n(f.amount)} ج.س، رقم العملية ${f.ref || '—'}) وهو بانتظار تأكيدك بعد مطابقته مع حساب زول فود`
           : f.status === 'rejected' ? `إيصال رسوم التسجيل اترفض (${f.rejectNote || ''}) ولسه ما رفعت إيصال جديد`
           : `لسه ما دفعت رسوم التسجيل (${n(f.amount)} ج.س)`;
         return { escalate: { summary: `ملف ${app.name}: ${why}. ما بقدر أرفع طلب اعتماد قبل ما الرسوم تتسدد أو تتعفى.${app.unverified.length ? ` وكمان ${app.unverified.length} مستند محتاج تحقق.` : ''}`, application: app, link: f.status === 'submitted' ? '#/reg-fees' : '#/merchants?status=pending' } };
@@ -134,7 +134,7 @@ export const PLAYBOOKS = {
       const k = must(ctx, 'regcoupons.list');
       const c = d.counts;
       const old = d.stores.filter((s) => s.regFee.status === 'submitted' && s.hoursWaiting > 24);
-      const head = d.currentFee ? `رسوم التسجيل الحالية ${n(d.currentFee)} ج.س${d.bankConfigured ? '' : ' (⚠️ حساب توصيلة البنكي ما مضبوط)'}` : 'التسجيل حالياً مجاني (الرسوم 0)';
+      const head = d.currentFee ? `رسوم التسجيل الحالية ${n(d.currentFee)} ج.س${d.bankConfigured ? '' : ' (⚠️ حساب زول فود البنكي ما مضبوط)'}` : 'التسجيل حالياً مجاني (الرسوم 0)';
       return { done: { summary: `${head}. إيصالات بانتظار تأكيدك: ${c.submitted || 0}${old.length ? ` (منها ${old.length} أكتر من 24 ساعة: ${list(old.map((s) => s.name))})` : ''}، بانتظار الدفع: ${c.pending_payment || 0}، مرفوضة: ${c.rejected || 0}، مدفوعة: ${c.paid || 0} (المحصّل ${n(d.collected.total)} ج.س)، معفاة: ${c.waived || 0}. أكواد التسجيل الصالحة الآن: ${k.validNow}${k.coupons.length ? ` — ${list(k.coupons.slice(0, 5).map((x) => `${x.code} ${x.discountPct}%${x.endsAt ? ` حتى ${x.endsAt}` : ''}${x.validNow ? '' : ` (${x.problem})`}`))}` : ''}.`, ...d, coupons: k.coupons, link: '#/reg-fees' } };
     },
   },
@@ -271,7 +271,7 @@ export const PLAYBOOKS = {
     run(task, ctx) {
       const d = must(ctx, 'finance.summary', { from: task.refs.from || today(), to: task.refs.to || task.refs.from || today() });
       const x = d.delivered;
-      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب توصيلة ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)} ورسوم الخدمة ${n(x.service_fees)} (النموذج المعتمد: صفر). رسوم تسجيل منشآت محصّلة في الفترة: ${n(d.registrationFees.collectedInPeriod)} ج.س من ${d.registrationFees.paidStoresInPeriod} منشأة، و${d.registrationFees.awaitingConfirmation} إيصال بانتظار التأكيد. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
+      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب زول فود ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)} ورسوم الخدمة ${n(x.service_fees)} (النموذج المعتمد: صفر). رسوم تسجيل منشآت محصّلة في الفترة: ${n(d.registrationFees.collectedInPeriod)} ج.س من ${d.registrationFees.paidStoresInPeriod} منشأة، و${d.registrationFees.awaitingConfirmation} إيصال بانتظار التأكيد. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
     },
   },
   'maryam.discrepancy_scan': {
@@ -296,7 +296,7 @@ export const PLAYBOOKS = {
       const r = ctx.call('alert.pending_payments', {}, { idem: `payalert:${Math.floor(Date.now() / (6 * 3600e3))}` });
       if (!r.ok) return { done: { summary: `ما قدرت أرسل التنبيه (${r.ar}).` } };
       const x = r.data;
-      return { done: { summary: x.sent ? `نبّهت الإدارة: ${x.fees} إيصال رسوم تسجيل و${x.ads} طلب ترويج بانتظار المطابقة مع حساب توصيلة منذ أكثر من 6 ساعات.` : 'ما في مدفوعات متأخرة في التأكيد حالياً.', ...x } };
+      return { done: { summary: x.sent ? `نبّهت الإدارة: ${x.fees} إيصال رسوم تسجيل و${x.ads} طلب ترويج بانتظار المطابقة مع حساب زول فود منذ أكثر من 6 ساعات.` : 'ما في مدفوعات متأخرة في التأكيد حالياً.', ...x } };
     },
   },
   'maryam.order_payment_check': {

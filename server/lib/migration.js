@@ -138,7 +138,7 @@ export async function handoverGuard(req, res, url, rawBody) {
   if (ALWAYS_ALLOWED.test(url.pathname) && url.pathname.startsWith('/api/owner/')) return false;
   if (isApi) {
     res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'انتقل تطبيق توصيلة لعنوان جديد. افتح التطبيق من الرابط الجديد.', errorEn: 'Tawseela has moved to a new address.', details: { movedTo: h.target } }));
+    res.end(JSON.stringify({ error: 'انتقل تطبيق زول فود لعنوان جديد. افتح التطبيق من الرابط الجديد.', errorEn: 'Tawseela has moved to a new address.', details: { movedTo: h.target } }));
     return true;
   }
   // The owner can still open the old admin panel (to switch the mode back); everything else moves.

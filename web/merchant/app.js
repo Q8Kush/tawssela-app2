@@ -115,7 +115,7 @@ async function pageOrders() {
     const pick = (k) => orders.filter((o) => (k === 'READY' ? ['READY_FOR_PICKUP', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status) : o.status === k));
     const newCount = pick('PLACED').length;
     const nc = $('#new-count'); if (nc) { nc.textContent = newCount; nc.classList.toggle('hidden', !newCount); }
-    document.title = newCount ? `(${newCount}) طلب جديد — توصيلة` : 'بوابة التجار — توصيلة';
+    document.title = newCount ? `(${newCount}) طلب جديد — زول فود` : 'بوابة التجار — زول فود';
     mount(c, html`
       ${st.store.op_status !== 'open' ? html`<div class="alert ${st.store.op_status === 'closed' ? 'danger' : 'warn'}" style="margin-bottom:1rem">${st.store.op_status === 'closed' ? '🔴 متجرك مغلق ولا يظهر للعملاء كمتاح للطلب.' : '🟠 متجرك في وضع الازدحام — يمكن للعملاء الطلب مع تنبيههم بالتأخير.'}</div>` : ''}
       ${st.soundOn && !window.__audioUnlocked ? html`<div class="alert info" style="margin-bottom:1rem">🔔 اضغط في أي مكان على الصفحة لتفعيل التنبيه الصوتي للطلبات الجديدة.</div>` : ''}
@@ -330,7 +330,7 @@ async function pageStore() {
         <label class="check"><input type="checkbox" name="free_delivery" ${s.free_delivery ? 'checked' : ''}> توصيل مجاني للعملاء (يتحمل المتجر رسوم المندوب)</label>
       </div>
       <div class="card" id="bankcard"><h3 style="margin-bottom:.4rem">🏦 حساب استلام الدفع</h3>
-        <p class="hint" style="margin-bottom:.7rem">العميل يشوف الحساب ده عند الدفع ويحوّل ليكم المبلغ كاملاً (شامل التوصيل)، ويرفق صورة الإيصال ورقم العملية. توصيلة والمندوب ما بيستلموا أي مبلغ.</p>
+        <p class="hint" style="margin-bottom:.7rem">العميل يشوف الحساب ده عند الدفع ويحوّل ليكم المبلغ كاملاً (شامل التوصيل)، ويرفق صورة الإيصال ورقم العملية. زول فود والمندوب ما بيستلموا أي مبلغ.</p>
         ${s.bank_account_no ? html`<div class="card flat" style="margin-bottom:.7rem"><dl class="kv"><dt>البنك</dt><dd>${s.bank_name}</dd><dt>رقم الحساب</dt><dd class="num" dir="ltr">${s.bank_account_no}</dd><dt>اسم صاحب الحساب</dt><dd>${s.bank_account_name}</dd></dl></div>`
           : html`<div class="alert warn small" style="margin-bottom:.7rem">⚠️ ما أضفتو حساب لسه — العملاء ما بيقدروا يطلبوا منكم لحدي ما تضيفوه.</div>`}
         <button type="button" class="btn btn-outline btn-sm" id="editbank">${s.bank_account_no ? 'تغيير الحساب' : '+ إضافة الحساب'}</button></div>
@@ -355,7 +355,7 @@ async function pageStore() {
       <div class="field"><label>رقم الحساب</label><input class="input num" name="accountNo" dir="ltr" inputmode="numeric" required minlength="4" maxlength="30" pattern="[0-9 -]+" value="${s.bank_account_no}"></div>
       <div class="field"><label>اسم صاحب الحساب كاملاً (كما يظهر في البنك)</label><input class="input" name="accountName" required minlength="5" maxlength="80" value="${s.bank_account_name}"><span class="hint">العميل بيقارن الاسم ده بالاسم اللي بيظهر ليه وقت التحويل.</span></div>
       <div class="field"><label>كلمة مرور حسابك (للتأكيد)</label><input class="input" type="password" name="password" required autocomplete="current-password"></div>
-      <div class="alert info small">لحمايتكم، أي تغيير في الحساب بيوصل تنبيه لإدارة توصيلة.</div></form>`,
+      <div class="alert info small">لحمايتكم، أي تغيير في الحساب بيوصل تنبيه لإدارة زول فود.</div></form>`,
       foot: html`<button class="btn btn-primary" id="bkok">حفظ الحساب</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
     m.el.querySelector('#bkok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
       const f = m.el.querySelector('#bkf'); if (!f.reportValidity()) return;
@@ -387,7 +387,7 @@ async function pageReports() {
       <div class="stat accent"><span class="ico">💰</span><span class="k">مبيعات اليوم</span><span class="v">${money(a.today.revenue)}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${a.today.orders}</span></div>
       <div class="stat"><span class="ico">⭐</span><span class="k">التقييم</span><span class="v">${a.rating ?? '—'} <span class="small muted">(${a.ratingCount})</span></span></div>
-      <a class="stat dark" href="#/statements"><span class="ico">📒</span><span class="k">${s.balance > 0 ? 'رصيد مستحق لتوصيلة' : s.balance < 0 ? 'رصيد مستحق لكم من توصيلة' : 'رصيد الحساب'}</span><span class="v">${money(Math.abs(s.balance))}</span></a>
+      <a class="stat dark" href="#/statements"><span class="ico">📒</span><span class="k">${s.balance > 0 ? 'رصيد مستحق لزول فود' : s.balance < 0 ? 'رصيد مستحق لكم من زول فود' : 'رصيد الحساب'}</span><span class="v">${money(Math.abs(s.balance))}</span></a>
     </div>
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
       <div class="card"><h3>المبيعات — آخر 7 أيام</h3><div class="bars">${a.week.map((d) => html`<div class="bar"><span class="num tiny">${d.revenue ? (d.revenue / 1000).toFixed(1) + 'k' : ''}</span><i style="height:${(d.revenue / max) * 100}%"></i><span>${d.date.slice(5)}</span></div>`)}</div>
@@ -411,7 +411,7 @@ function disciplineCard(x) {
     <div class="row wrap small" style="gap:1rem;margin-top:.4rem"><span>النقاط الحالية: <b class="num">${x.points}</b> من <b class="num">${x.fineAt}</b></span><span>مجموع سجلك: <b class="num ${x.total > x.banOver - 4 ? 'red' : ''}">${x.total}</b> من <b class="num">${x.banOver}</b></span></div>
     ${x.banned ? html`<div class="alert danger" style="margin-top:.7rem">🚫 <b>تم إيقاف المنشأة نهائياً وإزالتها من التطبيق</b> لتجاوز سجلها ${x.banOver} نقطة حمراء. يمكنكم سداد المستحقات من هذه الصفحة، وللاستفسار تواصلوا مع الإدارة.</div>` : ''}
     ${f ? html`<div class="alert ${f.status === 'submitted' ? 'warn' : 'danger'}" style="margin-top:.7rem">⛔ <b>المتجر متوقف حتى دفع غرامة التأخير</b>
-        <div>${f.status === 'awaiting_amount' ? 'ستحدد الإدارة مبلغ الغرامة ويصلكم إشعار بالمبلغ وطريقة الدفع.' : f.status === 'submitted' ? html`أرسلتم رقم العملية <b class="num" dir="ltr">${f.reference}</b> — بانتظار تأكيد توصيلة.` : html`المبلغ: <b>${money(f.amount)}</b>${x.payTo ? html` — حوّل إلى <b>${x.payTo.name}</b> رقم <b class="num">${x.payTo.accountNo}</b> (${x.payTo.accountName})` : ''}. بعد التأكيد يعود المتجر وتُصفَّر النقاط.`}</div>
+        <div>${f.status === 'awaiting_amount' ? 'ستحدد الإدارة مبلغ الغرامة ويصلكم إشعار بالمبلغ وطريقة الدفع.' : f.status === 'submitted' ? html`أرسلتم رقم العملية <b class="num" dir="ltr">${f.reference}</b> — بانتظار تأكيد زول فود.` : html`المبلغ: <b>${money(f.amount)}</b>${x.payTo ? html` — حوّل إلى <b>${x.payTo.name}</b> رقم <b class="num">${x.payTo.accountNo}</b> (${x.payTo.accountName})` : ''}. بعد التأكيد يعود المتجر وتُصفَّر النقاط.`}</div>
         ${f.status === 'due' ? html`<button class="btn btn-sm btn-primary" style="margin-top:.5rem" data-act="payfine">💳 دفعت الغرامة — أدخل رقم العملية</button>` : ''}</div>` : ''}
     <details style="margin-top:.6rem"><summary class="small bold" style="cursor:pointer">كيف تُحسب النقاط؟</summary>
       <ul class="small" style="margin:.4rem 0 0;padding-inline-start:1.1rem;line-height:1.9">
@@ -439,7 +439,7 @@ function fineDialog() {
       <div class="field"><label>🧾 الفاتورة (صورة أو PDF) (اختياري)</label><input class="input" type="file" name="invoice" accept="image/*,application/pdf"></div></form>`,
     foot: html`<button class="btn btn-primary" id="fs">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
-  m.el.querySelector('#fs').addEventListener('click', () => { const f = m.el.querySelector('#ff'); if (!f.reportValidity()) return; busy(m.el.querySelector('#fs'), async () => { const docs = await payDocs(f); await api.post('/api/merchant/fine/pay', { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); });
+  m.el.querySelector('#fs').addEventListener('click', () => { const f = m.el.querySelector('#ff'); if (!f.reportValidity()) return; busy(m.el.querySelector('#fs'), async () => { const docs = await payDocs(f); await api.post('/api/merchant/fine/pay', { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد زول فود', 'success'); router.run(); }); });
 }
 
 // ---- Dues watcher: banner on every page + sound every N minutes while today's dues are unpaid ----
@@ -515,18 +515,18 @@ async function pageStatements() {
   const { statements } = d;
   const due = statements.filter(canPay);
   const dueTotal = due.reduce((a, x) => a + owedNow(x), 0);
-  const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
+  const dir = (x) => (x.closing_balance > 0 ? 'مستحق لزول فود' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
   mount(c, html`
     <div id="dues-countdown"></div>
     ${disciplineCard(d.discipline)}
     ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
     ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:var(--on-orange)">
-        <div class="small">المطلوب تحويله لتوصيلة الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
+        <div class="small">المطلوب تحويله لزول فود الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
         ${d.payTo ? html`<div class="small" style="margin-top:.3rem">حوّل إلى: <b>${d.payTo.name}</b> — <b class="num">${d.payTo.accountNo}</b> (${d.payTo.accountName}) <button class="btn btn-sm" style="background:var(--on-orange);color:var(--orange)" data-act="copyacc">📋 نسخ الحساب</button></div>` : ''}
         <div class="row wrap" style="gap:.4rem;margin-top:.6rem">${due.map((x) => html`<button class="btn btn-sm" style="background:#fff;color:#111" data-act="pay" data-id="${x.id}">💸 ادفع كشف #${x.id} (${money(owedNow(x))})</button>`)}</div></div>` : ''}
     <div class="alert info" style="margin-bottom:1rem">${d.cycle === 'daily'
-      ? html`العميل يدفع لكم المبلغ كاملاً. <b>كل يوم الساعة ${hh(d.closeHour)} صباحاً</b> بتوقيت الخرطوم يُقفل اليوم ويصدر كشف بما يخص توصيلة (رسوم التوصيل والإكراميات وأي رسوم إعلان). حوّل المبلغ ثم اضغط «ادفع» وأدخل رقم العملية.${d.holdAfterHours ? html` <b>إذا لم يُحوَّل خلال ${d.holdAfterHours} ساعة من الإقفال يتوقف استقبال الطلبات مؤقتاً حتى التحويل.</b>` : ''} لديكم ملاحظة على كشف؟ اضغط «اعتراض» قبل الدفع.`
-      : 'العميل يدفع لكم المبلغ كاملاً. في نهاية كل أسبوع يصدر كشف بما حصّلتموه نيابةً عن توصيلة. راجع الكشف ثم أكّده أو اعترض عليه.'}</div>
+      ? html`العميل يدفع لكم المبلغ كاملاً. <b>كل يوم الساعة ${hh(d.closeHour)} صباحاً</b> بتوقيت الخرطوم يُقفل اليوم ويصدر كشف بما يخص زول فود (رسوم التوصيل والإكراميات وأي رسوم إعلان). حوّل المبلغ ثم اضغط «ادفع» وأدخل رقم العملية.${d.holdAfterHours ? html` <b>إذا لم يُحوَّل خلال ${d.holdAfterHours} ساعة من الإقفال يتوقف استقبال الطلبات مؤقتاً حتى التحويل.</b>` : ''} لديكم ملاحظة على كشف؟ اضغط «اعتراض» قبل الدفع.`
+      : 'العميل يدفع لكم المبلغ كاملاً. في نهاية كل أسبوع يصدر كشف بما حصّلتموه نيابةً عن زول فود. راجع الكشف ثم أكّده أو اعترض عليه.'}</div>
     <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>اليوم / الفترة</th><th>الطلبات</th><th>قيمة المبيعات</th><th>الرصيد</th><th>المسدّد</th><th>الحالة</th><th></th></tr></thead><tbody>
     ${statements.length ? statements.map((x) => html`<tr class="click" data-act="open" data-id="${x.id}"><td class="num">${x.id}</td><td class="small">${x.cycle === 'daily' ? fmtDay(x.period_start) : html`${fmtDay(x.period_start)} – ${fmtDay(new Date(new Date(x.period_end).getTime() - 1))}`}</td><td class="num">${x.orders_count}</td><td>${money(x.orders_value)}</td>
       <td><b>${money(Math.abs(x.closing_balance))}</b><div class="tiny muted">${dir(x)}</div></td><td>${money(x.verified_paid)}${x.pending_payments ? html`<div class="tiny amber">قيد التحقق ${money(x.pending_payments)}</div>` : ''}</td><td>${statementBadge(x.status)}</td>
@@ -547,15 +547,15 @@ function payDialog(s, d) {
   const m = modal({
     title: `💸 تحويل كشف #${s.id}`,
     body: html`<div class="card flat" style="text-align:center"><div class="small muted">المبلغ</div><div style="font-size:1.7rem;font-weight:800" class="orange">${money(amt)}</div></div>
-      ${d.payTo ? html`<p class="small" style="margin-top:.8rem">١. حوّل المبلغ إلى <b>${d.payTo.name}</b> — رقم الحساب <b class="num">${d.payTo.accountNo}</b> باسم <b>${d.payTo.accountName}</b>.</p>` : html`<p class="small">١. حوّل المبلغ لحساب توصيلة المعتمد.</p>`}
+      ${d.payTo ? html`<p class="small" style="margin-top:.8rem">١. حوّل المبلغ إلى <b>${d.payTo.name}</b> — رقم الحساب <b class="num">${d.payTo.accountNo}</b> باسم <b>${d.payTo.accountName}</b>.</p>` : html`<p class="small">١. حوّل المبلغ لحساب زول فود المعتمد.</p>`}
       <p class="small">٢. انسخ <b>رقم العملية</b> من تطبيق البنك واكتبه هنا:</p>
       <form id="pf"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div>
       <div class="field"><label>📸 إشعار الدفع (صورة الإيصال من تطبيق البنك) *</label><input class="input" type="file" name="receipt" accept="image/*,application/pdf" required></div>
       <div class="field"><label>🧾 الفاتورة (صورة أو PDF) *</label><input class="input" type="file" name="invoice" accept="image/*,application/pdf" required></div></form>
-      <p class="tiny muted">٣. أرفق <b>إشعار الدفع</b> و<b>الفاتورة</b> — تُحفظ في ملف منشأتكم المالي. بالإرسال تؤكدون صحة الكشف، وتراجع توصيلة وصول المبلغ وتؤكده — ويصلكم إشعار.</p>`,
+      <p class="tiny muted">٣. أرفق <b>إشعار الدفع</b> و<b>الفاتورة</b> — تُحفظ في ملف منشأتكم المالي. بالإرسال تؤكدون صحة الكشف، وتراجع زول فود وصول المبلغ وتؤكده — ويصلكم إشعار.</p>`,
     foot: html`<button class="btn btn-primary" id="ps">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
-  const go = (e) => { e?.preventDefault(); const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return; busy(m.el.querySelector('#ps'), async () => { const docs = await payDocs(f); await api.post(`/api/merchant/statements/${s.id}/pay`, { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); };
+  const go = (e) => { e?.preventDefault(); const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return; busy(m.el.querySelector('#ps'), async () => { const docs = await payDocs(f); await api.post(`/api/merchant/statements/${s.id}/pay`, { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد زول فود', 'success'); router.run(); }); };
   m.el.querySelector('#ps').addEventListener('click', go);
   m.el.querySelector('#pf').addEventListener('submit', go);
 }
@@ -569,9 +569,9 @@ async function statementModal(id, list = null) {
     body: html`<div class="row between"><span class="small">${fmtDay(s.period_start)} – ${fmtDay(new Date(new Date(s.period_end).getTime() - 1))}</span>${statementBadge(s.status)}</div>
       <div class="grid grid-2 stack-sm" style="margin-top:.8rem">
         <div class="card flat"><h4 style="margin-bottom:.4rem">المبيعات (ملككم)</h4>${row('الطلبات المكتملة', s.orders_count)}${row('قيمة المنتجات', money(s.orders_value))}${row('طلبات ملغاة (لا تُحتسب)', s.cancelled_count)}${row('تعذّر توصيلها', s.failed_count)}</div>
-        <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص توصيلة</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${s.ad_fees ? row('رسوم «ادفع على النتيجة» (طلبات جاءت من إعلانك)', money(s.ad_fees)) : ''}${row('خصومات أكواد توصيلة (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
+        <div class="card flat"><h4 style="margin-bottom:.4rem">ما يخص زول فود</h4>${row('رسوم التوصيل', money(s.delivery_fees))}${s.subsidies ? row('منها توصيل مجاني على حسابكم', money(s.subsidies)) : ''}${row('رسوم الخدمة', money(s.service_fees))}${row('إكراميات المناديب', money(s.tips))}${row('العمولة حسب الاتفاق', money(s.commissions))}${s.ad_fees ? row('رسوم «ادفع على النتيجة» (طلبات جاءت من إعلانك)', money(s.ad_fees)) : ''}${row('خصومات أكواد زول فود (لصالحكم)', `−${moneyText(s.discounts)}`)}${s.adjustments_total ? row('تسويات', money(s.adjustments_total)) : ''}</div></div>
       <div class="card ${s.closing_balance > 0 ? '' : 'card-dark'}" style="margin-top:.8rem;${s.closing_balance > 0 ? 'background:var(--orange);color:var(--on-orange)' : ''}">
-        <div class="small">${s.closing_balance > 0 ? 'المبلغ المستحق منكم لتوصيلة' : s.closing_balance < 0 ? 'المبلغ المستحق لكم من توصيلة' : 'لا يوجد مبلغ مستحق'}</div><div style="font-size:1.6rem;font-weight:800">${money(Math.abs(s.closing_balance))}</div>
+        <div class="small">${s.closing_balance > 0 ? 'المبلغ المستحق منكم لزول فود' : s.closing_balance < 0 ? 'المبلغ المستحق لكم من زول فود' : 'لا يوجد مبلغ مستحق'}</div><div style="font-size:1.6rem;font-weight:800">${money(Math.abs(s.closing_balance))}</div>
         <div class="small">المسدّد والمؤكَّد: ${money(s.verified_paid)} · المتبقي: ${money(Math.abs(s.remaining))}${s.previous_balance ? html` · أرصدة كشوف سابقة مفتوحة: ${money(s.previous_balance)}` : ''}</div></div>
       ${s.dispute_reason ? html`<div class="alert warn" style="margin-top:.6rem">ملاحظة: ${s.dispute_reason}</div>` : ''}
       <h4 style="margin:1rem 0 .4rem">الطلبات</h4><div class="table-wrap" style="max-height:240px;overflow:auto;box-shadow:none;border:1px solid var(--gray-100)"><table class="table"><thead><tr><th>الطلب</th><th>المنتجات</th><th>التوصيل</th><th>الخدمة</th><th>الإكرامية</th><th>العمولة</th><th>الخصم</th></tr></thead><tbody>
@@ -605,7 +605,7 @@ async function pagePromote({ query }) {
   const tot = d.campaigns.reduce((a, x) => ({ v: a.v + x.impressions, k: a.k + x.clicks, o: a.o + x.orders, val: a.val + x.ordersValue }), { v: 0, k: 0, o: 0, val: 0 });
   const tabs = [['packages', '🎁 الباقات'], ['slots', '📅 احجز مساحة'], ['performance', '🎯 ادفع على النتيجة'], ['mine', `📊 حملاتي${live.length ? ` (${live.length})` : ''}`]];
   const body = {
-    packages: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">سعر أسبوعي ثابت. اختر الباقة والمدة، حوّل القيمة لحساب توصيلة، وتبدأ حملتك فور تأكيد الدفع.</p>
+    packages: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">سعر أسبوعي ثابت. اختر الباقة والمدة، حوّل القيمة لحساب زول فود، وتبدأ حملتك فور تأكيد الدفع.</p>
       <div class="grid grid-3 stack-sm">${d.packages.map((p) => html`<div class="card pkg pkg-${p.key}">
         <div class="pkg-head"><span class="pkg-ico">${p.icon}</span><h3>${p.ar}</h3>${p.key === 'gold' ? html`<span class="badge orange">الأكثر طلباً</span>` : ''}</div>
         <div class="pkg-price">${money(p.weekPrice)} <span class="tiny muted">/ أسبوع</span></div>
@@ -693,10 +693,10 @@ function promoCheckout(d, sel) {
           ${d.cover ? html`<label class="check small"><input type="checkbox" id="pc-cover" ${st0.cover ? 'checked' : ''}> استخدم صورة غلاف متجري</label>` : ''}</div>
         <div id="pc-prev">${adBanner({ title: st0.title, subtitle: st0.subtitle, theme: st0.theme, image: st0.cover ? d.cover : '' }, d.logo)}</div>` : ''}
       <div class="card flat" style="margin-top:.8rem">${qt ? html`<dl class="kv"><dt>الفترة</dt><dd><span class="num">${qt.starts_at}</span> ← <span class="num">${qt.ends_at}</span></dd><dt>السعر الأسبوعي</dt><dd>${money(qt.weekPrice)}</dd><dt>الإجمالي</dt><dd><b class="orange">${money(qt.price)}</b></dd></dl>` : html`<div class="small muted" id="pc-err">جاري حساب السعر…</div>`}</div>
-      ${qt && qt.price > 0 ? html`${d.bank ? html`<div class="alert info small" style="margin-top:.6rem">حوّل <b>${money(qt.price)}</b> إلى حساب توصيلة: <b>${d.bank.name}</b> — <b class="num" dir="ltr">${d.bank.accountNo}</b> باسم <b>${d.bank.accountName}</b></div>` : ''}
+      ${qt && qt.price > 0 ? html`${d.bank ? html`<div class="alert info small" style="margin-top:.6rem">حوّل <b>${money(qt.price)}</b> إلى حساب زول فود: <b>${d.bank.name}</b> — <b class="num" dir="ltr">${d.bank.accountNo}</b> باسم <b>${d.bank.accountName}</b></div>` : ''}
         <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية</label><input class="input" id="pc-ref" dir="ltr" maxlength="40"></div>
         <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="pc-rec"><span id="pc-reclbl">${st0.receipt ? '✅ تم اختيار الإيصال' : '📎 رفع الإيصال'}</span></label></div></div>
-        <p class="tiny muted">تبدأ الحملة بعد تأكيد وصول المبلغ ومراجعة البانر من إدارة توصيلة.</p>` : ''}`);
+        <p class="tiny muted">تبدأ الحملة بعد تأكيد وصول المبلغ ومراجعة البانر من إدارة زول فود.</p>` : ''}`);
     const ref = box.querySelector('#pc-ref');
     box.querySelector('#pc-start').addEventListener('change', (e) => { st0.startsAt = e.target.value; requote(); });
     box.querySelector('#pc-weeks').addEventListener('change', (e) => { st0.weeks = Number(e.target.value); requote(); });
@@ -734,7 +734,7 @@ async function pageDocuments() {
   const s = st.store;
   const c = shell('documents', '', 'المستندات والتراخيص');
   const banner = {
-    pending: html`<div class="alert warn">⏳ طلبك قيد المراجعة من فريق توصيلة. سنقوم بإشعارك فور اعتماد متجرك. يمكنك تجهيز القائمة في الأثناء.</div>`,
+    pending: html`<div class="alert warn">⏳ طلبك قيد المراجعة من فريق زول فود. سنقوم بإشعارك فور اعتماد متجرك. يمكنك تجهيز القائمة في الأثناء.</div>`,
     rejected: html`<div class="alert danger">✕ تم رفض الطلب: <b>${s.rejection_reason}</b><br>يرجى تصحيح المستندات وإعادة الإرسال.</div>`,
     suspended: html`<div class="alert danger">⛔ تم إيقاف المتجر: ${s.rejection_reason || ''}. تواصل مع الإدارة.</div>`,
     approved: html`<div class="alert ok">✓ متجرك معتمد وظاهر للعملاء.</div>`,
@@ -747,7 +747,7 @@ async function pageDocuments() {
       ${f.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${f.coupon}</span></dd>` : ''}
       ${f.ref ? html`<dt>رقم العملية</dt><dd class="num" dir="ltr">${f.ref}</dd>` : ''}</dl>
     ${f.status === 'rejected' && f.note ? html`<div class="alert danger small">سبب رفض الإيصال: ${f.note}</div>` : ''}
-    ${f.status === 'submitted' ? html`<p class="small muted">⏳ الإيصال وصل للإدارة، وسيتم تأكيده بعد مطابقته مع حساب توصيلة.</p>` : ''}
+    ${f.status === 'submitted' ? html`<p class="small muted">⏳ الإيصال وصل للإدارة، وسيتم تأكيده بعد مطابقته مع حساب زول فود.</p>` : ''}
     ${['pending_payment', 'rejected'].includes(f.status) ? html`
       ${f.bank ? html`<div class="alert info small">حوّل <b>${money(f.amount)}</b> إلى: <b>${f.bank.name}</b> — <b class="num" dir="ltr">${f.bank.accountNo}</b> باسم <b>${f.bank.accountName}</b></div>` : ''}
       <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية</label><input class="input" id="fref" dir="ltr" maxlength="40"></div>
@@ -801,7 +801,7 @@ function pageLogin() {
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
     <p class="small" style="text-align:center;margin-top:1rem">شريك جديد؟ <a class="orange bold" href="#/register">سجّل متجرك الآن</a></p>
     ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem">تجريبي (برجر هاوس): <span class="num">0922000004</span> / <span class="num">Demo@1234</span></div>` : ''}</div></div>`);
-  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة توصيلة'); });
+  $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة زول فود'); });
   $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'merchant' })); await boot(true); }); });
 }
 
@@ -809,7 +809,7 @@ function pageRegister() {
   let coords = null;
   const docs = {};
   const cities = st.meta.cities.filter((x) => x.active);
-  mount(root, html`<div class="auth-wrap" style="align-items:start"><div class="auth-card" style="width:min(100%,720px)">${brand()}<h2 style="margin:1.2rem 0 .2rem">انضم كشريك في توصيلة</h2><p class="muted small" style="margin-bottom:1rem">سجّل متجرك وارفع المستندات الرسمية، وسيقوم فريقنا بمراجعتها خلال 24 ساعة.</p>
+  mount(root, html`<div class="auth-wrap" style="align-items:start"><div class="auth-card" style="width:min(100%,720px)">${brand()}<h2 style="margin:1.2rem 0 .2rem">انضم كشريك في زول فود</h2><p class="muted small" style="margin-bottom:1rem">سجّل متجرك وارفع المستندات الرسمية، وسيقوم فريقنا بمراجعتها خلال 24 ساعة.</p>
     <form id="rf">
       <h4 style="margin-bottom:.5rem">1. بيانات المالك</h4>
       <div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2"></div>${phoneOtpField()}
@@ -845,7 +845,7 @@ function pageRegister() {
       <div class="card flat"><dl class="kv"><dt>رسوم التسجيل</dt><dd>${p.discountPct ? html`<s class="muted">${money(p.baseFee)}</s> ` : ''}<b class="orange">${money(p.finalFee)}</b></dd>
         ${p.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${p.coupon}</span> خصم <span class="num">${p.discountPct}</span>%${p.couponEndsAt ? html` · صالح حتى <span class="num">${p.couponEndsAt}</span>` : ''}</dd>` : ''}</dl>
       <div class="field" style="margin-top:.6rem"><label>عندك كود تسجيل؟ (مثلاً شهر مجاني)</label><div class="row"><input class="input grow" id="rcode" dir="ltr" maxlength="30" placeholder="FREE-MONTH" value="${p.coupon || ''}"><button type="button" class="btn btn-outline" id="rapply">تطبيق الكود</button></div></div>
-      ${p.finalFee > 0 ? html`${c.bank ? html`<div class="alert info small">حوّل <b>${money(p.finalFee)}</b> إلى حساب توصيلة: <b>${c.bank.name}</b> — رقم الحساب <b class="num" dir="ltr">${c.bank.accountNo}</b> باسم <b>${c.bank.accountName}</b> <button type="button" class="btn btn-sm btn-ghost" id="rcopy">📋 نسخ الرقم</button></div>` : ''}
+      ${p.finalFee > 0 ? html`${c.bank ? html`<div class="alert info small">حوّل <b>${money(p.finalFee)}</b> إلى حساب زول فود: <b>${c.bank.name}</b> — رقم الحساب <b class="num" dir="ltr">${c.bank.accountNo}</b> باسم <b>${c.bank.accountName}</b> <button type="button" class="btn btn-sm btn-ghost" id="rcopy">📋 نسخ الرقم</button></div>` : ''}
         <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية (من إيصال التحويل)</label><input class="input" id="rref" dir="ltr" maxlength="40"></div>
         <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="rrec">${fee.receipt ? '✅ تم اختيار الإيصال' : '📎 رفع الإيصال'}</label></div></div>
         <p class="tiny muted">يمكنك الدفع الآن أو لاحقاً من صفحة «المستندات والتراخيص». لن يُعتمد المتجر قبل تأكيد وصول الرسوم.</p>`

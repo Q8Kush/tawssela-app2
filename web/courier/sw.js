@@ -1,5 +1,5 @@
 // Network-first service worker: installable app shell, works offline for static files, never caches API.
-const CACHE = 'tawseela-courier-v22';
+const CACHE = 'tawseela-courier-v23';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/courier/", "/courier/app.js", "/shared/styles.css", "/shared/theme-boot.js", "/shared/prefs.js", "/shared/ui.js", "/shared/api.js", "/shared/map.js", "/icons/icon-192.png", "/customer/customer.css", "/shared/portal.css"])).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-courier') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
@@ -10,8 +10,8 @@ self.addEventListener('fetch', (e) => {
 
 self.addEventListener('push', (e) => {
   let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'توصيلة', body: e.data?.text() || '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'توصيلة', {
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'زول فود', body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'زول فود', {
     body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', dir: 'rtl', lang: 'ar',
     tag: d.link || undefined, renotify: true, vibrate: [120, 60, 120], data: { url: '/courier/' + (d.link || '') },
   }));

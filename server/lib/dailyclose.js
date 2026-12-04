@@ -120,7 +120,7 @@ export function storeDuesJob(now = new Date()) {
       q.run("UPDATE statements SET nagged_at = datetime('now') WHERE id = ?", s.id);
       const warned = h >= c.remindAfterHours;
       notify(store.owner_id, held ? '⛔ متجرك موقوف مؤقتاً — ادفع لإعادة التشغيل' : warned ? '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً' : '🔔 تذكير: ادفع مستحقات اليوم',
-        `المطلوب ${owed} ج.س (كشف #${s.id}). حوّل لحساب توصيلة وأدخل رقم العملية من «التسويات»${!held && c.holdAfterHours ? ` — يتوقف المتجر بعد ${Math.max(0, Math.ceil(c.holdAfterHours - h))} ساعة` : ''}.`, '#/statements');
+        `المطلوب ${owed} ج.س (كشف #${s.id}). حوّل لحساب زول فود وأدخل رقم العملية من «التسويات»${!held && c.holdAfterHours ? ` — يتوقف المتجر بعد ${Math.max(0, Math.ceil(c.holdAfterHours - h))} ساعة` : ''}.`, '#/statements');
     }
     if (held) {
       holdIds.add(store.id);

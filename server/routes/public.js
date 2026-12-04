@@ -94,7 +94,7 @@ export function registerPublic(r) {
       banners,
       featuredDishes,
       sections: city.active ? [
-        { key: 'featured', title: 'مميز في توصيلة ⭐', sponsored: true, stores: featuredRow },
+        { key: 'featured', title: 'مميز في زول فود ⭐', sponsored: true, stores: featuredRow },
         { key: 'suggested', title: 'مقترح لك 🔥', sponsored: true, stores: suggestedRow.sort(openFirst) },
         { key: 'sudanese', title: 'أكل سوداني أصيل 🇸🇩', stores: stores.filter((s) => s.tags.includes('سوداني')).sort(openFirst) },
         { key: 'fast', title: 'الأسرع توصيلاً ⚡', stores: [...stores].sort((a, b) => openFirst(a, b) || a.etaMinutes - b.etaMinutes).slice(0, 10) },

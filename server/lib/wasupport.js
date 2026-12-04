@@ -39,7 +39,7 @@ export const norm = (t) => String(t || '')
   .replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).toLowerCase().trim();
 
-export const MENU = (name) => `أهلاً${name ? ` ${name}` : ''} 👋 معاك سارة من خدمة عملاء توصيلة 🎧
+export const MENU = (name) => `أهلاً${name ? ` ${name}` : ''} 👋 معاك سارة من خدمة عملاء زول فود 🎧
 اسألني أي سؤال مباشرة (مثلاً: «وين طلبي؟» أو «كم التوصيل في أم درمان؟»)، أو اكتب رقم الخدمة:
 1️⃣ استفسار عن طلب
 2️⃣ شكوى
@@ -156,7 +156,7 @@ export function factsFor(from, cust, text) {
     const a = storeAvailability(s); return { name: s.name, type: { restaurant: 'مطعم', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت' }[s.vertical] || s.vertical, open: a.open, hours: `${s.open_time}-${s.close_time}` };
   }) : [];
   return {
-    platform: 'توصيلة — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت). الطلب من التطبيق فقط.',
+    platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت). الطلب من التطبيق فقط.',
     appLink: `${publicUrl()}/customer/`,
     cities: activeCities().map((c) => ({ name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
     comingSoon: soonCities(),
@@ -166,7 +166,7 @@ export function factsFor(from, cust, text) {
     customer: cust ? { name: firstName(cust.name), lastOrders: q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id).map((o) => ({ code: o.code, store: o.store, status: STATUS_AR[o.status] || o.status })) } : null,
   };
 }
-const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء تطبيق «توصيلة» على واتساب. ردّي بالعربي بلهجة سودانية مهذبة وواضحة، باختصار (حتى 5 أسطر).
+const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء تطبيق «زول فود» على واتساب. ردّي بالعربي بلهجة سودانية مهذبة وواضحة، باختصار (حتى 5 أسطر).
 قواعد صارمة:
 - جاوبي فقط من «الحقائق» أدناه. أي رقم أو اسم أو حالة لازم يكون موجود فيها حرفياً. ممنوع تخمين أو وعود أو أرقام من عندك.
 - لو السؤال ما عنده إجابة في الحقائق، أو محتاج تدخل بشري (استرداد فلوس، مشكلة حساب، تعويض)، اختاري route المناسب وما تجاوبي من عندك.
@@ -237,7 +237,7 @@ async function resolveByEmployee(from, dept, body, cust, accounts, extra = {}) {
   const emp = DEPT_EMP[dept]?.[0] || 'sarah';
   const facts = { ...factsFor(from, cust, body), ...deptFacts(dept, accounts.filter(Boolean), extra) };
   const sys = `${ROLE[emp] || ROLE.sarah}
-إنت موظف في تطبيق «توصيلة» وبترد على عميل في واتساب بنفسك وفوراً — ما في موظف بشري حيرد بعدك، فحل المشكلة بالكامل في ردك.
+إنت موظف في تطبيق «زول فود» وبترد على عميل في واتساب بنفسك وفوراً — ما في موظف بشري حيرد بعدك، فحل المشكلة بالكامل في ردك.
 اكتب بالعربي بلهجة سودانية مهذبة، رسالة واحدة واضحة (حتى 7 أسطر)، وابدأ بتقديم نفسك باسمك.
 قواعد صارمة:
 - استخدم فقط «الحقائق» أدناه. أي رقم أو حالة أو وقت لازم يكون موجود فيها. ممنوع التخمين.
@@ -315,25 +315,25 @@ export function instant(intent, from, cust, accounts, text) {
     }
     case 'fee': {
       const c = cityIn(text);
-      if (c && !c.active) return `توصيلة لسه ما وصلت ${c.name_ar} 🙏 قريباً إن شاء الله.\nالمدن المتاحة الآن: ${activeCities().map((x) => x.name_ar).join('، ')}.\n${SIGN.sarah}`;
+      if (c && !c.active) return `زول فود لسه ما وصلت ${c.name_ar} 🙏 قريباً إن شاء الله.\nالمدن المتاحة الآن: ${activeCities().map((x) => x.name_ar).join('، ')}.\n${SIGN.sarah}`;
       const list = c ? [c] : activeCities();
       return `💰 رسوم التوصيل حسب المسافة:\n${list.map(feeLine).join('\n')}\nالرسوم الدقيقة تظهر لك في التطبيق قبل تأكيد الطلب، وما في رسوم خدمة إضافية.\n${SIGN.sarah}`;
     }
     case 'cities': {
       const soon = soonCities();
-      return `📍 توصيلة متاحة الآن في: ${activeCities().map((x) => x.name_ar).join('، ')}.${soon.length ? `\nقريباً: ${soon.join('، ')}.` : ''}\n${SIGN.sarah}`;
+      return `📍 زول فود متاحة الآن في: ${activeCities().map((x) => x.name_ar).join('، ')}.${soon.length ? `\nقريباً: ${soon.join('، ')}.` : ''}\n${SIGN.sarah}`;
     }
     case 'payment': return `💳 طريقة الدفع:\nبعد ما تختار طلبك، التطبيق بيعرض ليك حساب المتجر البنكي. حوّل المبلغ كامل (الأصناف + التوصيل)، اكتب رقم العملية وارفع صورة الإيصال، والمتجر بيأكد ويبدأ التجهيز.\nما في رسوم خدمة إضافية على العميل.\n${SIGN.sarah}`;
-    case 'howto': return `🛵 الطلب من توصيلة في 4 خطوات:\n1. افتح التطبيق: ${publicUrl()}/customer/\n2. اختار المطعم أو الصيدلية أو السوبر ماركت\n3. أضف الأصناف للسلة وحدد عنوانك\n4. حوّل المبلغ لحساب المتجر وارفع الإيصال — وتابع طلبك لحظة بلحظة\n${SIGN.sarah}`;
+    case 'howto': return `🛵 الطلب من زول فود في 4 خطوات:\n1. افتح التطبيق: ${publicUrl()}/customer/\n2. اختار المطعم أو الصيدلية أو السوبر ماركت\n3. أضف الأصناف للسلة وحدد عنوانك\n4. حوّل المبلغ لحساب المتجر وارفع الإيصال — وتابع طلبك لحظة بلحظة\n${SIGN.sarah}`;
     case 'cancel': return `تقدر تلغي الطلب من التطبيق ← «طلباتي» ← الطلب ← «إلغاء» قبل ما المتجر يقبله.\nلو المتجر قبل الطلب وعايز تلغي، اكتب 6 وموظف حيساعدك فوراً.\n${SIGN.sarah}`;
     case 'join':
       clearSession(from);
       record('join', `${masked} سأل عن الانضمام — أرسلت روابط تسجيل المتجر والمندوب.`, { phone: masked }, 'noura');
-      return `يسعدنا انضمامك لتوصيلة 🤝\n🏪 تسجيل متجر (مطعم، صيدلية، سوبر ماركت): ${publicUrl()}/merchant/#/register\n🛵 التسجيل كمندوب: ${publicUrl()}/courier/#/register\nبعد التسجيل بنراجع المستندات خلال 24 ساعة.\n${SIGN.noura}`;
+      return `يسعدنا انضمامك لزول فود 🤝\n🏪 تسجيل متجر (مطعم، صيدلية، سوبر ماركت): ${publicUrl()}/merchant/#/register\n🛵 التسجيل كمندوب: ${publicUrl()}/courier/#/register\nبعد التسجيل بنراجع المستندات خلال 24 ساعة.\n${SIGN.noura}`;
     case 'ads':
       clearSession(from);
       record('ads', `${masked} سأل عن الإعلانات والترويج — أرسلت دليل «روّج متجرك».`, { phone: masked }, 'lian');
-      return `📣 ترويج متجرك في توصيلة:\n• باقات أسبوعية (فضية، ذهبية، بلاتينية)\n• حجز مساحات إعلانية في الصفحة الرئيسية\n• «ادفع على النتيجة»: تدفع بس عن الطلبات اللي جات من الإعلان\nمن بوابة التاجر ← «روّج متجرك»: ${publicUrl()}/merchant/#/promote\n${SIGN.lian}`;
+      return `📣 ترويج متجرك في زول فود:\n• باقات أسبوعية (فضية، ذهبية، بلاتينية)\n• حجز مساحات إعلانية في الصفحة الرئيسية\n• «ادفع على النتيجة»: تدفع بس عن الطلبات اللي جات من الإعلان\nمن بوابة التاجر ← «روّج متجرك»: ${publicUrl()}/merchant/#/promote\n${SIGN.lian}`;
     case 'open': {
       const s = storeIn(text);
       if (s) return `${storeCard(s)}\n${SIGN.sarah}`;

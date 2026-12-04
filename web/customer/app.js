@@ -72,7 +72,7 @@ const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').mat
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const canOfferInstall = () => { try { return !isStandalone() && localStorage.getItem('tw_installed') !== '1'; } catch { return !isStandalone(); } };
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
-window.addEventListener('appinstalled', () => { try { localStorage.setItem('tw_installed', '1'); } catch { /* ignore */ } top.querySelector('.install-btn')?.remove(); toast('تم تثبيت توصيلة على جهازك 🎉', 'success'); });
+window.addEventListener('appinstalled', () => { try { localStorage.setItem('tw_installed', '1'); } catch { /* ignore */ } top.querySelector('.install-btn')?.remove(); toast('تم تثبيت زول فود على جهازك 🎉', 'success'); });
 async function installApp() {
   if (installPrompt) {
     installPrompt.prompt();
@@ -82,9 +82,9 @@ async function installApp() {
     return;
   }
   const steps = isIOS()
-    ? [['1', 'اضغط زر المشاركة', 'المربع الذي فيه سهم ⬆️ أسفل متصفح Safari'], ['2', 'اختر «إضافة إلى الشاشة الرئيسية»', 'مرّر القائمة للأسفل حتى تظهر'], ['3', 'اضغط «إضافة»', 'ستجد أيقونة توصيلة على شاشتك مثل أي تطبيق']]
-    : [['1', 'افتح قائمة المتصفح', 'النقاط الثلاث ⋮ أعلى الشاشة'], ['2', 'اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»', ''], ['3', 'اضغط «تثبيت»', 'ستجد أيقونة توصيلة على شاشتك مثل أي تطبيق']];
-  sheet({ title: '📲 تحميل تطبيق توصيلة', body: html`<p class="small muted" style="margin-bottom:.8rem">ثبّت توصيلة على جوالك: أسرع، يفتح بضغطة، وتوصلك الإشعارات. مجاني وبدون متجر تطبيقات.</p>
+    ? [['1', 'اضغط زر المشاركة', 'المربع الذي فيه سهم ⬆️ أسفل متصفح Safari'], ['2', 'اختر «إضافة إلى الشاشة الرئيسية»', 'مرّر القائمة للأسفل حتى تظهر'], ['3', 'اضغط «إضافة»', 'ستجد أيقونة زول فود على شاشتك مثل أي تطبيق']]
+    : [['1', 'افتح قائمة المتصفح', 'النقاط الثلاث ⋮ أعلى الشاشة'], ['2', 'اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»', ''], ['3', 'اضغط «تثبيت»', 'ستجد أيقونة زول فود على شاشتك مثل أي تطبيق']];
+  sheet({ title: '📲 تحميل تطبيق زول فود', body: html`<p class="small muted" style="margin-bottom:.8rem">ثبّت زول فود على جوالك: أسرع، يفتح بضغطة، وتوصلك الإشعارات. مجاني وبدون متجر تطبيقات.</p>
     <div class="col">${steps.map(([n, t, d]) => html`<div class="row" style="align-items:flex-start;gap:.7rem"><span class="install-step">${n}</span><div><b>${t}</b>${d ? html`<div class="tiny muted">${d}</div>` : ''}</div></div>`)}</div>` });
 }
 
@@ -95,12 +95,12 @@ function siteFooter() {
   return html`<footer class="site-footer">
     <div class="f-contact">
       <div class="f-txt"><b>للاستفسار أو الشكوى تواصل معنا</b><span>نحوّلك للقسم المختص</span></div>
-      ${wa ? html`<a class="wa-btn" href="https://wa.me/${wa}?text=${encodeURIComponent('مرحباً توصيلة')}" target="_blank" rel="noopener" aria-label="تواصل معنا عبر واتساب">
+      ${wa ? html`<a class="wa-btn" href="https://wa.me/${wa}?text=${encodeURIComponent('مرحباً زول فود')}" target="_blank" rel="noopener" aria-label="تواصل معنا عبر واتساب">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg><span>واتساب</span></a>`
       : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>اتصل بنا</span></a>`}
     </div>
     <div class="f-links"><a href="#/chat">💬 محادثة الموظفين</a>${canOfferInstall() ? html`<a href="#" data-act="install">📲 تحميل التطبيق</a>` : ''}<a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
-    <div class="f-bottom">© ${year} توصيلة — جميع الحقوق محفوظة</div>
+    <div class="f-bottom">© ${year} زول فود — جميع الحقوق محفوظة</div>
   </footer>`;
 }
 
@@ -203,7 +203,7 @@ async function pageHome() {
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
       <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
-    ${d.adSpaces?.featured && !d.sections.some((s) => s.key === 'featured') ? html`<div class="section sponsored"><div class="section-head"><h3>مميز في توصيلة ⭐</h3></div><div class="hscroll">${adSpaceCard()}</div></div>` : ''}
+    ${d.adSpaces?.featured && !d.sections.some((s) => s.key === 'featured') ? html`<div class="section sponsored"><div class="section-head"><h3>مميز في زول فود ⭐</h3></div><div class="hscroll">${adSpaceCard()}</div></div>` : ''}
     ${d.sections.map((s) => html`<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}${s.key === 'featured' && d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>`)}
     ${d.city.active && !d.sections.length ? html`<div class="empty"><div class="big">🏪</div>لا توجد متاجر في هذه المدينة بعد</div>` : ''}
     ${siteFooter()}
@@ -494,7 +494,7 @@ async function pageCheckout() {
         <input class="input num" id="payref" dir="ltr" inputmode="numeric" placeholder="رقم العملية" maxlength="40" required>
         <p class="small" style="margin:.7rem 0 .4rem"><b>3.</b> أرفق صورة الإيصال (لقطة شاشة من التطبيق البنكي):</p>
         <label class="btn btn-outline btn-block"><input type="file" accept="image/*,application/pdf" id="rcptfile" class="sr-only">📷 إرفاق صورة الإيصال</label><div id="rcptprev" style="margin-top:.5rem"></div>
-        <p class="tiny muted" style="margin-top:.6rem">المتجر بيراجع وصول المبلغ لحسابه، وبعدها يبدأ التحضير ويطلب المندوب. توصيلة والمندوب ما بيستلموا أي مبلغ. الدفع عند الاستلام غير متاح حالياً.</p>
+        <p class="tiny muted" style="margin-top:.6rem">المتجر بيراجع وصول المبلغ لحسابه، وبعدها يبدأ التحضير ويطلب المندوب. زول فود والمندوب ما بيستلموا أي مبلغ. الدفع عند الاستلام غير متاح حالياً.</p>
       </div>` : html`<div class="alert warn">هذا المتجر لم يضف حساب استلام الدفع بعد، فلا يمكن الطلب منه حالياً. جرّب متجراً آخر.</div>`}</div>
     ${vertical === 'pharmacy' ? html`<div class="section"><h3 style="margin-bottom:.5rem">℞ الوصفة الطبية</h3><div class="card flat col"><p class="small muted" id="rx-hint">إرفاق الوصفة اختياري إلا إذا كانت السلة تحتوي على أدوية تتطلب وصفة.</p>
       <label class="btn btn-outline"><input type="file" accept="image/*" id="rxfile" class="sr-only">📷 إرفاق صورة الوصفة</label><div id="rxprev"></div>
@@ -745,14 +745,14 @@ async function pageComplaints() {
 function receipt(o) {
   modal({
     title: 'فاتورة ضريبية مبسطة',
-    body: html`<div class="receipt print-area">${brand()}<p class="tiny muted" style="margin:.4rem 0">توصيلة للخدمات اللوجستية — السودان</p><hr>
+    body: html`<div class="receipt print-area">${brand()}<p class="tiny muted" style="margin:.4rem 0">زول فود للخدمات اللوجستية — السودان</p><hr>
       <div class="line"><span>رقم الطلب</span><b class="num">${o.code}</b></div><div class="line"><span>التاريخ</span><span>${fmtDateTime(o.delivered_at || o.created_at)}</span></div>
       <div class="line"><span>المتجر</span><span>${o.store.name}</span></div><div class="line"><span>العميل</span><span>${o.customer.name}</span></div><div class="line"><span>الدفع</span><span>${PAYMENT_AR[o.payment_method]}${o.payment_ref ? ` (${o.payment_ref})` : ''}</span></div><hr>
       ${o.items.map((i) => html`<div class="line"><span><span class="num">${i.qty}</span>× ${i.name}</span><span>${money(i.line_total)}</span></div>`)}<hr>
       <div class="line"><span>المجموع الفرعي</span><span>${money(o.subtotal)}</span></div><div class="line"><span>التوصيل</span><span>${money(o.delivery_fee)}</span></div>
       <div class="line"><span>رسوم الخدمة</span><span>${money(o.service_fee)}</span></div>${o.tip ? html`<div class="line"><span>الإكرامية</span><span>${money(o.tip)}</span></div>` : ''}
       ${o.discount ? html`<div class="line"><span>الخصم</span><span>−${money(o.discount)}</span></div>` : ''}<hr><div class="line bold" style="font-size:1.1rem"><span>الإجمالي</span><span>${money(o.total)}</span></div>
-      <p class="tiny muted" style="margin-top:.8rem;text-align:center">شكراً لاختيارك توصيلة 🧡</p></div>`,
+      <p class="tiny muted" style="margin-top:.8rem;text-align:center">شكراً لاختيارك زول فود 🧡</p></div>`,
     foot: html`<button class="btn btn-primary" data-print>🖨️ طباعة / حفظ PDF</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
   });
 }
@@ -761,7 +761,7 @@ function receipt(o) {
 async function pageAccount() {
   renderTop({ search: false, title: 'حسابي' });
   if (!api.token) {
-    mount(view, html`${canOfferInstall() ? html`<button class="install-card" data-act="install" style="margin-top:.8rem"><span>📲</span><div><b>حمّل تطبيق توصيلة على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}<div class="empty"><div class="big">👤</div><h3>مرحباً بك في توصيلة</h3><p class="muted small" style="margin:.4rem 0 1rem">سجّل دخولك لتتبع طلباتك وحفظ عناوينك</p><a class="btn btn-primary" href="#/login">تسجيل الدخول</a> <a class="btn btn-outline" href="#/register">حساب جديد</a></div>
+    mount(view, html`${canOfferInstall() ? html`<button class="install-card" data-act="install" style="margin-top:.8rem"><span>📲</span><div><b>حمّل تطبيق زول فود على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}<div class="empty"><div class="big">👤</div><h3>مرحباً بك في زول فود</h3><p class="muted small" style="margin:.4rem 0 1rem">سجّل دخولك لتتبع طلباتك وحفظ عناوينك</p><a class="btn btn-primary" href="#/login">تسجيل الدخول</a> <a class="btn btn-outline" href="#/register">حساب جديد</a></div>
       <div class="section card flat col"><a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr><a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a></div>`);
     return;
   }
@@ -771,7 +771,7 @@ async function pageAccount() {
     <div class="card card-dark row" style="margin-top:.8rem"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">👤</span></div><div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
     <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
-    ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق توصيلة على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
+    ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق زول فود على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
     <a class="chat-entry" href="#/chat"><span style="font-size:1.6rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار، شكوى، أو أي مشكلة — نرد عليك فوراً</small></div><span class="go">ابدأ ←</span></a>
     <div class="section card flat col">
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
@@ -783,7 +783,7 @@ async function pageAccount() {
       <a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr>
       <a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a><hr>
       <a href="#/chat" class="row between"><span>💬 الدعم الفني (محادثة)</span><span>←</span></a><hr>
-      ${state.meta.whatsapp ? html`<a href="https://wa.me/${state.meta.whatsapp}" target="_blank" rel="noopener" class="row between"><span>🟢 واتساب توصيلة</span><span>←</span></a><hr>` : ''}
+      ${state.meta.whatsapp ? html`<a href="https://wa.me/${state.meta.whatsapp}" target="_blank" rel="noopener" class="row between"><span>🟢 واتساب زول فود</span><span>←</span></a><hr>` : ''}
       ${state.meta.support ? html`<a href="tel:${state.meta.support}" class="row between"><span>☎️ اتصال بالدعم</span><span class="num small">${state.meta.support}</span></a><hr>` : ''}
       <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span>←</span></a><hr>
       <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span>←</span></a>

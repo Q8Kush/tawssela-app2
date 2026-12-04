@@ -38,7 +38,7 @@ export async function pageStoreAccounts({ query }, D) {
         ${r.banned_at ? html` <span class="badge red">موقوف نهائياً</span>` : r.fine_hold ? html` <span class="badge red">متوقف حتى دفع الغرامة</span>` : r.finance_hold ? html` <span class="badge red">موقوف لتأخر السداد</span>` : ''}</span>
       ${r.red_points ? dots(Math.min(r.red_points, 5), 5) : ''}
       <span class="sa-money"><span class="tiny muted">عليه الآن</span><b class="${r.outstanding ? 'red' : 'green'}">${money(r.outstanding)}</b>${r.pending ? html`<span class="tiny amber">قيد التحقق ${nf.format(r.pending)}</span>` : ''}</span>
-      <span class="sa-money"><span class="tiny muted">دفع لتوصيلة</span><b>${money(r.paid)}</b></span></a>`)}</div>`);
+      <span class="sa-money"><span class="tiny muted">دفع لزول فود</span><b>${money(r.paid)}</b></span></a>`)}</div>`);
   };
   const load = async () => {
     const qv = input.value.trim();
@@ -67,7 +67,7 @@ export async function pageStoreAccounts({ query }, D) {
       </div>
       <div class="grid grid-4 fin-kpis" style="margin:.8rem 0">
         <div class="stat"><span class="k">إجمالي الكشوف (على المنشأة)</span><span class="v">${money(S.billed)}</span><span class="tiny muted">${S.statements} كشف</span></div>
-        <div class="stat"><span class="k">دفعت لتوصيلة (مؤكَّد)</span><span class="v green">${money(S.paid)}</span>${S.pending ? html`<span class="tiny amber">قيد التحقق ${money(S.pending)}</span>` : html`<span class="tiny muted">—</span>`}</div>
+        <div class="stat"><span class="k">دفعت لزول فود (مؤكَّد)</span><span class="v green">${money(S.paid)}</span>${S.pending ? html`<span class="tiny amber">قيد التحقق ${money(S.pending)}</span>` : html`<span class="tiny muted">—</span>`}</div>
         <div class="stat ${S.outstanding ? 'accent' : ''}"><span class="k">المتبقي عليها الآن</span><span class="v">${money(S.outstanding)}</span><span class="tiny">${S.rejected ? `${S.rejected} دفعة مرفوضة/لم تُستلم` : ''}</span></div>
         <div class="stat"><span class="k">غرامات · تسجيل · إعلانات</span><span class="v">${money(S.finesPaid + S.regFeePaid + S.adsPaid)}</span><span class="tiny muted">${S.receipts} إيصال وفاتورة محفوظة</span></div>
       </div>
@@ -81,7 +81,7 @@ export async function pageStoreAccounts({ query }, D) {
       mount(body, html`<div id="g"></div>`);
       xtable(body.querySelector('#g'), {
         filename: `${file}-statements`, sort: { key: 'id', dir: -1 }, title: `كشوف وتسويات ${s.name}`,
-        note: 'كل كشف = ما يخص توصيلة من طلبات اليوم (رسوم التوصيل والإكراميات ورسوم الإعلان). اضغط على الكشف لفتحه.',
+        note: 'كل كشف = ما يخص زول فود من طلبات اليوم (رسوم التوصيل والإكراميات ورسوم الإعلان). اضغط على الكشف لفتحه.',
         columns: [
           { key: 'id', label: 'الكشف', type: 'int', render: (r) => html`<b class="num">#${r.id}</b>` },
           { key: 'period_start', label: 'اليوم / الفترة', type: 'date' },
@@ -90,7 +90,7 @@ export async function pageStoreAccounts({ query }, D) {
           { key: 'delivery_fees', label: 'رسوم التوصيل', type: 'money', sum: true },
           { key: 'tips', label: 'الإكراميات', type: 'money', sum: true, blankZero: true },
           { key: 'ad_fees', label: 'رسوم إعلان', type: 'money', sum: true, blankZero: true },
-          { key: 'closing_balance', label: 'المستحق لتوصيلة', type: 'money', sum: true, cls: 'bold' },
+          { key: 'closing_balance', label: 'المستحق لزول فود', type: 'money', sum: true, cls: 'bold' },
           { key: 'verified_paid', label: 'المدفوع', type: 'money', sum: true },
           { key: 'pending', label: 'قيد التحقق', type: 'money', sum: true, blankZero: true },
           { key: 'remaining', label: 'المتبقي', type: 'money', sum: true, cls: 'orange bold' },
@@ -102,7 +102,7 @@ export async function pageStoreAccounts({ query }, D) {
       mount(body, html`<div id="g"></div>`);
       xtable(body.querySelector('#g'), {
         filename: `${file}-payments`, sort: { key: 'recorded_at', dir: -1 }, title: `دفعات ${s.name}`,
-        note: 'كل تحويل أرسلته المنشأة مع إشعار الدفع والفاتورة، وقرار توصيلة: تم الاستلام، لم يتم استلام المبلغ، أو مرفوضة.',
+        note: 'كل تحويل أرسلته المنشأة مع إشعار الدفع والفاتورة، وقرار زول فود: تم الاستلام، لم يتم استلام المبلغ، أو مرفوضة.',
         columns: [
           { key: 'id', label: '#', type: 'int' },
           { key: 'recorded_at', label: 'تاريخ الإرسال', type: 'date' },

@@ -239,7 +239,7 @@ const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 
 /** Write a small, valid sample PDF so the admin document inspector has something to preview in demo mode. */
 function sampleDoc(label) {
-  const text = `BT /F1 16 Tf 40 120 Td (SAMPLE - ${label}) Tj 0 -24 Td /F1 10 Tf (Tawseela demo document) Tj ET`;
+  const text = `BT /F1 16 Tf 40 120 Td (SAMPLE - ${label}) Tj 0 -24 Td /F1 10 Tf (ZOL FOOD demo document) Tj ET`;
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
     '<</Type/Page/Parent 2 0 R/MediaBox[0 0 420 220]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',

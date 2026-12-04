@@ -65,7 +65,7 @@ export function registerOtp(r) {
       const ref = randomToken(24);
       q.run("INSERT INTO phone_otps(phone, wa_phone, role, code_hash, ip, expires_at, created_at, method, ref_hash, delivery_status) VALUES (?,?,?,?,?,?,?, 'inbound', ?, 'awaiting_user')",
         b.phone, wa, b.role, codeHash(b.phone, code, nonce), ip, sqlNow(OTP_POLICY.ttlSec * 1000), sqlNow(), sha256(ref));
-      const text = `رمز تفعيل حسابي في توصيلة: ${code}`;
+      const text = `رمز تفعيل حسابي في زول فود: ${code}`;
       return {
         mode: 'inbound', ref, code, to: mask(b.phone), expiresIn: OTP_POLICY.ttlSec, resendIn: OTP_POLICY.resendSec,
         businessNumber: `+${businessNumber()}`, waLink: `https://wa.me/${businessNumber()}?text=${encodeURIComponent(text)}`,
@@ -185,7 +185,7 @@ export function registerOtp(r) {
             continue;
           }
           const ok = q.run("UPDATE phone_otps SET verified_at = datetime('now'), delivery_status = 'verified', wa_message_id = ? WHERE id = ? AND verified_at IS NULL", String(m.id || ''), match.id).changes === 1;
-          if (ok) replies.push([from, '✅ تم تأكيد رقمك في توصيلة.\nارجع للتطبيق هسي، اكتب اسمك وكلمة المرور واضغط زر التسجيل عشان يكتمل حسابك.\nYour number is verified — return to the app and tap Create account to finish.']);
+          if (ok) replies.push([from, '✅ تم تأكيد رقمك في زول فود.\nارجع للتطبيق هسي، اكتب اسمك وكلمة المرور واضغط زر التسجيل عشان يكتمل حسابك.\nYour number is verified — return to the app and tap Create account to finish.']);
         }
         for (const st of ch.value?.statuses || []) {
           if (!st.id || !['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;

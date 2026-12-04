@@ -158,7 +158,7 @@ export function sendStatement(id, by) {
   const s = getStatement(id);
   if (s.party_type !== 'store') throw bad('هذا الإجراء لكشوف المتاجر فقط');
   const r = setStatus(id, ['pending_review', 'disputed'], 'awaiting_confirmation', { sent_at: new Date().toISOString(), dispute_reason: null });
-  notify(ownerOf(s), s.cycle === 'daily' ? '📒 كشف تسوية اليوم جاهز' : 'كشف التسوية الأسبوعي جاهز', s.cycle === 'daily' ? `المطلوب تحويله لتوصيلة: ${Math.max(0, s.closing_balance).toLocaleString('en-US')} ج.س — حوّل وأدخل رقم العملية من «التسويات»` : 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
+  notify(ownerOf(s), s.cycle === 'daily' ? '📒 كشف تسوية اليوم جاهز' : 'كشف التسوية الأسبوعي جاهز', s.cycle === 'daily' ? `المطلوب تحويله لزول فود: ${Math.max(0, s.closing_balance).toLocaleString('en-US')} ج.س — حوّل وأدخل رقم العملية من «التسويات»` : 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
   if (s.status === 'disputed') maryamSays(ownerOf(s), `راجعنا اعتراضكم على كشف التسوية #${id} وأعدنا إرسال الكشف بعد المراجعة ✅ افتحوا «التسويات الأسبوعية» وراجعوه، ثم أكّدوه أو وضّحوا لو في ملاحظة تانية.`);
   void by;
   return r;
@@ -242,7 +242,7 @@ export function verifyPayment(paymentId, by, approve, { kind = 'not_received', n
       q.run("UPDATE statement_payments SET status = 'rejected', verified_by = ?, verified_at = datetime('now'), reject_kind = ?, reject_note = ? WHERE id = ? AND status = 'pending_verification'", by.id, k, note || '', p.id);
       if (p.direction === 'to_platform') {
         const amt = `${p.amount.toLocaleString('en-US')} ج.س`;
-        if (k === 'not_received') notify(ownerOf(s), '⚠️ لم يتم استلام المبلغ', `التحويل برقم ${p.reference || '—'} (${amt}) لم يصل لحساب توصيلة.${note ? ` ${note}` : ''} تأكدوا من التحويل وأعيدوا إرساله مع الإيصال من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+        if (k === 'not_received') notify(ownerOf(s), '⚠️ لم يتم استلام المبلغ', `التحويل برقم ${p.reference || '—'} (${amt}) لم يصل لحساب زول فود.${note ? ` ${note}` : ''} تأكدوا من التحويل وأعيدوا إرساله مع الإيصال من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
         else notify(ownerOf(s), '✕ رُفضت الدفعة', `الدفعة برقم ${p.reference || '—'} (${amt}) مرفوضة${note ? `: ${note}` : ''}. صحّحوا البيانات وأعيدوا الإرسال من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
       }
       return getStatement(s.id);
@@ -293,7 +293,7 @@ export function storePay(id, user, { amount, reference, receipt = null, invoice 
     if (!Number.isInteger(amt) || amt <= 0) throw bad('المبلغ غير صحيح');
     const p = recordPayment(id, { id: user.id }, { amount: amt, method: 'bank_transfer', reference: String(reference).trim(), note: 'سجّلها المتجر' });
     if (receipt || invoice) { q.run('UPDATE statement_payments SET receipt = ?, invoice = ? WHERE id = ?', receipt, invoice, p.id); p.receipt = receipt; p.invoice = invoice; }
-    for (const f of financeStaff()) notify(f.id, `💸 ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'} حوّل ${amt.toLocaleString('en-US')} ج.س`, `رقم العملية ${p.reference} — طابقها مع حساب توصيلة`, '#/payouts');
+    for (const f of financeStaff()) notify(f.id, `💸 ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'} حوّل ${amt.toLocaleString('en-US')} ج.س`, `رقم العملية ${p.reference} — طابقها مع حساب زول فود`, '#/payouts');
     return { statement: getStatement(id), payment: p };
   });
 }

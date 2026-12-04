@@ -227,7 +227,7 @@ export function registerOwner(r) {
       const link = `${publicUrl()}/admin/#/reset/${token}`;
       await sendMail({
         to: o.email,
-        subject: 'توصيلة — إعادة تعيين كلمة مرور المالك',
+        subject: 'زول فود — إعادة تعيين كلمة مرور المالك',
         text: `طلب أحدهم إعادة تعيين كلمة مرور حساب المالك.\n\nالرابط صالح 30 دقيقة ولمرة واحدة، وسيُطلب منك رمز تطبيق المصادقة أو رمز استرداد:\n${link}\n\nإذا لم تطلب ذلك فتجاهل هذه الرسالة؛ كلمة مرورك لم تتغير.\n\nA password reset was requested for the Tawseela owner account. The link is valid for 30 minutes and requires your authenticator code. If this wasn't you, ignore this email.`,
       });
       logAuth(o.user_id, 'recovery_requested', { ip, ua });

@@ -15,7 +15,7 @@ export const maskPhone = (p) => (p ? `•••${String(p).slice(-4)}` : null);
 const sqlDate = (d) => d.toISOString().slice(0, 10);
 const daysAgo = (n) => sqlDate(new Date(Date.now() - n * 86400e3));
 const LATE_MIN = () => Number(getSetting('sla_minutes', 45));
-export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لتوصيلة؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لتوصيلة من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني) ومن الإعلانات: باقات أسبوعية (فضية/ذهبية/بلاتينية)، حجز مساحات محدودة لكل مدينة، و«ادفع على النتيجة» (نسبة من قيمة أصناف الطلبات القادمة من الإعلان تُضاف لكشف التسوية).';
+export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لزول فود؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لزول فود من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني) ومن الإعلانات: باقات أسبوعية (فضية/ذهبية/بلاتينية)، حجز مساحات محدودة لكل مدينة، و«ادفع على النتيجة» (نسبة من قيمة أصناف الطلبات القادمة من الإعلان تُضاف لكشف التسوية).';
 const COMPLAINT_STATUS_AR = { open: 'مفتوحة', investigating: 'قيد التحقيق', waiting_info: 'بانتظار معلومات', resolved: 'محلولة', rejected: 'مرفوضة' };
 export const CATEGORY_AR = { late: 'تأخير', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة', payment: 'الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
 
@@ -220,7 +220,7 @@ export const TOOLS = {
       const collected = q.get("SELECT COALESCE(SUM(reg_fee_amount),0) AS total, COUNT(*) AS n FROM stores WHERE reg_fee_status = 'paid'");
       return { status, currentFee: c.fee, bankConfigured: !!c.bank, counts, collected,
         stores: rows.map((s) => ({ storeId: s.id, name: s.name, approval: s.approval_status, hoursWaiting: s.reg_fee_submitted_at ? Math.round((Date.now() - Date.parse(`${s.reg_fee_submitted_at.replace(' ', 'T')}Z`)) / 36e5) : null, ...regFeeOf(s) })),
-        rule: 'تأكيد أو رفض الإيصال يتم من الإدارة بعد مطابقة رقم العملية والمبلغ مع حساب توصيلة. الموظف الإلكتروني لا يؤكد الدفع.' };
+        rule: 'تأكيد أو رفض الإيصال يتم من الإدارة بعد مطابقة رقم العملية والمبلغ مع حساب زول فود. الموظف الإلكتروني لا يؤكد الدفع.' };
     },
   },
   'ads.overview': {
@@ -396,7 +396,7 @@ export const TOOLS = {
       if (!s || s.approval_status !== 'pending' || !['pending_payment', 'rejected'].includes(s.reg_fee_status)) return { sent: false, reason: 'not_due' };
       if (q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE 'تذكير: رسوم تسجيل%' AND julianday('now') - julianday(created_at) < 3", s.owner_id)) return { sent: false, reason: 'reminded_recently' };
       const amount = Number(s.reg_fee_amount || 0).toLocaleString('en-US');
-      notify(s.owner_id, 'تذكير: رسوم تسجيل منشأتك', s.reg_fee_status === 'rejected' ? `إيصال الرسوم السابق مرفوض — ارفع إيصالاً صحيحاً بمبلغ ${amount} ج.س من صفحة «المستندات والتراخيص» لإكمال الاعتماد.` : `لإكمال اعتماد منشأتك حوّل ${amount} ج.س لحساب توصيلة وارفع الإيصال من صفحة «المستندات والتراخيص»، أو استخدم كود تسجيل إن كان لديك.`, '#/documents');
+      notify(s.owner_id, 'تذكير: رسوم تسجيل منشأتك', s.reg_fee_status === 'rejected' ? `إيصال الرسوم السابق مرفوض — ارفع إيصالاً صحيحاً بمبلغ ${amount} ج.س من صفحة «المستندات والتراخيص» لإكمال الاعتماد.` : `لإكمال اعتماد منشأتك حوّل ${amount} ج.س لحساب زول فود وارفع الإيصال من صفحة «المستندات والتراخيص»، أو استخدم كود تسجيل إن كان لديك.`, '#/documents');
       return { sent: true, storeId, amount: s.reg_fee_amount, status: s.reg_fee_status };
     },
   },
@@ -412,7 +412,7 @@ export const TOOLS = {
         try_performance: 'جرّب «ادفع على النتيجة»: ظهور مجاني في «مقترح لك» وتدفع فقط عن الطلبات التي تأتي من الإعلان.',
         renew: 'حملتك حققت طلبات جيدة — جدّدها من «روّج متجرك» عشان تحافظ على مكانك.',
       };
-      notify(s.owner_id, '💡 نصيحة ترويج من توصيلة', T[tip], '#/promote');
+      notify(s.owner_id, '💡 نصيحة ترويج من زول فود', T[tip], '#/promote');
       return { sent: true, storeId, tip };
     },
   },
@@ -426,7 +426,7 @@ export const TOOLS = {
       if (q.get("SELECT 1 FROM notifications WHERE title LIKE '⏳ مدفوعات بانتظار التأكيد%' AND (julianday('now') - julianday(created_at)) * 24 < 6")) return { sent: false, reason: 'alerted_recently', fees, ads: adsN };
       const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission IN ('merchants.approve','content.manage'))))`);
       const parts = [fees ? `${fees} إيصال رسوم تسجيل` : '', adsN ? `${adsN} طلب ترويج` : ''].filter(Boolean).join(' و');
-      for (const u of staff) notify(u.id, '⏳ مدفوعات بانتظار التأكيد', `${parts} بانتظار المطابقة مع حساب توصيلة منذ أكثر من 6 ساعات.`, fees ? '#/reg-fees' : '#/ads');
+      for (const u of staff) notify(u.id, '⏳ مدفوعات بانتظار التأكيد', `${parts} بانتظار المطابقة مع حساب زول فود منذ أكثر من 6 ساعات.`, fees ? '#/reg-fees' : '#/ads');
       return { sent: true, fees, ads: adsN, staff: staff.length };
     },
   },
@@ -445,7 +445,7 @@ export const TOOLS = {
         low_rating: 'تقييمات العملاء الأخيرة أقل من مستواك المعتاد. راجع جودة التغليف ودقة الطلب (الأصناف الكاملة) — تفاصيل صغيرة بتفرق كتير.',
         inactive: 'متجرك ما استقبل طلبات مؤخراً. تأكد أن حالة المتجر «مفتوح» وأن القائمة والصور والأسعار محدّثة، وجرّب عرضاً بسيطاً لجذب أول العملاء.',
       };
-      notify(s.owner_id, '📈 نصيحة أداء من توصيلة', T[tip], '#/');
+      notify(s.owner_id, '📈 نصيحة أداء من زول فود', T[tip], '#/');
       return { sent: true, storeId, tip };
     },
   },

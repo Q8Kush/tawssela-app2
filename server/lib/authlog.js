@@ -18,7 +18,7 @@ export function alertOwner(title, body, { ip, ua } = {}) {
     const time = new Date().toLocaleString('ar-EG', { timeZone: 'Africa/Khartoum' });
     sendMail({
       to: owner.email,
-      subject: `تنبيه أمني من توصيلة: ${title}`,
+      subject: `تنبيه أمني من زول فود: ${title}`,
       text: `${title}\n\n${body}\n${where}\nالوقت: ${time} (الخرطوم)\n\nإذا لم تكن أنت، ادخل فوراً إلى لوحة الإدارة > الأمان وألغِ جميع الجلسات وغيّر كلمة المرور.\n\nSecurity alert from Tawseela: ${title}. If this wasn't you, sign in and revoke all sessions, then change your password.`,
     }).catch(() => {});
   }

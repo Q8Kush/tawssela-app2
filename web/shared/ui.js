@@ -292,7 +292,7 @@ export function beep(times = 3) {
 }
 
 export const stars = (n) => html`<span class="orange" aria-label="${n} من 5">${'★'.repeat(Math.round(n || 0))}<span style="color:var(--gray-200)">${'★'.repeat(5 - Math.round(n || 0))}</span></span>`;
-export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}"><span class="logo">🛵</span><span>توصيلة</span></div>`;
+export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}"><span class="logo">🛵</span><span>زول فود</span></div>`;
 
 // ---------- Show / hide password (eye button) ----------
 // Every password field in every portal gets a small eye button automatically, including fields added later.

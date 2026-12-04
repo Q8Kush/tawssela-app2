@@ -228,7 +228,7 @@ export function registerAdmin(r) {
   }));
   r.put('/api/admin/reg-fee', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse({ fee: v.int({ min: 0, max: 100_000_000 }), bankName: v.str({ max: 40, optional: true }), accountNo: v.str({ max: 30, optional: true, pattern: /^[0-9 -]*$/ }), accountName: v.str({ max: 80, optional: true }) }, body);
-    if (b.fee > 0 && !String(b.accountNo || '').replace(/\D/g, '')) throw bad('أضف حساب توصيلة البنكي اللي المنشآت بتحوّل له الرسوم');
+    if (b.fee > 0 && !String(b.accountNo || '').replace(/\D/g, '')) throw bad('أضف حساب زول فود البنكي اللي المنشآت بتحوّل له الرسوم');
     if (b.accountNo && (!b.accountName || b.accountName.trim().length < 5)) throw bad('اكتب اسم صاحب الحساب كاملاً');
     const before = regFeeConfig();
     const c = setRegFeeConfig({ fee: b.fee, bankName: (b.bankName || 'بنكك').trim(), accountNo: b.accountNo || '', accountName: (b.accountName || '').trim() });
@@ -280,7 +280,7 @@ export function registerAdmin(r) {
       cityFactors: (val) => val ?? null,
     }, body);
     if (b.cityFactors && (typeof b.cityFactors !== 'object' || Object.entries(b.cityFactors).some(([k, f]) => !/^\d+$/.test(k) || !(Number(f) >= 0.2 && Number(f) <= 5)))) throw bad('معامل سعر المدينة بين 0.2 و 5');
-    if (b.enabled && !ads.adsBank()) throw bad('أضف حساب توصيلة البنكي أولاً من صفحة «رسوم التسجيل والأكواد» — المتاجر بتحوّل له قيمة الإعلان');
+    if (b.enabled && !ads.adsBank()) throw bad('أضف حساب زول فود البنكي أولاً من صفحة «رسوم التسجيل والأكواد» — المتاجر بتحوّل له قيمة الإعلان');
     const before = ads.adsConfig();
     const c = ads.setAdsConfig(b);
     audit(user, 'settings.ads', 'setting', null, { before: { enabled: before.enabled, packages: before.packages, performance: before.performance }, after: { enabled: c.enabled, packages: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors } });
@@ -295,7 +295,7 @@ export function registerAdmin(r) {
     const a = ads.decideCampaign(a0.id, b.action, user.id, b.note || '');
     audit(user, `ads.${b.action}`, 'ad_campaign', a.id, { store: a.storeName, price: a0.price, ref: a0.pay_ref, note: b.note || null });
     const owner = q.get('SELECT owner_id FROM stores WHERE id = ?', a0.store_id).owner_id;
-    const msg = { approve: ['تم تفعيل حملتك 📣', a.status === 'active' ? 'حملتك ظاهرة للعملاء الآن' : `تبدأ حملتك يوم ${a.startsAt}`], free: ['تم تفعيل حملتك مجاناً 🎁', 'هدية من توصيلة'],
+    const msg = { approve: ['تم تفعيل حملتك 📣', a.status === 'active' ? 'حملتك ظاهرة للعملاء الآن' : `تبدأ حملتك يوم ${a.startsAt}`], free: ['تم تفعيل حملتك مجاناً 🎁', 'هدية من زول فود'],
       reject: ['طلب الترويج مرفوض', `السبب: ${b.note || ''}`], pause: ['تم إيقاف حملتك مؤقتاً', b.note || ''], resume: ['تم استئناف حملتك', ''], cancel: ['تم إلغاء حملتك', b.note || ''] }[b.action];
     notify(owner, msg[0], msg[1], '#/promote');
     if (['approve', 'free'].includes(b.action)) ads.adsHousekeeping(); // platinum notification goes out right away when due
