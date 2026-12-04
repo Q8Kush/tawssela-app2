@@ -353,3 +353,17 @@ hr, .divider { border-top-color: color-mix(in srgb, var(--gold) 35%, var(--gray-
 /* ---------- Preference buttons (☀️ / 🌙) ---------- */
 .pref-btn { font-size: 1.05rem; }
 .pref-float { position: fixed; top: calc(12px + var(--safe-top)); left: calc(12px + var(--safe-left)); z-index: 80; box-shadow: var(--shadow); background: var(--surface); }
+
+/* ---------- Compact scale (owner request: smaller text, tighter screens) ----------
+   Everything sized in rem shrinks with the root size; the px-sized controls are trimmed below. */
+html { font-size: 14px; }
+body { font-size: 13.5px; line-height: 1.55; }
+h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; } h4 { font-size: .92rem; }
+.btn { min-height: 38px; padding: .5rem .95rem; }
+.btn-sm { min-height: 30px; }
+.btn-lg { min-height: 46px; font-size: 1rem; }
+.icon-btn { width: 36px; height: 36px; font-size: 1rem; }
+.input, select.input, textarea.input { min-height: 40px; padding: .55rem .8rem; }
+.card, .stat { padding: .85rem; }
+.stat .v { font-size: 1.35rem; }
+.modal-head { padding: .8rem 1rem; } .modal-body { padding: 1rem; }

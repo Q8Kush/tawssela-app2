@@ -121,3 +121,9 @@ html[data-theme="dark"] .sidebar { background: #0B0A0D; }
 .ocard.new { border-right-color: var(--orange); } .ocard.prep { border-right-color: var(--gold); }
 .table th { background: var(--surface-2); color: var(--gold-text); }
 .table-wrap, .card, .stat, .filters { border: 1px solid color-mix(in srgb, var(--gold) 10%, transparent); }
+/* compact scale */
+@media (min-width: 1001px) { .shell:not(.collapsed) { grid-template-columns: 236px 1fr; } }
+.sidebar a.nav { padding: .5rem .65rem; font-size: .86rem; }
+.topbar { min-height: calc(56px + var(--safe-top)); padding-top: calc(.55rem + var(--safe-top)); padding-bottom: .55rem; }
+.topbar h1 { font-size: 1.15rem; }
+.content { padding: 1rem; }

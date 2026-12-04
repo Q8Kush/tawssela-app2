@@ -139,3 +139,16 @@ html[data-theme="dark"] .c-nav { background: #0B0A0D; }
 .vtile.dark { background: var(--brand-deep); }
 html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var(--gray-100); }
 @media (max-width: 480px) { .c-top .install-btn span { display: none; } .c-top .icon-btn { width: 36px; height: 36px; } .loc-btn .t2 { max-width: 40vw; } }
+/* compact scale */
+.c-top h2 { font-size: 1.2rem; }
+.searchbar { height: 40px; }
+.loc-btn .pin { width: 34px; height: 34px; }
+.c-nav a { font-size: .68rem; padding: .3rem 0 .35rem; }
+.c-nav a span { font-size: 1.1rem; }
+.slide { height: 150px; } .slide h2 { font-size: 1.2rem; }
+.vtile { min-height: 92px; } .vtile .e { font-size: 2rem; }
+.hscroll .scard { flex-basis: 210px; } .scard .cover { height: 110px; } .scard .logo { top: 80px; width: 42px; height: 42px; } .scard .closed { height: 110px; }
+.slist .scard .cover, .slist .scard .closed { height: 132px; } .slist .scard .logo { top: 102px; }
+.c-app { padding-bottom: calc(86px + var(--safe-bottom)); }
+.cart-bar { bottom: calc(80px + var(--safe-bottom)); padding: .55rem .9rem; }
+@media (max-width: 480px) { .c-top .icon-btn { width: 34px; height: 34px; } }
