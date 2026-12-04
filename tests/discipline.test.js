@@ -153,6 +153,19 @@ test('a store payment needs the bank receipt and the invoice; Tawseela can mark 
     const file = await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${owner}` } });
     assert.equal(file.status, 200, 'finance can open the receipt');
     assert.equal((await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${merchant}` } })).status, 403, 'another store cannot');
+    // Staff need the permission AND the store's city inside their scope.
+    const sara = q.get("SELECT id FROM users WHERE phone = '0911000001'");
+    q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE id = ?", sara.id);
+    const cityId = q.get('SELECT city_id FROM stores WHERE id = ?', st2.party_id).city_id;
+    q.run("INSERT OR IGNORE INTO staff_permissions VALUES (?, 'finance.view')", sara.id);
+    q.run('DELETE FROM staff_cities WHERE user_id = ?', sara.id);
+    q.run('INSERT INTO staff_cities(user_id, city_id) SELECT ?, id FROM cities WHERE id <> ? LIMIT 1', sara.id, cityId);
+    const tSara = (await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }))).token;
+    assert.equal((await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${tSara}` } })).status, 403, 'staff outside the city cannot');
+    q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?, ?)', sara.id, cityId);
+    const inCity = await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${tSara}` } });
+    assert.equal(inCity.status, 200, 'staff in the city can');
+    assert.match(inCity.headers.get('content-security-policy') || '', /sandbox/, 'files are served sandboxed');
   }
   const list = await ok(api('GET', `/api/admin/store-accounts?q=${encodeURIComponent(q.get('SELECT name FROM stores WHERE id = ?', st2.party_id).name.slice(0, 3))}`, { token: owner }));
   assert.ok(list.stores.some((x) => x.id === st2.party_id), 'found by name');

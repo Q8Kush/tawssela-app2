@@ -159,7 +159,7 @@ export function sendStatement(id, by) {
   if (s.party_type !== 'store') throw bad('هذا الإجراء لكشوف المتاجر فقط');
   const r = setStatus(id, ['pending_review', 'disputed'], 'awaiting_confirmation', { sent_at: new Date().toISOString(), dispute_reason: null });
   notify(ownerOf(s), s.cycle === 'daily' ? '📒 كشف تسوية اليوم جاهز' : 'كشف التسوية الأسبوعي جاهز', s.cycle === 'daily' ? `المطلوب تحويله لزول فود: ${Math.max(0, s.closing_balance).toLocaleString('en-US')} ج.س — حوّل وأدخل رقم العملية من «التسويات»` : 'راجع الكشف وأكّده أو اعترض عليه', '#/statements');
-  if (s.status === 'disputed') maryamSays(ownerOf(s), `راجعنا اعتراضكم على كشف التسوية #${id} وأعدنا إرسال الكشف بعد المراجعة ✅ افتحوا «التسويات الأسبوعية» وراجعوه، ثم أكّدوه أو وضّحوا لو في ملاحظة تانية.`);
+  if (s.status === 'disputed') maryamSays(ownerOf(s), `راجعنا اعتراضكم على كشف التسوية #${id} وأعدنا إرسال الكشف بعد المراجعة ✅ افتحوا «التسويات» وراجعوه، ثم أكّدوه أو وضّحوا لو في ملاحظة تانية.`);
   void by;
   return r;
 }

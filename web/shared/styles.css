@@ -381,3 +381,6 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; } h4
 /* English mode: hide the page for a moment while the dictionary loads (theme-boot.js lifts it after 2.5 s at most). */
 html.i18n-loading body { visibility: hidden; }
 .lang-btn { font-size: 1rem; }
+
+/* English mode: Arabic content (names, menus, chats, what people type) keeps its own direction and punctuation */
+html[dir="ltr"] :is(p, li, label, small, .chat-body, input, textarea, .muted) { unicode-bidi: plaintext; }

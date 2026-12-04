@@ -536,7 +536,7 @@ async function pageFinanceSummary({ query }) {
   const rows = [['orders', 'عدد الطلبات المسلّمة', true], ['sales', 'مبيعات المتاجر (يدفعها العميل للمتجر)'], ['delivery_fees', 'رسوم التوصيل'], ['courier_share', `نصيب المناديب (${d.sharePct}%)`],
     ['platform_share', `حصة زول فود من التوصيل (${100 - d.sharePct}%)`], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
   mount(c, html`
-    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. زول فود لا تستلم أموال العملاء؛ المتجر يحوّل لزول فود رسوم التوصيل والخدمة والعمولة عبر كشف التسوية الأسبوعي، وزول فود تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
+    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. زول فود لا تستلم أموال العملاء؛ المتجر يحوّل لزول فود رسوم التوصيل والخدمة والعمولة عبر كشف التسوية اليومي، وزول فود تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
     <div class="filters"><label class="small">من</label><input class="input" type="date" name="from" value="${(d.from || '').slice(0, 10)}"><label class="small">إلى</label><input class="input" type="date" name="to" value="${(d.to || '').slice(0, 10)}"><button class="btn btn-dark btn-sm" data-go>عرض</button><span class="small muted">الافتراضي: الأسبوع الحالي (سبت ← جمعة)</span></div>
     <div class="grid grid-4">
       <a class="stat accent" href="#/statements"><span class="k">مستحق على المتاجر لزول فود</span><span class="v">${money(d.outstanding.storesOweTawseela)}</span></a>
@@ -562,10 +562,10 @@ async function pageStatements({ query }) {
   const d = await api.get(`/api/admin/statements?${qs({ party, status: query.status })}`);
   const settle = can('finance.settle');
   mount(c, html`
-    <div class="tabs">${[['store', '🏪 كشوف المتاجر (أسبوعية)'], ['courier', '🛵 كشوف أرباح المناديب']].map(([k, t]) => html`<a href="#/statements?${qs({ party: k })}" class="${party === k ? 'active' : ''}">${t}</a>`)}</div>
+    <div class="tabs">${[['store', '🏪 كشوف المتاجر'], ['courier', '🛵 كشوف أرباح المناديب']].map(([k, t]) => html`<a href="#/statements?${qs({ party: k })}" class="${party === k ? 'active' : ''}">${t}</a>`)}</div>
     <div class="filters"><select class="input" name="status"><option value="">كل الحالات</option>${Object.entries(d.statusAr).map(([k, v]) => html`<option value="${k}" ${query.status === k ? 'selected' : ''}>${v} (${d.counts[k] || 0})</option>`)}</select><button class="btn btn-dark btn-sm" data-go>تصفية</button><span class="grow"></span>
       ${settle && party === 'store' ? html`<button class="btn btn-primary btn-sm" data-act="gen" data-w="last">إصدار كشوف الأسبوع الماضي</button><button class="btn btn-outline btn-sm" data-act="gen" data-w="current">كشوف الأسبوع الحالي حتى الآن</button>` : ''}</div>
-    <p class="small muted" style="margin-bottom:.6rem">الأسبوع من السبت 00:00 إلى الجمعة 23:59 بتوقيت الخرطوم. تُصدر الكشوف تلقائياً كل سبت. الأسبوع الماضي بدأ ${khDay(d.lastWeek.start)}.</p>
+    <p class="small muted" style="margin-bottom:.6rem">تُصدر كشوف المتاجر تلقائياً عند إقفال اليوم بتوقيت الخرطوم. زرّا الأسبوع للإصدار اليدوي عند الحاجة فقط.</p>
     <div id="st-grid"></div>`);
   xtable(c.querySelector('#st-grid'), {
     filename: party === 'store' ? 'tawseela-store-statements' : 'tawseela-courier-statements', sort: { key: 'id', dir: -1 },

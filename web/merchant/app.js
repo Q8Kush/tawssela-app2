@@ -625,7 +625,7 @@ async function pagePromote({ query }) {
         <ul class="pkg-perks" style="margin:.7rem 0">
           <li>✓ متجرك يظهر مجاناً في صف «مقترح لك 🔥» بالصفحة الرئيسية وفي أعلى قائمة قسمك</li>
           <li>✓ تدفع <b class="orange">${pf.active?.pct ?? pf.pct}%</b> من قيمة الأصناف <b>فقط</b> عن الطلبات التي جاءت من الإعلان وتم توصيلها</li>
-          <li>✓ المبلغ يُضاف تلقائياً لكشف التسوية الأسبوعي — بدون تحويل منفصل</li>
+          <li>✓ المبلغ يُضاف تلقائياً لكشف التسوية اليومي — بدون تحويل منفصل</li>
           <li>✓ تقدر توقف الخدمة في أي وقت بضغطة</li></ul>
         <div class="alert small">مثال: طلب أصنافه ${money(ex)} جاء من الإعلان ← تدفع ${money(Math.round(ex * (pf.active?.pct ?? pf.pct) / 100))} فقط. الطلبات العادية مجانية.</div>
         ${pf.active ? html`<div class="row between wrap" style="margin-top:.8rem"><span class="badge ${AD_STATUS_CLS[pf.active.status]}">${pf.active.statusAr}</span>

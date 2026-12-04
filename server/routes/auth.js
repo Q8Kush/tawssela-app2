@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { q, tx } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
 import { v, parse, phone, password } from '../lib/validate.js';
-import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, audit, createSession, revokeSessions, trackStream, sessionPolicy } from '../lib/auth.js';
+import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, canAccessCity, audit, createSession, revokeSessions, trackStream, sessionPolicy } from '../lib/auth.js';
 import { err, needsRehash, burnPasswordCheck, limit } from '../lib/security.js';
 import { consumePhoneTicket } from './otp.js';
 import { logAuth } from '../lib/authlog.js';
@@ -61,6 +61,8 @@ export function notifyAdmins(title, body, link) {
 export function registerAuth(r) {
   r.post('/api/auth/login', ({ body, ip, ua }) => {
     const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)) }, body);
+    // Per network too, so one device cannot try a common password across many phone numbers.
+    limit(`login-ip:${ip}`, 40, 15 * 60e3, 'محاولات دخول كثيرة من هذه الشبكة، حاول بعد 15 دقيقة', 'Too many sign-in attempts from this network. Try again in 15 minutes.');
     limit(`login-phone:${b.phone}`, 10, 15 * 60e3, 'محاولات دخول كثيرة لهذا الرقم، حاول بعد 15 دقيقة', 'Too many sign-in attempts for this number. Try again in 15 minutes.');
     const u = q.get('SELECT * FROM users WHERE phone = ?', b.phone);
     if (!u) burnPasswordCheck(b.password);
@@ -292,21 +294,23 @@ export function registerAuth(r) {
     const cour = q.get('SELECT user_id, city_id FROM courier_profiles WHERE id_doc = ? OR license_doc = ? OR photo = ?', n, n, n);
     const rx = q.get('SELECT o.customer_id, o.city_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.rx_file = ?', n);
     const rxDraft = q.get("SELECT 1 FROM audit_logs WHERE action = 'rx.uploaded' AND actor_id = ? AND details LIKE ?", user.id, `%${n}%`);
-    const receipt = q.get('SELECT o.customer_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
-    const feeRcpt = q.get('SELECT owner_id FROM stores WHERE reg_fee_receipt = ?', n);
-    const adRcpt = q.get('SELECT s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.pay_receipt = ?', n);
-    const payDoc = q.get("SELECT st.owner_id FROM statement_payments p JOIN statements s ON s.id = p.statement_id AND s.party_type = 'store' JOIN stores st ON st.id = s.party_id WHERE p.receipt = ? OR p.invoice = ?", n, n)
-      || q.get('SELECT st.owner_id FROM store_fines f JOIN stores st ON st.id = f.store_id WHERE f.receipt = ? OR f.invoice = ?', n, n);
-    const ok = (doc && (doc.owner_id === user.id || hasPerm(user, 'merchants.view')))
-      || (cour && (cour.user_id === user.id || hasPerm(user, 'couriers.view')))
-      || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || hasPerm(user, 'orders.view')))
-      || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || hasPerm(user, 'orders.view')))
-      || (feeRcpt && (feeRcpt.owner_id === user.id || hasPerm(user, 'merchants.view')))
-      || (adRcpt && (adRcpt.owner_id === user.id || hasPerm(user, 'content.view')))
-      || (payDoc && (payDoc.owner_id === user.id || hasPerm(user, 'finance.view')))
+    const receipt = q.get('SELECT o.customer_id, o.city_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
+    const feeRcpt = q.get('SELECT owner_id, city_id FROM stores WHERE reg_fee_receipt = ?', n);
+    const adRcpt = q.get('SELECT s.owner_id, s.city_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.pay_receipt = ?', n);
+    const payDoc = q.get("SELECT st.owner_id, st.city_id FROM statement_payments p JOIN statements s ON s.id = p.statement_id AND s.party_type = 'store' JOIN stores st ON st.id = s.party_id WHERE p.receipt = ? OR p.invoice = ?", n, n)
+      || q.get('SELECT st.owner_id, st.city_id FROM store_fines f JOIN stores st ON st.id = f.store_id WHERE f.receipt = ? OR f.invoice = ?', n, n);
+    // Staff see a file only with the matching permission AND when its city is inside their scope.
+    const staff = (perm, row) => hasPerm(user, perm) && canAccessCity(user, row.city_id);
+    const ok = (doc && (doc.owner_id === user.id || staff('merchants.view', doc)))
+      || (cour && (cour.user_id === user.id || staff('couriers.view', cour)))
+      || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || staff('orders.view', rx)))
+      || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || staff('orders.view', receipt)))
+      || (feeRcpt && (feeRcpt.owner_id === user.id || staff('merchants.view', feeRcpt)))
+      || (adRcpt && (adRcpt.owner_id === user.id || staff('content.view', adRcpt)))
+      || (payDoc && (payDoc.owner_id === user.id || staff('finance.view', payDoc)))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
-    res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+    res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" });
     fs.createReadStream(file).pipe(res);
   });
 
