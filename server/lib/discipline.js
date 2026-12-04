@@ -74,10 +74,10 @@ export function setFineAmount(storeId, amount, by, note = '') {
 }
 
 /** The store paid the fine and enters the transfer number. */
-export function submitFine(storeId, reference) {
+export function submitFine(storeId, reference, { receipt = null, invoice = null } = {}) {
   const f = openFine(storeId);
   if (!f || f.status !== 'due') throw bad(f?.status === 'awaiting_amount' ? 'لم تحدد الإدارة مبلغ الغرامة بعد' : 'لا توجد غرامة مستحقة الدفع');
-  q.run("UPDATE store_fines SET status = 'submitted', reference = ?, submitted_at = datetime('now') WHERE id = ?", reference, f.id);
+  q.run("UPDATE store_fines SET status = 'submitted', reference = ?, receipt = ?, invoice = ?, submitted_at = datetime('now') WHERE id = ?", reference, receipt, invoice, f.id);
   const s = getStore(storeId);
   for (const u of financeStaff()) notify(u.id, `💳 ${s.name} دفع غرامة ${fmt(f.amount)} ج.س`, `رقم العملية ${reference} — طابقه مع كشف الحساب`, '#/payouts');
   return fineView(f.id);
@@ -89,7 +89,7 @@ function clearPoints(storeId) {
 }
 
 /** Tawseela confirms (or rejects) the fine transfer. Confirmed → revenue booked, points back to 0, store back. */
-export function decideFine(fineId, ok, by, note = '') {
+export function decideFine(fineId, ok, by, note = '', kind = 'not_received') {
   const f = q.get('SELECT * FROM store_fines WHERE id = ?', fineId);
   if (!f) throw notFound('الغرامة غير موجودة');
   if (f.status !== 'submitted') throw bad('لا يوجد دفع بانتظار التأكيد لهذه الغرامة');
@@ -103,7 +103,7 @@ export function decideFine(fineId, ok, by, note = '') {
       notify(s.owner_id, '✅ تم تأكيد دفع الغرامة', 'عاد متجركم للعمل وتم تصفير النقاط الحمراء. نرجو الالتزام بالسداد اليومي.', '#/');
     } else {
       q.run("UPDATE store_fines SET status = 'due', decided_by = ?, decided_at = datetime('now'), note = ? WHERE id = ?", by.id, note, f.id);
-      notify(s.owner_id, '✕ لم يصل مبلغ الغرامة', `${note || 'لم نجد التحويل في حساب توصيلة.'} تأكد من رقم العملية وأعد إرساله من «التسويات».`, '#/statements');
+      notify(s.owner_id, kind === 'rejected' ? '✕ رُفض دفع الغرامة' : '⚠️ لم يتم استلام مبلغ الغرامة', `${note || (kind === 'rejected' ? 'بيانات الدفع غير صحيحة.' : 'لم نجد التحويل في حساب توصيلة.')} صحّح وأعد الإرسال مع الإيصال من «التسويات».`, '#/statements');
     }
     return fineView(f.id);
   });

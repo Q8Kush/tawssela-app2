@@ -27,6 +27,8 @@ async function api(method, url, { token, body } = {}) {
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const clean = () => F.integrity().checks.filter((c) => !c.ok && c.key !== 'stale_unbilled').map((c) => c.key);
 let day, storeSt, merchantToken;
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const DOCS = { receiptDataUrl: PNG, invoiceDataUrl: PNG };
 
 before(async () => {
   openDb(path.join(dir, 'test.db'));
@@ -85,11 +87,11 @@ test('overdue store: reminder, then pause (hidden from customers), lifted once t
   merchantToken = (await ok(api('POST', '/api/auth/login', { body: { phone: ownerUser.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
   const list = await ok(api('GET', '/api/merchant/statements', { token: merchantToken }));
   assert.equal(list.cycle, 'daily'); assert.equal(list.financeHold, true); assert.equal(list.payTo.accountNo, '1234567890');
-  assert.equal((await api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: '12' } })).status, 400, 'reference required');
-  const paid = await ok(api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: 'FWR-778899' } }));
+  assert.equal((await api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: '12', ...DOCS } })).status, 400, 'reference required');
+  const paid = await ok(api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: 'FWR-778899', ...DOCS } }));
   assert.equal(paid.statement.status, 'approved');
   assert.equal(paid.payment.status, 'pending_verification');
-  assert.equal((await api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: 'FWR-778899' } })).status, 400, 'cannot pay more than owed / twice');
+  assert.equal((await api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: 'FWR-778899', ...DOCS } })).status, 400, 'cannot pay more than owed / twice');
   D.storeDuesJob();
   assert.equal(q.get('SELECT finance_hold FROM stores WHERE id = ?', store.id).finance_hold, 0, 'lifted as soon as the transfer is entered');
 

@@ -424,14 +424,22 @@ function disciplineCard(x) {
       <div class="col" style="gap:.3rem;margin-top:.4rem">${x.history.map((p) => html`<div class="row small" style="gap:.5rem"><i class="rdot ${p.cleared_at ? '' : 'on'}"></i><span class="grow">${p.kindAr}${p.statement_id && p.statement_id < 9000000 ? html` · كشف <span class="num">#${p.statement_id}</span>` : ''}</span><span class="muted tiny">${fmtDateTime(p.created_at)}${p.cleared_at ? ' · صُفّرت' : ''}</span></div>`)}</div></details>` : ''}
   </div>`;
 }
+/** Receipt (إشعار الدفع) + invoice from a pay form, as data URLs (images are resized; PDFs pass as they are). */
+async function payDocs(f) {
+  const conv = (file) => (file ? fileToDataUrl(file, { maxDim: 1600, allowPdf: true }) : null);
+  const [receiptDataUrl, invoiceDataUrl] = await Promise.all([conv(f.receipt?.files?.[0]), conv(f.invoice?.files?.[0])]);
+  return { ...(receiptDataUrl ? { receiptDataUrl } : {}), ...(invoiceDataUrl ? { invoiceDataUrl } : {}) };
+}
 function fineDialog() {
   const m = modal({
     title: '💳 دفع غرامة التأخير',
     body: html`<p class="small">انسخ <b>رقم العملية</b> من تطبيق البنك بعد التحويل واكتبه هنا:</p>
-      <form id="ff"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div></form>`,
+      <form id="ff"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div>
+      <div class="field"><label>📸 إشعار الدفع (صورة الإيصال من تطبيق البنك) *</label><input class="input" type="file" name="receipt" accept="image/*,application/pdf" required></div>
+      <div class="field"><label>🧾 الفاتورة (صورة أو PDF) (اختياري)</label><input class="input" type="file" name="invoice" accept="image/*,application/pdf"></div></form>`,
     foot: html`<button class="btn btn-primary" id="fs">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
-  m.el.querySelector('#fs').addEventListener('click', () => { const f = m.el.querySelector('#ff'); if (!f.reportValidity()) return; busy(m.el.querySelector('#fs'), async () => { await api.post('/api/merchant/fine/pay', { reference: f.reference.value.trim() }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); });
+  m.el.querySelector('#fs').addEventListener('click', () => { const f = m.el.querySelector('#ff'); if (!f.reportValidity()) return; busy(m.el.querySelector('#fs'), async () => { const docs = await payDocs(f); await api.post('/api/merchant/fine/pay', { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); });
 }
 
 // ---- Dues watcher: banner on every page + sound every N minutes while today's dues are unpaid ----
@@ -508,11 +516,13 @@ function payDialog(s, d) {
     body: html`<div class="card flat" style="text-align:center"><div class="small muted">المبلغ</div><div style="font-size:1.7rem;font-weight:800" class="orange">${money(amt)}</div></div>
       ${d.payTo ? html`<p class="small" style="margin-top:.8rem">١. حوّل المبلغ إلى <b>${d.payTo.name}</b> — رقم الحساب <b class="num">${d.payTo.accountNo}</b> باسم <b>${d.payTo.accountName}</b>.</p>` : html`<p class="small">١. حوّل المبلغ لحساب توصيلة المعتمد.</p>`}
       <p class="small">٢. انسخ <b>رقم العملية</b> من تطبيق البنك واكتبه هنا:</p>
-      <form id="pf"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div></form>
-      <p class="tiny muted">بإرسال رقم العملية تؤكدون صحة الكشف. تراجع توصيلة وصول المبلغ وتؤكده — ويصلكم إشعار.</p>`,
+      <form id="pf"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div>
+      <div class="field"><label>📸 إشعار الدفع (صورة الإيصال من تطبيق البنك) *</label><input class="input" type="file" name="receipt" accept="image/*,application/pdf" required></div>
+      <div class="field"><label>🧾 الفاتورة (صورة أو PDF) *</label><input class="input" type="file" name="invoice" accept="image/*,application/pdf" required></div></form>
+      <p class="tiny muted">٣. أرفق <b>إشعار الدفع</b> و<b>الفاتورة</b> — تُحفظ في ملف منشأتكم المالي. بالإرسال تؤكدون صحة الكشف، وتراجع توصيلة وصول المبلغ وتؤكده — ويصلكم إشعار.</p>`,
     foot: html`<button class="btn btn-primary" id="ps">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
-  const go = (e) => { e?.preventDefault(); const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return; busy(m.el.querySelector('#ps'), async () => { await api.post(`/api/merchant/statements/${s.id}/pay`, { reference: f.reference.value.trim() }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); };
+  const go = (e) => { e?.preventDefault(); const f = m.el.querySelector('#pf'); if (!f.reportValidity()) return; busy(m.el.querySelector('#ps'), async () => { const docs = await payDocs(f); await api.post(`/api/merchant/statements/${s.id}/pay`, { reference: f.reference.value.trim(), ...docs }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); };
   m.el.querySelector('#ps').addEventListener('click', go);
   m.el.querySelector('#pf').addEventListener('submit', go);
 }

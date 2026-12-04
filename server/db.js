@@ -1069,6 +1069,13 @@ const MIGRATIONS = [
   ['stores', 'red_points_total', 'INTEGER NOT NULL DEFAULT 0'],
   ['stores', 'fine_hold', 'INTEGER NOT NULL DEFAULT 0'],
   ['stores', 'banned_at', 'TEXT'],
+  // Store payments carry the bank receipt (إشعار الدفع) and the invoice; a refusal says why (not received / rejected).
+  ['statement_payments', 'receipt', 'TEXT'],
+  ['statement_payments', 'invoice', 'TEXT'],
+  ['statement_payments', 'reject_kind', 'TEXT'],
+  ['statement_payments', 'reject_note', 'TEXT'],
+  ['store_fines', 'receipt', 'TEXT'],
+  ['store_fines', 'invoice', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

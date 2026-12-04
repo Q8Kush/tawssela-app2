@@ -11,7 +11,8 @@ async function copy(text, what) {
 }
 
 export async function pagePayouts(_ctx, D) {
-  const { shell, can, denied, api, router, statementDrawer } = D;
+  const { shell, can, denied, api, router, statementDrawer, viewFile } = D;
+  const docBtns = (x) => html`${x.receipt ? html`<button class="btn btn-ghost btn-xs" data-file="${x.receipt}">📸 الإشعار</button>` : ''}${x.invoice ? html`<button class="btn btn-ghost btn-xs" data-file="${x.invoice}">🧾 الفاتورة</button>` : ''}`;
   const c = shell('payouts', 'الصرف اليومي');
   if (!can('finance.view')) return denied(c);
   const settle = can('finance.settle');
@@ -44,7 +45,8 @@ export async function pagePayouts(_ctx, D) {
       ${d.pendingStore.length ? html`<div class="pay-list">${d.pendingStore.map((p) => html`<div class="card pay-row">
         <div class="grow"><b>${p.store}</b> <a class="tiny" href="#" data-st="${p.statement_id}">كشف #${p.statement_id}</a><div class="small">رقم العملية: <b class="num">${p.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${p.reference}" data-what="رقم العملية">📋</button></div><div class="tiny muted">${fmtDateTime(p.recorded_at)}</div></div>
         <b class="pay-amt">${money(p.amount)}</b>
-        ${settle ? html`<div class="row" style="gap:.35rem"><button class="btn btn-success btn-sm" data-verify="${p.id}">✓ وصل</button><button class="btn btn-outline btn-sm" data-reject="${p.id}">✕ لم يصل</button></div>` : ''}</div>`)}</div>`
+        <div class="row wrap" style="gap:.25rem">${docBtns(p)}</div>
+        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-verify="${p.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-reject="${p.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-reject="${p.id}" data-kind="rejected">✕ رفض</button></div>` : ''}</div>`)}</div>`
         : html`<p class="small muted">لا توجد تحويلات بانتظار المطابقة ✅</p>`}
     </section>
 
@@ -72,7 +74,8 @@ export async function pagePayouts(_ctx, D) {
       ${d.fines.length ? html`<div class="pay-list">${d.fines.map((f) => html`<div class="card pay-row">
         <div class="grow"><b>${f.store}</b> <span class="badge red">غرامة ${f.points} نقاط</span><div class="small">رقم العملية: <b class="num">${f.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${f.reference}" data-what="رقم العملية">📋</button></div></div>
         <b class="pay-amt">${money(f.amount)}</b>
-        ${settle ? html`<div class="row" style="gap:.35rem"><button class="btn btn-success btn-sm" data-fine-ok="${f.id}">✓ وصل</button><button class="btn btn-outline btn-sm" data-fine-no="${f.id}">✕ لم يصل</button></div>` : ''}</div>`)}</div>` : ''}
+        <div class="row wrap" style="gap:.25rem">${docBtns(f)}</div>
+        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-fine-ok="${f.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-fine-no="${f.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-fine-no="${f.id}" data-kind="rejected">✕ رفض</button></div>` : ''}</div>`)}</div>` : ''}
       ${d.stopped.length ? html`<div class="pay-list" style="margin-top:.5rem">${d.stopped.map((x) => html`<div class="card pay-row">
         <div class="grow"><b>${x.name}</b> ${x.banned_at ? html`<span class="badge red">🚫 موقوف نهائياً</span>` : html`<span class="badge red">⛔ متوقف حتى دفع الغرامة</span>`}
           <div class="tiny muted">النقاط الحالية ${x.red_points} · مجموع السجل ${x.red_points_total}${x.fine_status ? ` · الغرامة: ${{ awaiting_amount: 'بانتظار تحديد المبلغ', due: 'مستحقة', submitted: 'بانتظار التأكيد', paid: 'مدفوعة', waived: 'معفاة' }[x.fine_status] || ''}` : ''}${x.fine_amount ? ` (${nf.format(x.fine_amount)} ج.س)` : ''}</div></div>
@@ -82,6 +85,8 @@ export async function pagePayouts(_ctx, D) {
 
   const reload = () => router.run();
   c.addEventListener('click', async (e) => {
+    const fl = e.target.closest('[data-file]');
+    if (fl) { e.preventDefault(); return viewFile(fl.dataset.file, /\.pdf$/i.test(fl.dataset.file) ? 'application/pdf' : 'image/*'); }
     const cp = e.target.closest('[data-copy]');
     if (cp) { e.preventDefault(); return copy(cp.dataset.copy, cp.dataset.what); }
     const st = e.target.closest('[data-st]');
@@ -91,11 +96,13 @@ export async function pagePayouts(_ctx, D) {
     const fo = e.target.closest('[data-fine-ok]');
     if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب توصيلة؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
     const fn = e.target.closest('[data-fine-no]');
-    if (fn) { const note = await confirmDialog({ title: 'لم يصل مبلغ الغرامة', message: 'سيصل السبب للمتجر.', confirmText: 'إرسال', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, note }); toast('تم إبلاغ المتجر'); reload(); }); }
+    if (fn) { const kind = fn.dataset.kind || 'not_received'; const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض دفع الغرامة' : 'لم يتم استلام مبلغ الغرامة', message: 'يصل ذلك للمتجر ليصحّح ويعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } }); if (note === false) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, kind, note: note || '' }); toast('تم إبلاغ المتجر'); reload(); }); }
     const rj = e.target.closest('[data-reject]');
     if (rj) {
-      if (!(await confirmDialog({ title: 'التحويل لم يصل؟', message: 'سيُرفض هذا التحويل ويُطلب من المتجر التحقق وإعادة الإرسال. متابعة؟', confirmText: 'رفض التحويل', danger: true }))) return;
-      return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false }); toast('تم رفض التحويل'); reload(); });
+      const kind = rj.dataset.kind || 'not_received';
+      const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب توصيلة — ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
+      if (note === false) return;
+      return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false, kind, note: note || '' }); toast(kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ'); reload(); });
     }
   });
   c.querySelectorAll('[data-pay]').forEach((f) => f.addEventListener('submit', (e) => {

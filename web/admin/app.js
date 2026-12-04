@@ -7,6 +7,7 @@ import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared
 import { createAiOffice } from './ai-office.js';
 import { pageFin } from './fin.js';
 import { pagePayouts } from './payouts.js';
+import { pageStoreAccounts } from './storeaccounts.js';
 import { xtable } from './xtable.js';
 
 const api = createApi('admin');
@@ -29,7 +30,7 @@ const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
-  ['المالية', [['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
+  ['المالية', [['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
     ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
@@ -613,7 +614,9 @@ async function statementDrawer(id) {
       <h4 style="margin:1rem 0 .4rem">الدفعات</h4>
       ${s.payments.length ? s.payments.map((p) => html`<div class="card" style="padding:.6rem;margin-bottom:.4rem"><div class="row" style="justify-content:space-between"><b>${money(p.amount)}</b>${PSTATUS[p.status]}</div>
         <div class="tiny muted">${PMETHOD_AR[p.method]} · مرجع <span class="num">${p.reference || '—'}</span> · سجّلها ${p.recorded_by_name} ${fmtDateTime(p.recorded_at)}${p.verified_by_name ? ` · ${p.status === 'verified' ? 'تحقق' : 'رفض'}: ${p.verified_by_name}` : ''}</div>
-        ${settle && p.status === 'pending_verification' ? html`<div class="row" style="margin-top:.4rem"><button class="btn btn-sm btn-primary" data-act="verify" data-id="${p.id}" data-ok="1">✓ تحققت من وصول المبلغ</button><button class="btn btn-sm btn-ghost" data-act="verify" data-id="${p.id}" data-ok="0">رفض</button></div>` : ''}</div>`) : html`<p class="small muted">لا توجد دفعات بعد</p>`}
+        ${settle && p.status === 'pending_verification' ? html`<div class="row" style="margin-top:.4rem"><button class="btn btn-sm btn-success" data-act="verify" data-id="${p.id}" data-ok="1">✓ تم استلام المبلغ</button><button class="btn btn-sm btn-outline" data-act="verify" data-id="${p.id}" data-ok="0" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-sm btn-danger" data-act="verify" data-id="${p.id}" data-ok="0" data-kind="rejected">✕ رفض</button></div>` : ''}
+        ${p.receipt || p.invoice ? html`<div class="row wrap" style="gap:.35rem;margin-top:.4rem">${p.receipt ? html`<button class="btn btn-sm btn-outline" data-act="pfile" data-file="${p.receipt}">📸 إشعار الدفع</button>` : ''}${p.invoice ? html`<button class="btn btn-sm btn-outline" data-act="pfile" data-file="${p.invoice}">🧾 الفاتورة</button>` : ''}</div>` : ''}
+        ${p.status === 'rejected' && p.reject_kind ? html`<div class="tiny red" style="margin-top:.3rem">${p.reject_kind === 'not_received' ? 'لم يتم استلام المبلغ' : 'مرفوضة'}${p.reject_note ? ` — ${p.reject_note}` : ''}</div>` : ''}</div>`) : html`<p class="small muted">لا توجد دفعات بعد</p>`}
       ${canPay ? html`<h4 style="margin:1rem 0 .4rem">تسجيل دفعة ${toPlat ? 'من المتجر' : isStore ? 'للمتجر' : 'للمندوب'}</h4><form id="pf" class="grid grid-2">
         <div class="field"><label>المبلغ</label><input class="input" type="number" min="1" max="${Math.abs(s.remaining) - s.pending_payments}" name="amount" data-type="number" value="${Math.abs(s.remaining) - s.pending_payments}" required></div>
         <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
@@ -651,10 +654,17 @@ async function statementDrawer(id) {
       if (b.method === 'bank_transfer' && !b.reference) { toast('رقم المرجع إلزامي للتحويل البنكي', 'error'); return; }
       await api.post(`/api/admin/statements/${id}/payments`, b); toast('سُجّلت الدفعة — بانتظار التحقق', 'success'); dr.close?.(); statementDrawer(id);
     }),
+    pfile: (el) => viewFile(el.dataset.file, /\.pdf$/i.test(el.dataset.file) ? 'application/pdf' : 'image/*'),
     verify: async (el) => {
       const ok = el.dataset.ok === '1';
-      if (!(await confirmDialog({ title: ok ? 'تأكيد التحقق' : 'رفض الدفعة', message: ok ? 'أؤكد أن المبلغ وصل فعلياً إلى الحساب/الصندوق. سيُسجَّل القيد ولا يمكن التراجع.' : 'سيتم رفض الدفعة ولن تُحتسب.', confirmText: ok ? 'تأكيد' : 'رفض' }))) return;
-      busy(el, async () => { await api.post(`/api/admin/payments/${el.dataset.id}/verify`, { approve: ok }); toast(ok ? 'تم التحقق وتسجيل القيد' : 'رُفضت الدفعة', 'success'); dr.close?.(); refreshBadges(); statementDrawer(id); });
+      const kind = el.dataset.kind || 'not_received';
+      let note = '';
+      if (ok) { if (!(await confirmDialog({ title: 'تأكيد استلام المبلغ', message: 'أؤكد أن المبلغ وصل فعلياً إلى حساب توصيلة/الصندوق. سيُسجَّل القيد ولا يمكن التراجع.', confirmText: 'نعم، تم الاستلام' }))) return; }
+      else {
+        note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'استخدمه عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب توصيلة. ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
+        if (note === false) return;
+      }
+      busy(el, async () => { await api.post(`/api/admin/payments/${el.dataset.id}/verify`, { approve: ok, ...(ok ? {} : { kind, note: note || '' }) }); toast(ok ? 'تم تأكيد الاستلام وتسجيل القيد' : kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ', 'success'); dr.close?.(); refreshBadges(); statementDrawer(id); });
     },
   });
 }
@@ -1719,7 +1729,8 @@ const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
-  ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer }))],
+  ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
+  ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
   ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });

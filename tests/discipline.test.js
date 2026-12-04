@@ -21,6 +21,8 @@ const F = await import('../server/lib/finance.js');
 const { storeAvailability } = await import('../server/lib/geo.js');
 
 let server, base, owner, st, store, merchant;
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const DOCS = { receiptDataUrl: PNG, invoiceDataUrl: PNG };
 async function api(method, url, { token, body } = {}) {
   const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json() };
@@ -81,7 +83,7 @@ test('a reminder every 20 minutes, then the warning + one red point at 1 hour, t
   assert.equal(reload().red_points, 2, '+1 for the full day');
   assert.equal(storeAvailability(reload()).open, false);
 
-  await ok(api('POST', `/api/merchant/statements/${st.id}/pay`, { token: merchant, body: { reference: 'FWR-100200' } }));
+  await ok(api('POST', `/api/merchant/statements/${st.id}/pay`, { token: merchant, body: { reference: 'FWR-100200', ...DOCS } }));
   m = lastNote(); D.storeDuesJob();
   assert.equal(reload().finance_hold, 0, 'back as soon as the transfer number is in');
   assert.ok(!notes(store.owner_id, m).some((t) => t.startsWith('🔔') || t.startsWith('⚠️')), 'no more reminders once paid');
@@ -94,12 +96,12 @@ test('5 red points stop the store until it pays a fine the management sets; conf
   assert.equal(storeAvailability(s).open, false);
   const fine = q.get("SELECT * FROM store_fines WHERE store_id = ? AND status = 'awaiting_amount'", store.id);
   assert.ok(fine, 'fine opened, waiting for the amount');
-  assert.equal((await api('POST', '/api/merchant/fine/pay', { token: merchant, body: { reference: 'FWR-555' } })).status, 400, 'cannot pay before the amount is set');
+  assert.equal((await api('POST', '/api/merchant/fine/pay', { token: merchant, body: { reference: 'FWR-555', receiptDataUrl: PNG } })).status, 400, 'cannot pay before the amount is set');
 
   const file = await ok(api('GET', `/api/admin/merchants/${store.id}`, { token: owner }));
   assert.equal(file.discipline.points, 5); assert.equal(file.discipline.fine.status, 'awaiting_amount');
   await ok(api('POST', `/api/admin/merchants/${store.id}/fine`, { token: owner, body: { amount: 50000 } }));
-  const paid = await ok(api('POST', '/api/merchant/fine/pay', { token: merchant, body: { reference: 'FWR-555666' } }));
+  const paid = await ok(api('POST', '/api/merchant/fine/pay', { token: merchant, body: { reference: 'FWR-555666', receiptDataUrl: PNG } }));
   assert.equal(paid.fine.status, 'submitted');
   const board = await ok(api('GET', '/api/admin/payouts', { token: owner }));
   assert.ok(board.fines.some((f) => f.id === fine.id));
@@ -133,4 +135,31 @@ test('the owner can tune the policy', async () => {
   const res = await api('PUT', '/api/admin/payouts/config', { token: owner, body: { settlement_cycle: 'daily', daily_close_hour: 1, store_pay_deadline_hours: 1, store_hold_after_hours: 24, dues_nag_minutes: 30, red_points_fine_at: 4, red_points_ban_over: 12 } });
   assert.equal(res.status, 200, JSON.stringify(res.data));
   assert.deepEqual([X.disciplineConfig().nagMinutes, X.disciplineConfig().fineAt, X.disciplineConfig().banOver], [30, 4, 12]);
+});
+
+test('a store payment needs the bank receipt and the invoice; Tawseela can mark it «not received» or «rejected»; the store account file has it all', async () => {
+  const st2 = q.get("SELECT * FROM statements WHERE party_type = 'store' AND cycle = 'daily' AND closing_balance > 0 AND party_id <> ? LIMIT 1", store.id) || st;
+  const owner2 = q.get('SELECT u.phone FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.id = ?', st2.party_id);
+  const t2 = (await ok(api('POST', '/api/auth/login', { body: { phone: owner2.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
+  const path_ = `/api/merchant/statements/${st2.id}/pay`;
+  if (st2.id !== st.id) {
+    assert.equal((await api('POST', path_, { token: t2, body: { reference: 'FWR-1' + '23456' } })).status, 400, 'receipt required');
+    assert.equal((await api('POST', path_, { token: t2, body: { reference: 'FWR-123456', receiptDataUrl: PNG } })).status, 400, 'invoice required');
+    const r = await ok(api('POST', path_, { token: t2, body: { reference: 'FWR-123456', ...DOCS } }));
+    assert.ok(r.payment.receipt && r.payment.invoice);
+    await ok(api('POST', `/api/admin/payments/${r.payment.id}/verify`, { token: owner, body: { approve: false, kind: 'not_received', note: 'لا يوجد في الكشف البنكي' } }));
+    const p = q.get('SELECT * FROM statement_payments WHERE id = ?', r.payment.id);
+    assert.equal(p.status, 'rejected'); assert.equal(p.reject_kind, 'not_received');
+    const file = await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${owner}` } });
+    assert.equal(file.status, 200, 'finance can open the receipt');
+    assert.equal((await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${merchant}` } })).status, 403, 'another store cannot');
+  }
+  const list = await ok(api('GET', `/api/admin/store-accounts?q=${encodeURIComponent(q.get('SELECT name FROM stores WHERE id = ?', st2.party_id).name.slice(0, 3))}`, { token: owner }));
+  assert.ok(list.stores.some((x) => x.id === st2.party_id), 'found by name');
+  const acc = await ok(api('GET', `/api/admin/store-accounts/${st2.party_id}`, { token: owner }));
+  assert.ok(acc.statements.some((x) => x.id === st2.id));
+  if (st2.id !== st.id) {
+    assert.ok(acc.payments.some((p) => p.statusAr === 'لم يتم استلام المبلغ'));
+    assert.ok(acc.files.some((f) => f.kind === 'receipt') && acc.files.some((f) => f.kind === 'invoice'), 'picture box has the receipt and the invoice');
+  }
 });

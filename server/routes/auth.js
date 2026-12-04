@@ -295,12 +295,15 @@ export function registerAuth(r) {
     const receipt = q.get('SELECT o.customer_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.payment_receipt = ?', n);
     const feeRcpt = q.get('SELECT owner_id FROM stores WHERE reg_fee_receipt = ?', n);
     const adRcpt = q.get('SELECT s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.pay_receipt = ?', n);
+    const payDoc = q.get("SELECT st.owner_id FROM statement_payments p JOIN statements s ON s.id = p.statement_id AND s.party_type = 'store' JOIN stores st ON st.id = s.party_id WHERE p.receipt = ? OR p.invoice = ?", n, n)
+      || q.get('SELECT st.owner_id FROM store_fines f JOIN stores st ON st.id = f.store_id WHERE f.receipt = ? OR f.invoice = ?', n, n);
     const ok = (doc && (doc.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || (cour && (cour.user_id === user.id || hasPerm(user, 'couriers.view')))
       || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || hasPerm(user, 'orders.view')))
       || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || hasPerm(user, 'orders.view')))
       || (feeRcpt && (feeRcpt.owner_id === user.id || hasPerm(user, 'merchants.view')))
       || (adRcpt && (adRcpt.owner_id === user.id || hasPerm(user, 'content.view')))
+      || (payDoc && (payDoc.owner_id === user.id || hasPerm(user, 'finance.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });

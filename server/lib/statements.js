@@ -230,15 +230,21 @@ export function recordPayment(id, by, { amount, method, reference, note }) {
 }
 
 /** Verify (post to ledger) or reject a recorded payment. */
-export function verifyPayment(paymentId, by, approve) {
+/** approve=true → verified and booked. Otherwise kind 'not_received' (the money is not in Tawseela's account) or 'rejected' (wrong amount, bad receipt…). */
+export function verifyPayment(paymentId, by, approve, { kind = 'not_received', note = '' } = {}) {
   return tx(() => {
     const p = q.get('SELECT * FROM statement_payments WHERE id = ?', paymentId);
     if (!p) throw notFound('الدفعة غير موجودة');
     if (p.status !== 'pending_verification') throw conflict('تمت معالجة هذه الدفعة مسبقاً');
     const s = getStatement(p.statement_id);
     if (!approve) {
-      q.run("UPDATE statement_payments SET status = 'rejected', verified_by = ?, verified_at = datetime('now') WHERE id = ? AND status = 'pending_verification'", by.id, p.id);
-      if (p.direction === 'to_platform') notify(ownerOf(s), '⚠️ لم يصل التحويل', `التحويل برقم ${p.reference || '—'} (${p.amount.toLocaleString('en-US')} ج.س) لم يظهر في حساب توصيلة. تأكدوا من التحويل وأعيدوا إدخال رقم العملية من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+      const k = kind === 'rejected' ? 'rejected' : 'not_received';
+      q.run("UPDATE statement_payments SET status = 'rejected', verified_by = ?, verified_at = datetime('now'), reject_kind = ?, reject_note = ? WHERE id = ? AND status = 'pending_verification'", by.id, k, note || '', p.id);
+      if (p.direction === 'to_platform') {
+        const amt = `${p.amount.toLocaleString('en-US')} ج.س`;
+        if (k === 'not_received') notify(ownerOf(s), '⚠️ لم يتم استلام المبلغ', `التحويل برقم ${p.reference || '—'} (${amt}) لم يصل لحساب توصيلة.${note ? ` ${note}` : ''} تأكدوا من التحويل وأعيدوا إرساله مع الإيصال من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+        else notify(ownerOf(s), '✕ رُفضت الدفعة', `الدفعة برقم ${p.reference || '—'} (${amt}) مرفوضة${note ? `: ${note}` : ''}. صحّحوا البيانات وأعيدوا الإرسال من «التسويات».`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+      }
       return getStatement(s.id);
     }
     const journalId = postStatementPayment({ partyType: s.party_type, partyId: s.party_id, direction: p.direction, amount: p.amount, method: p.method, by: by.id, segment: s.segment, memo: `كشف #${s.id}${p.reference ? ` — ${p.reference}` : ''}` });
@@ -272,7 +278,7 @@ export function autoApprove(id) {
  * The store transfers what it owes and enters the transfer number: in one step it confirms the statement, the statement
  * is approved, and the payment waits for Tawseela to match it against the bank account (nothing is booked until then).
  */
-export function storePay(id, user, { amount, reference }) {
+export function storePay(id, user, { amount, reference, receipt = null, invoice = null }) {
   return tx(() => {
     const s = getStatement(id);
     if (s.party_type !== 'store' || ownerOf(s) !== user.id) throw forbidden();
@@ -286,6 +292,7 @@ export function storePay(id, user, { amount, reference }) {
     const amt = amount ? Number(amount) : open;
     if (!Number.isInteger(amt) || amt <= 0) throw bad('المبلغ غير صحيح');
     const p = recordPayment(id, { id: user.id }, { amount: amt, method: 'bank_transfer', reference: String(reference).trim(), note: 'سجّلها المتجر' });
+    if (receipt || invoice) { q.run('UPDATE statement_payments SET receipt = ?, invoice = ? WHERE id = ?', receipt, invoice, p.id); p.receipt = receipt; p.invoice = invoice; }
     for (const f of financeStaff()) notify(f.id, `💸 ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'} حوّل ${amt.toLocaleString('en-US')} ج.س`, `رقم العملية ${p.reference} — طابقها مع حساب توصيلة`, '#/payouts');
     return { statement: getStatement(id), payment: p };
   });

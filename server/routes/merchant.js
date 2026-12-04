@@ -349,16 +349,25 @@ export function registerMerchant(r) {
   });
   r.post('/api/merchant/fine/pay', guard, ({ user, body }) => {
     const s = myStore(user);
-    const b = parse({ reference: v.str({ min: 4, max: 60 }) }, body);
-    const f = submitFine(s.id, b.reference);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }), invoiceDataUrl: v.str({ max: 8_000_000, optional: true }) }, body);
+    if (!b.receiptDataUrl) throw bad('أرفق صورة إشعار الدفع (إيصال التحويل من تطبيق البنك)');
+    const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'إشعار الدفع' }).fileName;
+    const invoice = b.invoiceDataUrl ? saveDataUrl(b.invoiceDataUrl, { visibility: 'private', field: 'الفاتورة' }).fileName : null;
+    const f = submitFine(s.id, b.reference, { receipt, invoice });
     audit(user, 'store.fine_submitted', 'store', s.id, { fine: f.id, reference: b.reference });
     return { fine: f, discipline: storeDiscipline(s.id) };
   });
   // The store transferred its dues and enters the bank transfer number (Tawseela then matches it).
   r.post('/api/merchant/statements/:id/pay', guard, ({ user, params, body }) => {
     myStatement(user, params.id);
-    const b = parse({ reference: v.str({ min: 4, max: 60 }), amount: v.int({ min: 1, max: 100_000_000, optional: true }) }, body);
-    const out = storePay(Number(params.id), user, b);
+    limit(`store-pay:${user.id}`, 30, 3600e3);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), amount: v.int({ min: 1, max: 100_000_000, optional: true }),
+      receiptDataUrl: v.str({ max: 8_000_000, optional: true }), invoiceDataUrl: v.str({ max: 8_000_000, optional: true }) }, body);
+    if (!b.receiptDataUrl) throw bad('أرفق صورة إشعار الدفع (إيصال التحويل من تطبيق البنك)');
+    if (!b.invoiceDataUrl) throw bad('أرفق الفاتورة (صورة أو PDF)');
+    const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'إشعار الدفع' }).fileName;
+    const invoice = saveDataUrl(b.invoiceDataUrl, { visibility: 'private', field: 'الفاتورة' }).fileName;
+    const out = storePay(Number(params.id), user, { reference: b.reference, amount: b.amount, receipt, invoice });
     audit(user, 'statement.store_paid', 'statement', out.statement.id, { amount: out.payment.amount, reference: out.payment.reference });
     return out;
   });

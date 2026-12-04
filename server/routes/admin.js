@@ -13,6 +13,7 @@ import { courierPosition, settleCourier, storeBalance, courierEarnings, postAdju
 import * as fin from '../lib/finance.js';
 import * as daily from '../lib/dailyclose.js';
 import * as disc from '../lib/discipline.js';
+import { listStoreAccounts, storeAccount } from '../lib/storeaccounts.js';
 import { config } from '../config.js';
 import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
@@ -172,12 +173,18 @@ export function registerAdmin(r) {
     audit(user, 'store.fine_set', 'store', s.id, { fine: f.id, amount: b.amount });
     return { fine: f, discipline: disc.storeDiscipline(s.id) };
   });
+  // «حسابات المنشآت»: search every store, open one account file (statements, payments, invoices, receipts, fines).
+  r.get('/api/admin/store-accounts', P('finance.view'), ({ user, query }) => ({ stores: listStoreAccounts(user, { search: String(query.q || ''), vertical: ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : '' }) }));
+  r.get('/api/admin/store-accounts/:id', P('finance.view'), ({ user, params }) => {
+    const s = storeOr404(params.id); assertCity(user, s.city_id);
+    return storeAccount(s.id);
+  });
   r.post('/api/admin/fines/:id/decide', P('finance.settle'), ({ user, params, body }) => {
     const f0 = q.get('SELECT store_id FROM store_fines WHERE id = ?', Number(params.id));
     if (!f0) throw notFound('الغرامة غير موجودة');
     assertCity(user, storeOr404(f0.store_id).city_id);
-    const b = parse({ ok: v.bool(), note: v.str({ max: 200, optional: true }) }, body);
-    const f = disc.decideFine(Number(params.id), b.ok, user, b.note || '');
+    const b = parse({ ok: v.bool(), kind: v.oneOf(['not_received', 'rejected'], { optional: true }), note: v.str({ max: 200, optional: true }) }, body);
+    const f = disc.decideFine(Number(params.id), b.ok, user, b.note || '', b.kind || 'not_received');
     audit(user, b.ok ? 'store.fine_paid' : 'store.fine_rejected', 'store', f.store_id, { fine: f.id, amount: f.amount });
     return { fine: f, discipline: disc.storeDiscipline(f.store_id) };
   });
@@ -792,12 +799,12 @@ export function registerAdmin(r) {
     return { payment: p, statement: getStatement(Number(params.id)) };
   });
   r.post('/api/admin/payments/:id/verify', P('finance.settle'), ({ user, params, body }) => {
-    const b = parse({ approve: v.bool() }, body);
+    const b = parse({ approve: v.bool(), kind: v.oneOf(['not_received', 'rejected'], { optional: true }), note: v.str({ max: 300, optional: true }) }, body);
     const p = q.get('SELECT * FROM statement_payments WHERE id = ?', Number(params.id));
     if (!p) throw notFound('الدفعة غير موجودة');
     stmtGuard(user, getStatement(p.statement_id));
-    const st = verifyPayment(p.id, user, b.approve);
-    audit(user, b.approve ? 'statement.payment_verified' : 'statement.payment_rejected', 'statement', st.id, { paymentId: p.id, amount: p.amount });
+    const st = verifyPayment(p.id, user, b.approve, { kind: b.kind || 'not_received', note: b.note || '' });
+    audit(user, b.approve ? 'statement.payment_verified' : `statement.payment_${b.kind || 'not_received'}`, 'statement', st.id, { paymentId: p.id, amount: p.amount, note: b.note || undefined });
     return { statement: st };
   });
 
