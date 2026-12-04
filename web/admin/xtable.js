@@ -4,7 +4,7 @@
 import { html, mount, toast } from '/shared/ui.js';
 
 const nf = new Intl.NumberFormat('en-US');
-const dtf = new Intl.DateTimeFormat('ar-SD-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Khartoum' });
+const dtf = new Intl.DateTimeFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'ar-SD-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Khartoum' });
 const df = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Khartoum' });
 const toDate = (s) => (s ? new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z') : null);
 

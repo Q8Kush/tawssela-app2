@@ -44,7 +44,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   const bubble = (m) => {
     if (m.sender === 'system') return `<div class="chat-sys">${linkify(m.body)}</div>`;
     const mine = m.sender === 'user';
-    return `<div class="chat-msg ${mine ? 'mine' : 'theirs'} ${m.sender === 'staff' ? 'staff' : ''}">${mine ? '' : `<div class="chat-from">${esc(m.avatar || '💬')} ${esc(m.name || '')}${m.title ? ` <span>${esc(m.title)}</span>` : ''}</div>`}<div class="chat-body">${linkify(m.body)}</div><div class="chat-at">${esc(timeAgo(m.at))}</div></div>`;
+    return `<div class="chat-msg ${mine ? 'mine' : 'theirs'} ${m.sender === 'staff' ? 'staff' : ''}">${mine ? '' : `<div class="chat-from">${esc(m.avatar || '💬')} ${esc(m.name || '')}${m.title ? ` <span>${esc(m.title)}</span>` : ''}</div>`}<div class="chat-body" data-no-tr>${linkify(m.body)}</div><div class="chat-at">${esc(timeAgo(m.at))}</div></div>`;
   };
   function draw(t) {
     const last = t.messages.at(-1);

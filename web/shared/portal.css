@@ -8,11 +8,11 @@
 .sidebar a.nav:hover { background: rgba(255,255,255,.06); color: #fff; }
 .sidebar a.nav.active { background: var(--orange); color: var(--on-orange); box-shadow: 0 6px 18px color-mix(in srgb, var(--orange) 35%, transparent); }
 .sidebar a.nav .i { width: 22px; text-align: center; font-size: 1.05rem; flex-shrink: 0; }
-.sidebar a.nav .cnt { margin-right: auto; background: var(--orange); color: var(--on-orange); border-radius: 99px; font-size: .7rem; padding: 0 .45rem; min-width: 20px; text-align: center; font-weight: 800; line-height: 1.6; }
+.sidebar a.nav .cnt { margin-inline-start: auto; background: var(--orange); color: var(--on-orange); border-radius: 99px; font-size: .7rem; padding: 0 .45rem; min-width: 20px; text-align: center; font-weight: 800; line-height: 1.6; }
 .sidebar a.nav.active .cnt { background: var(--surface); color: var(--orange); }
 .sidebar a.nav.locked { opacity: .35; pointer-events: none; }
 .shell.collapsed .sidebar .lbl, .shell.collapsed .sidebar .grp, .shell.collapsed .sidebar .brand span:last-child, .shell.collapsed .sidebar .me-box { display: none; }
-.shell.collapsed .sidebar a.nav { justify-content: center; } .shell.collapsed .sidebar a.nav .cnt { position: absolute; top: 2px; left: 4px; }
+.shell.collapsed .sidebar a.nav { justify-content: center; } .shell.collapsed .sidebar a.nav .cnt { position: absolute; top: 2px; inset-inline-end: 4px; }
 .me-box { margin-top: auto; background: rgba(255,255,255,.05); border-radius: 14px; padding: .75rem; font-size: .82rem; }
 .main { min-width: 0; background: var(--canvas-2); }
 .topbar { position: sticky; top: 0; z-index: 60; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gray-100); padding: calc(.7rem + var(--safe-top)) 1.25rem .7rem; display: flex; align-items: center; gap: .75rem; min-height: calc(64px + var(--safe-top)); }
@@ -37,9 +37,9 @@
 .viewer { width: 100%; height: 70vh; border: 0; border-radius: 12px; background: var(--gray-50); }
 .kanban { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .kanban .colh { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; font-weight: 800; }
-.ocard { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem; margin-bottom: .75rem; border-right: 4px solid var(--gray-200); }
-.ocard.new { border-right-color: var(--orange); animation: flash 1.2s ease 3; }
-.ocard.prep { border-right-color: var(--black); } .ocard.ready { border-right-color: var(--green); }
+.ocard { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem; margin-bottom: .75rem; border-inline-start: 4px solid var(--gray-200); }
+.ocard.new { border-inline-start-color: var(--orange); animation: flash 1.2s ease 3; }
+.ocard.prep { border-inline-start-color: var(--black); } .ocard.ready { border-inline-start-color: var(--green); }
 @keyframes flash { 50% { box-shadow: 0 0 0 4px var(--orange-100); } }
 .ocard .items { margin: .5rem 0; padding: .5rem 0; border-top: 1px dashed var(--gray-200); border-bottom: 1px dashed var(--gray-200); font-size: .88rem; }
 .matrix { width: 100%; border-collapse: collapse; }
@@ -50,7 +50,7 @@
 .mobile-only { display: none; }
 @media (max-width: 1000px) {
   .shell, .shell.collapsed { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; right: 0; top: 0; width: 270px; transform: translateX(110%); transition: transform .25s; box-shadow: var(--shadow-lg); }
+  .sidebar { position: fixed; inset-inline-start: 0; top: 0; width: 270px; transform: translateX(110%); transition: transform .25s; box-shadow: var(--shadow-lg); }
   .shell.open .sidebar { transform: none; }
   .shell.open::after { content: ''; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 65; }
   .shell.collapsed .sidebar .lbl, .shell.collapsed .sidebar .grp, .shell.collapsed .sidebar .me-box { display: revert; }
@@ -74,8 +74,8 @@
 .adprev > * { position: relative; z-index: 1; }
 .adprev h3 { color: #fff; font-size: 1.2rem; max-width: 75%; } .adprev p { font-size: .82rem; opacity: .95; max-width: 65%; margin-top: .25rem; }
 .adprev .cta { align-self: flex-start; background: #fff; color: #141414; font-weight: 800; font-size: .78rem; padding: .3rem .7rem; border-radius: 999px; }
-.adprev .chip { position: absolute; top: .6rem; left: .7rem; font-size: .66rem; font-weight: 800; background: rgba(0,0,0,.35); padding: .1rem .5rem; border-radius: 999px; z-index: 2; }
-.adprev .art { position: absolute; left: 1rem; bottom: .6rem; font-size: 3.4rem; z-index: 1; }
+.adprev .chip { position: absolute; top: .6rem; inset-inline-end: .7rem; font-size: .66rem; font-weight: 800; background: rgba(0,0,0,.35); padding: .1rem .5rem; border-radius: 999px; z-index: 2; }
+.adprev .art { position: absolute; inset-inline-end: 1rem; bottom: .6rem; font-size: 3.4rem; z-index: 1; }
 .theme-dot { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--gray-200); cursor: pointer; }
 .theme-dot.on { box-shadow: 0 0 0 3px var(--orange); }
 .slot-btn { border: 1px solid var(--orange); background: var(--orange-50); color: var(--heading); border-radius: 10px; padding: .35rem .5rem; cursor: pointer; font-weight: 800; font-size: .8rem; display: flex; flex-direction: column; align-items: center; gap: .1rem; width: 100%; }
@@ -118,7 +118,7 @@ html[data-theme="dark"] .sidebar { background: #0B0A0D; }
 .topbar h1 { font-size: 1.3rem; font-weight: 700; }
 .tabs { border-bottom-color: color-mix(in srgb, var(--gold) 30%, var(--gray-100)); }
 .tabs .active { border-bottom-color: var(--gold); }
-.ocard.new { border-right-color: var(--orange); } .ocard.prep { border-right-color: var(--gold); }
+.ocard.new { border-inline-start-color: var(--orange); } .ocard.prep { border-inline-start-color: var(--gold); }
 .table th { background: var(--surface-2); color: var(--gold-text); }
 .table-wrap, .card, .stat, .filters { border: 1px solid color-mix(in srgb, var(--gold) 10%, transparent); }
 /* compact scale */

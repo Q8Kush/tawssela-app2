@@ -2,7 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
-import { themeButton } from '/shared/prefs.js';
+import { prefButtons } from '/shared/prefs.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 import { createAiOffice } from './ai-office.js';
 import { pageFin } from './fin.js';
@@ -47,7 +47,7 @@ function shell(active, title, actions = '') {
         <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
     <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
-      <h1 class="grow">${title}</h1>${actions}${raw(themeButton())}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
+      <h1 class="grow">${title}</h1>${actions}${raw(prefButtons())}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
   bindActions(root, {
     logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; location.hash = '#/login'; },
     pw: () => (st.me.role === 'super_admin' ? router.go('#/security') : changePasswordDialog(api)),
@@ -524,7 +524,7 @@ const ACC_AR = { STORE_RECEIVABLE: 'مستحقات على المتاجر', MERCH
   ADJUSTMENTS: 'التعديلات', PLATFORM_BANK: 'حساب زول فود البنكي', PLATFORM_CASH: 'صندوق زول فود النقدي', PLATFORM_REVENUE: 'إيراد المنصة (قديم)' };
 const PMETHOD_AR = { cash_office: 'نقداً بالمكتب', bank_transfer: 'تحويل بنكي / بنكك' };
 const PSTATUS = { pending_verification: html`<span class="badge amber">بانتظار التحقق</span>`, verified: html`<span class="badge green">✓ تم التحقق</span>`, rejected: html`<span class="badge red">مرفوضة</span>` };
-const khDay = (iso) => new Date(iso).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Khartoum', day: 'numeric', month: 'long' });
+const khDay = (iso) => new Date(iso).toLocaleDateString((document.documentElement.lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn'), { timeZone: 'Africa/Khartoum', day: 'numeric', month: 'long' });
 const periodText = (s) => `${khDay(s.period_start)} ← ${khDay(new Date(new Date(s.period_end).getTime() - 1000).toISOString())}`;
 
 async function pageFinanceSummary({ query }) {
@@ -823,7 +823,7 @@ async function pageChatThread({ params }) {
       <p class="tiny muted" style="margin-top:.3rem">${k.remedyMode === 'remedy' ? '«العميل على حق»: المتجر يختار التعويض (إرجاع المبلغ فقط إن لم يصل الطلب أو وصل تالفاً، أو بديل/الناقص)، وبعد تأكيد العميل يحصل تلقائياً على كوبون 10٪ هدية من زول فود.' : `«${k.complainant.roleAr} على حق»: تُسجَّل مخالفة على ${k.respondent.roleAr} (إنذار عند الثانية خلال 30 يوماً، واقتراح إيقاف عند الثالثة)${k.complainant.role === 'customer' ? '، ويحصل العميل على كوبون 10٪ هدية' : ''}.`}</p>` : ''}
   </div>`;
   const bubble = (m) => m.sender === 'system' ? html`<div class="chat-sys">${m.body}</div>`
-    : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
+    : html`<div class="chat-msg ${m.sender === 'user' ? 'theirs' : 'mine'} ${m.sender === 'staff' ? 'staff' : ''}" style="${m.sender === 'staff' ? '' : m.sender === 'ai' ? 'background:var(--black);color:#fff' : ''}"><div class="chat-from" style="${m.sender === 'ai' ? 'color:#fff' : ''}">${m.sender === 'user' ? '👤 ' : `${m.avatar || ''} `}${m.sender === 'user' ? '' : m.name}${m.sender === 'ai' ? ' (موظف إلكتروني)' : ''}</div><div class="chat-body" data-no-tr style="white-space:pre-wrap">${m.body}</div><div class="chat-at">${fmtDateTime(m.at)}</div></div>`;
   const draw = (t) => {
     const key = `${t.messages.length}:${t.stage}:${t.messages.at(-1)?.id}:${JSON.stringify(cases.map((k) => [k.status, k.log.length, k.joint]))}`;
     if (key === lastKey) return;
@@ -1383,7 +1383,7 @@ async function pageBackups() {
 
 async function pageAccount() {
   const c = shell('account', 'حسابي والإشعارات');
-  mount(c, html`<div class="card" style="max-width:640px"><h3>${st.me.name}</h3><p class="small muted num" dir="ltr" style="text-align:right">${st.me.isOwner ? st.me.email : st.me.phone}</p><hr>
+  mount(c, html`<div class="card" style="max-width:640px"><h3>${st.me.name}</h3><p class="small muted num" dir="ltr" style="text-align:end">${st.me.isOwner ? st.me.email : st.me.phone}</p><hr>
     ${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك تنبيهات الاعتمادات الجديدة والطلبات المتأخرة على الجوال حتى لو كانت اللوحة مغلقة.</p><hr>
     ${st.me.isOwner ? html`<a class="btn btn-outline" href="#/security">🔐 الأمان وكلمة المرور والجلسات</a>` : html`<button class="btn btn-outline" data-act="pw2">🔑 تغيير كلمة المرور</button>`}</div>`);
   wirePushToggle(c, api, 'admin');
@@ -1615,7 +1615,7 @@ async function pageSecurity() {
       <div class="stat"><span class="k">تشفير كلمات المرور</span><span class="v" style="font-size:1rem">${cfg.passwordAlgorithm === 'argon2id' ? html`<span class="badge green">Argon2id</span>` : html`<span class="badge">scrypt</span>`}</span></div>
       <div class="stat"><span class="k">انتهاء الجلسة</span><span class="v" style="font-size:.95rem">${cfg.idleMin} د خمول · ${cfg.absoluteHours} س حد أقصى</span></div></div>
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
-      <div class="card"><h4>حساب المالك</h4><p class="small muted" dir="ltr" style="text-align:right">${d.email}</p><hr>
+      <div class="card"><h4>حساب المالك</h4><p class="small muted" dir="ltr" style="text-align:end">${d.email}</p><hr>
         <p class="small">التحقق بخطوتين: <span class="badge green">مفعّل دائماً</span></p>
         <p class="small" style="margin:.4rem 0">رموز الاسترداد المتبقية: <b class="num ${d.recoveryCodesLeft <= 3 ? 'red' : ''}">${d.recoveryCodesLeft}</b> من 10</p>
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="pw">🔑 تغيير كلمة المرور</button><button class="btn btn-outline btn-sm" data-act="codes">🔁 رموز استرداد جديدة</button></div></div>

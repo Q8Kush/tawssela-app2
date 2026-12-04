@@ -3,7 +3,7 @@ import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
-import { themeButton } from '/shared/prefs.js';
+import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -33,7 +33,7 @@ function shell(active, content, title) {
     <div class="main">
       <div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><h1 class="grow">${title}</h1>
         ${s.approval_status === 'approved' ? html`<div class="seg" role="group" aria-label="حالة المتجر">${[['open', '🟢 مفتوح'], ['busy', '🟠 مزدحم'], ['closed', '🔴 مغلق']].map(([k, t]) => html`<button class="${s.op_status === k ? 'active' : ''}" data-act="opstatus" data-v="${k}">${t}</button>`)}</div>` : approvalBadge(s.approval_status)}
-        ${raw(themeButton())}
+        ${raw(prefButtons())}
         <button class="icon-btn" data-act="sound" title="التنبيه الصوتي" aria-label="التنبيه الصوتي">${st.soundOn ? '🔔' : '🔕'}</button>
       </div>
       <div id="dues-banner"></div>

@@ -3,7 +3,7 @@ import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
   bindActions, raw, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
-import { themeButton } from '/shared/prefs.js';
+import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -21,7 +21,7 @@ function header(title, sub = '') {
   top.classList.remove('hidden');
   const p = st.me?.profile;
   mount(top, html`<div class="row between"><div><h2>${title}</h2>${sub ? html`<div class="tiny" style="opacity:.7">${sub}</div>` : ''}</div>
-    <div class="row">${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}${raw(themeButton())}</div></div>`);
+    <div class="row">${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}${raw(prefButtons())}</div></div>`);
 }
 async function refreshMe() { st.me = await api.get('/api/courier/me'); return st.me; }
 

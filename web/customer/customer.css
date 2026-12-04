@@ -26,7 +26,7 @@
 .slide > * { position: relative; z-index: 1; }
 .slide h2 { color: #fff; font-size: 1.35rem; max-width: 72%; text-shadow: 0 2px 8px rgba(0,0,0,.18); }
 .slide p { font-size: .86rem; opacity: .95; max-width: 60%; margin-top: .3rem; }
-.slide .art { position: absolute; left: .6rem; bottom: .2rem; font-size: 3rem; letter-spacing: -.6rem; z-index: 1; filter: drop-shadow(0 8px 12px rgba(0,0,0,.25)); animation: float 4s ease-in-out infinite; }
+.slide .art { position: absolute; inset-inline-end: .6rem; bottom: .2rem; font-size: 3rem; letter-spacing: -.6rem; z-index: 1; filter: drop-shadow(0 8px 12px rgba(0,0,0,.25)); animation: float 4s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-6px) rotate(-3deg); } }
 .slide .cta { align-self: flex-start; background: #fff; color: #141414; font-weight: 800; font-size: .8rem; padding: .3rem .8rem; border-radius: 99px; }
 .dots { display: flex; justify-content: center; gap: 5px; margin-top: .55rem; }
@@ -45,15 +45,15 @@
 .hscroll .scard { flex: 0 0 236px; scroll-snap-align: start; }
 .scard .cover { height: 124px; border-radius: 16px; }
 .scard .cover .emoji { font-size: 3rem; }
-.scard .logo { position: absolute; top: 92px; right: 10px; width: 48px; height: 48px; border-radius: 14px; border: 3px solid #fff; box-shadow: var(--shadow); background: var(--surface); }
+.scard .logo { position: absolute; top: 92px; inset-inline-start: 10px; width: 48px; height: 48px; border-radius: 14px; border: 3px solid #fff; box-shadow: var(--shadow); background: var(--surface); }
 .scard .logo .emoji { font-size: 1.5rem; }
 .scard .body { padding: .6rem .15rem 0; }
 .scard .body.with-logo { padding-top: 1.25rem; }
 .scard .meta { display: flex; flex-wrap: wrap; gap: .25rem .6rem; font-size: .76rem; color: var(--gray-500); font-weight: 600; margin-top: .15rem; }
-.scard .promo { position: absolute; top: 10px; right: 10px; }
-.scard .adtag { position: absolute; top: 10px; left: 10px; background: rgba(15,15,17,.72); color: #fff; border: 0; backdrop-filter: blur(4px); }
+.scard .promo { position: absolute; top: 10px; inset-inline-start: 10px; }
+.scard .adtag { position: absolute; top: 10px; inset-inline-end: 10px; background: rgba(15,15,17,.72); color: #fff; border: 0; backdrop-filter: blur(4px); }
 .scard .adtag.gold { background: linear-gradient(135deg, #f59f00, #e8590c); }
-.slide .ad-chip { position: absolute; top: .7rem; left: .8rem; z-index: 2; font-size: .68rem; font-weight: 800; background: rgba(0,0,0,.35); color: #fff; padding: .12rem .5rem; border-radius: 999px; }
+.slide .ad-chip { position: absolute; top: .7rem; inset-inline-end: .8rem; z-index: 2; font-size: .68rem; font-weight: 800; background: rgba(0,0,0,.35); color: #fff; padding: .12rem .5rem; border-radius: 999px; }
 .section.sponsored .section-head h3 { background: linear-gradient(90deg, #e8590c, #f59f00); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .scard .closed { position: absolute; inset: 0; height: 124px; background: rgba(15,15,17,.62); border-radius: 16px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: .9rem; text-align: center; padding: .5rem; }
 .slist { display: flex; flex-direction: column; gap: 1.1rem; }
@@ -63,12 +63,12 @@
 /* Store page */
 .st-cover { height: 190px; margin: 0 -1rem; position: relative; }
 .st-cover .media { height: 100%; } .st-cover .emoji { font-size: 4.5rem; }
-.st-back { position: absolute; top: .8rem; right: .8rem; z-index: 2; background: var(--surface); }
+.st-back { position: absolute; top: .8rem; inset-inline-start: .8rem; z-index: 2; background: var(--surface); }
 .st-head { margin-top: -2.2rem; position: relative; z-index: 2; }
 .st-head .logo { width: 64px; height: 64px; border-radius: 18px; border: 4px solid #fff; box-shadow: var(--shadow); background: var(--surface); }
 .st-head .logo .emoji { font-size: 2rem; }
 .metrics { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; border: 1px solid var(--gray-100); border-radius: 14px; padding: .55rem 0; margin-top: .75rem; }
-.metrics > div + div { border-right: 1px solid var(--gray-100); }
+.metrics > div + div { border-inline-start: 1px solid var(--gray-100); }
 .metrics b { display: block; font-size: .92rem; } .metrics span { font-size: .7rem; color: var(--gray-500); font-weight: 700; }
 .cat-tabs { position: sticky; top: var(--top-h, 66px); z-index: 40; background: var(--surface); margin: 0 -1rem; padding: .55rem 1rem; border-bottom: 1px solid var(--gray-100); }
 .prod-row { display: flex; gap: .8rem; padding: .9rem 0; border-bottom: 1px solid var(--gray-100); cursor: pointer; }
@@ -78,11 +78,11 @@
 @media (max-width: 480px) { .prod-grid { grid-template-columns: repeat(2, 1fr); } }
 .pcard { border: 1px solid var(--gray-100); border-radius: 16px; padding: .5rem; display: flex; flex-direction: column; gap: .3rem; position: relative; }
 .pcard .media { height: 100px; border-radius: 12px; } .pcard.oos { opacity: .55; }
-.pcard .act { position: absolute; top: 76px; left: 12px; }
+.pcard .act { position: absolute; top: 76px; inset-inline-end: 12px; }
 .opt { display: flex; align-items: center; gap: .6rem; padding: .7rem 0; border-bottom: 1px solid var(--gray-100); cursor: pointer; }
 .opt input { width: 20px; height: 20px; accent-color: var(--orange); }
 .track-hero { background: var(--black); color: #fff; border-radius: 20px; padding: 1.1rem; margin-top: .6rem; position: relative; overflow: hidden; }
-.track-hero::after { content: '🛵'; position: absolute; left: 1rem; bottom: .3rem; font-size: 3.4rem; opacity: .9; animation: float 3s infinite; }
+.track-hero::after { content: '🛵'; position: absolute; inset-inline-end: 1rem; bottom: .3rem; font-size: 3.4rem; opacity: .9; animation: float 3s infinite; }
 .track-hero h2 { color: #fff; }
 .rate-stars { display: flex; gap: .3rem; direction: ltr; justify-content: flex-end; }
 .rate-stars button { background: none; border: 0; font-size: 2rem; color: var(--gray-200); cursor: pointer; padding: 0; }

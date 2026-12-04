@@ -64,7 +64,7 @@ export async function forgotPasswordDialog(supportPhone, who = 'الدعم ال�
     title: 'نسيت كلمة المرور؟',
     body: html`<div class="row" style="gap:.6rem;align-items:flex-start;margin-bottom:.7rem"><span style="font-size:1.8rem">🎧</span>
         <p style="margin:0">سارة من خدمة العملاء حتساعدك ترجع حسابك عن طريق واتساب، بنفس الرقم اللي سجلت بيه.</p></div>
-      <ol style="padding-right:1.2rem;line-height:1.9;margin:0 0 .6rem">
+      <ol style="padding-inline-start:1.2rem;line-height:1.9;margin:0 0 .6rem">
         <li>اضغط «استرجاع عبر واتساب» تحت.</li>
         <li>أرسل الرسالة الجاهزة من <b>رقمك المسجّل</b> في زول فود.</li>
         <li>بيوصلك رابط، افتحه واكتب كلمة مرور جديدة.</li>

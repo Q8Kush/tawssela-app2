@@ -16,13 +16,15 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function mount(el, tpl) { el.innerHTML = String(tpl); return el; }
 
 // ---------- Formatting ----------
-export const CURRENCY = 'ج.س';
+const EN = document.documentElement.getAttribute('lang') === 'en';
+export const LOCALE = EN ? 'en-GB' : 'ar-SD-u-nu-latn';
+export const CURRENCY = EN ? 'SDG' : 'ج.س';
 export const money = (n) => html`<span class="num">${Number(n || 0).toLocaleString('en-US')}</span> ${CURRENCY}`;
 export const moneyText = (n) => `${Number(n || 0).toLocaleString('en-US')} ${CURRENCY}`;
 const toDate = (s) => (s instanceof Date ? s : new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z'));
-const dtf = new Intl.DateTimeFormat('ar-SD-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Khartoum' });
-const df = new Intl.DateTimeFormat('ar-SD-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Africa/Khartoum' });
-const tf = new Intl.DateTimeFormat('ar-SD-u-nu-latn', { timeStyle: 'short', timeZone: 'Africa/Khartoum' });
+const dtf = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Khartoum' });
+const df = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', timeZone: 'Africa/Khartoum' });
+const tf = new Intl.DateTimeFormat(LOCALE, { timeStyle: 'short', timeZone: 'Africa/Khartoum' });
 export const fmtDateTime = (s) => (s ? dtf.format(toDate(s)) : '—');
 export const fmtDay = (s) => (s ? df.format(toDate(s)) : '—');
 export const fmtTime = (s) => (s ? tf.format(toDate(s)) : '—');

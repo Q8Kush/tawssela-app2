@@ -3,7 +3,7 @@
 // seconds (no full re-render, so animations stay smooth). Everything shown is real task data — nothing is simulated.
 import { html, mount, timeAgo } from '/shared/ui.js';
 
-const clockFmt = new Intl.DateTimeFormat('ar-SD-u-nu-latn', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Africa/Khartoum' });
+const clockFmt = new Intl.DateTimeFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'ar-SD-u-nu-latn', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Africa/Khartoum' });
 const hourKhartoum = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Africa/Khartoum' }).format(new Date()));
 const STATE_ICON = { working: '⌨️', waiting: '⏳', under_review: '🔍', suspended: '💤', error: '⚠️', active: '✅', offline: '🌙' };
 

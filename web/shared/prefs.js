@@ -1,4 +1,6 @@
-// Light / dark mode toggle (☀️ / 🌙), shared by every app. The choice is remembered on this device.
+// Light / dark mode toggle (☀️ / 🌙) and the language switch (🌎 عربي / English), shared by every app.
+// Both choices are remembered on this device.
+import { isEn } from './i18n.js';
 const KEY = 'tw_theme';
 const BRAND = { customer: '#881337', courier: '#7A5C0E', merchant: '#065F46', admin: '#0A0A0A' };
 export const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
@@ -25,7 +27,15 @@ export function themeButton(extra = '') {
   const label = isDark() ? 'الوضع النهاري' : 'الوضع الليلي';
   return `<button type="button" class="icon-btn pref-btn ${extra}" data-pref="theme" aria-label="${label}" title="${label}">${isDark() ? '☀️' : '🌙'}</button>`;
 }
+/** The 🌎 button: switches between Arabic and English (reloads so every screen re-renders in the new language). */
+export function langButton(extra = '') {
+  const label = isEn ? 'العربية' : 'English';
+  return `<button type="button" class="icon-btn pref-btn lang-btn ${extra}" data-pref="lang" data-no-tr aria-label="${label}" title="${label}">🌎</button>`;
+}
+export const prefButtons = (extra = '') => langButton(extra) + themeButton(extra);
 document.addEventListener('click', (e) => {
+  const lb = e.target.closest?.('[data-pref="lang"]');
+  if (lb) { e.preventDefault(); try { localStorage.setItem('tw_lang', isEn ? 'ar' : 'en'); } catch { /* ignore */ } location.reload(); return; }
   const b = e.target.closest?.('[data-pref="theme"]');
   if (!b) return;
   e.preventDefault();

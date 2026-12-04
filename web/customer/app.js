@@ -2,7 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
-import { themeButton } from '/shared/prefs.js';
+import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -57,7 +57,7 @@ function renderCartBar() {
   const el = $('#cartbar');
   const hide = ['/cart', '/checkout', '/login', '/register'].some((p) => location.hash.startsWith('#' + p)) || location.hash.startsWith('#/order/');
   if (!cart.count() || hide) { el.innerHTML = ''; return; }
-  mount(el, html`<button class="cart-bar" data-href="#/cart"><span class="count num">${cart.count()}</span><span class="grow" style="text-align:right">عرض السلة<br><span class="tiny" style="opacity:.85;font-weight:600">${cart.data.storeName}</span></span><span>${money(cart.total())}</span></button>`);
+  mount(el, html`<button class="cart-bar" data-href="#/cart"><span class="count num">${cart.count()}</span><span class="grow" style="text-align:start">عرض السلة<br><span class="tiny" style="opacity:.85;font-weight:600">${cart.data.storeName}</span></span><span>${money(cart.total())}</span></button>`);
 }
 
 // ---------------- Helpers ----------------
@@ -108,11 +108,11 @@ function renderTop({ search = true, title = null, back = null } = {}) {
   top.classList.remove('hidden');
   const a = currentAddress();
   mount(top, html`
-    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div>${raw(themeButton())}</div>` : html`
+    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div>${raw(prefButtons())}</div>` : html`
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">
-        ${raw(themeButton())}
+        ${raw(prefButtons())}
         ${canOfferInstall() ? html`<button class="install-btn" data-act="install" aria-label="تحميل التطبيق">📲 <span>تحميل التطبيق</span></button>` : ''}
         ${api.token ? html`<a class="icon-btn" href="#/notifications" aria-label="الإشعارات">🔔<span class="dot hidden" id="notif-dot"></span></a>` : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
         <a class="icon-btn" href="#/cart" aria-label="السلة">🛒${cart.count() ? html`<span class="dot num">${cart.count()}</span>` : ''}</a>
@@ -301,7 +301,7 @@ async function pageStore({ params, query }) {
     }
     return html`<div class="prod-row ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}" data-act="${p.in_stock && s.open ? 'open' : 'na'}" data-id="${p.id}">
       <div class="grow"><h4>${p.name}</h4><p class="small muted" style="margin:.2rem 0 .35rem">${p.description}</p><div>${price}</div><div class="row wrap" style="margin-top:.3rem">${flags}</div></div>
-      <div style="position:relative">${media(p.image, { emoji: s.vertical === 'pharmacy' ? '💊' : '🍽️' })}<div style="position:absolute;bottom:-8px;left:-4px" data-slot="${p.id}">${actionFor(p)}</div></div></div>`;
+      <div style="position:relative">${media(p.image, { emoji: s.vertical === 'pharmacy' ? '💊' : '🍽️' })}<div style="position:absolute;bottom:-8px;inset-inline-end:-4px" data-slot="${p.id}">${actionFor(p)}</div></div></div>`;
   };
 
   mount(view, html`

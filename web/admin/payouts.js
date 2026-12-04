@@ -4,7 +4,7 @@ import { html, mount, money, toast, busy, confirmDialog, fmtDateTime, modal } fr
 
 const METHOD_AR = { bankak: 'بنكك', fawry: 'فوري', ocash: 'أوكاش', other: 'حساب بنكي' };
 const nf = new Intl.NumberFormat('en-US');
-const khTime = (iso) => new Date(iso).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Khartoum', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+const khTime = (iso) => new Date(iso).toLocaleString((document.documentElement.lang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn'), { timeZone: 'Africa/Khartoum', weekday: 'long', hour: '2-digit', minute: '2-digit' });
 const wa = (phone) => `https://wa.me/${String(phone || '').replace(/^0/, '249').replace(/\D/g, '')}`;
 async function copy(text, what) {
   try { await navigator.clipboard.writeText(String(text)); toast(`تم نسخ ${what}`, 'success'); } catch { toast(String(text)); }
