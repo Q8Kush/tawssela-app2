@@ -127,3 +127,14 @@ html[data-theme="dark"] .sidebar { background: #0B0A0D; }
 .topbar { min-height: calc(56px + var(--safe-top)); padding-top: calc(.55rem + var(--safe-top)); padding-bottom: .55rem; }
 .topbar h1 { font-size: 1.15rem; }
 .content { padding: 1rem; }
+
+/* Payment discipline: red points + overdue banner */
+.rdots { display: inline-flex; gap: 5px; align-items: center; direction: ltr; }
+.rdots i, i.rdot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--red); background: transparent; flex-shrink: 0; }
+.rdots i.on, i.rdot.on { background: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 18%, transparent); }
+.dues-banner { display: flex; align-items: center; gap: .7rem; margin: .8rem 1rem 0; padding: .6rem .85rem; border-radius: 14px; font-weight: 700; font-size: .9rem; text-decoration: none; background: var(--amber-50); color: var(--amber); border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); }
+.dues-banner.warn { background: var(--red-50); color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, transparent); animation: duesPulse 2s ease-in-out infinite; }
+.dues-banner.held, .dues-banner.fine, .dues-banner.banned { background: var(--red); color: #fff; border-color: var(--red); }
+.dues-banner.held .rdots i, .dues-banner.fine .rdots i, .dues-banner.banned .rdots i { border-color: #fff; } .dues-banner.held .rdots i.on, .dues-banner.fine .rdots i.on, .dues-banner.banned .rdots i.on { background: #fff; }
+@keyframes duesPulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 14%, transparent); } }
+.disc-card h3 { font-size: 1rem; }

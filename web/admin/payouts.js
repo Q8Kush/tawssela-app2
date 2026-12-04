@@ -61,11 +61,23 @@ export async function pagePayouts(_ctx, D) {
         : html`<p class="small muted">لا توجد أرباح مستحقة للصرف ✅</p>`}
     </section>
 
-    <section class="fin-sec"><h3>③ متاجر لم تحوّل بعد</h3><p class="tiny muted">يصلها تذكير تلقائي بعد ${cfg.remindAfterHours} ساعة${cfg.holdAfterHours ? ` ويتوقف استقبال طلباتها بعد ${cfg.holdAfterHours} ساعة` : ''}.</p>
+    <section class="fin-sec"><h3>③ متاجر لم تحوّل بعد</h3><p class="tiny muted">تنبيه بصوت كل ${cfg.nagMinutes} دقيقة · تحذير + نقطة حمراء بعد ${cfg.remindAfterHours} ساعة${cfg.holdAfterHours ? ` · إيقاف مؤقت بعد ${cfg.holdAfterHours} ساعة (+ نقطة عن كل يوم)` : ''} · غرامة عند ${cfg.fineAt} نقاط · إيقاف نهائي فوق ${cfg.banOver} نقطة.</p>
       ${d.overdue.length ? html`<div class="pay-list">${d.overdue.map((o) => html`<div class="card pay-row">
-        <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
+        <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} ${o.points ? html`<span class="badge red" title="النقاط الحالية / مجموع السجل">🔴 ${o.points} · ${o.pointsTotal}</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
         <b class="pay-amt">${money(o.amount)}</b><a class="btn btn-outline btn-sm" href="${wa(o.phone)}" target="_blank" rel="noopener">💬 واتساب</a></div>`)}</div>`
         : html`<p class="small muted">كل المتاجر حوّلت ما عليها ✅</p>`}
+    </section>
+
+    <section class="fin-sec"><h3>④ غرامات التأخير والمتاجر الموقوفة</h3>
+      ${d.fines.length ? html`<div class="pay-list">${d.fines.map((f) => html`<div class="card pay-row">
+        <div class="grow"><b>${f.store}</b> <span class="badge red">غرامة ${f.points} نقاط</span><div class="small">رقم العملية: <b class="num">${f.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${f.reference}" data-what="رقم العملية">📋</button></div></div>
+        <b class="pay-amt">${money(f.amount)}</b>
+        ${settle ? html`<div class="row" style="gap:.35rem"><button class="btn btn-success btn-sm" data-fine-ok="${f.id}">✓ وصل</button><button class="btn btn-outline btn-sm" data-fine-no="${f.id}">✕ لم يصل</button></div>` : ''}</div>`)}</div>` : ''}
+      ${d.stopped.length ? html`<div class="pay-list" style="margin-top:.5rem">${d.stopped.map((x) => html`<div class="card pay-row">
+        <div class="grow"><b>${x.name}</b> ${x.banned_at ? html`<span class="badge red">🚫 موقوف نهائياً</span>` : html`<span class="badge red">⛔ متوقف حتى دفع الغرامة</span>`}
+          <div class="tiny muted">النقاط الحالية ${x.red_points} · مجموع السجل ${x.red_points_total}${x.fine_status ? ` · الغرامة: ${{ awaiting_amount: 'بانتظار تحديد المبلغ', due: 'مستحقة', submitted: 'بانتظار التأكيد', paid: 'مدفوعة', waived: 'معفاة' }[x.fine_status] || ''}` : ''}${x.fine_amount ? ` (${nf.format(x.fine_amount)} ج.س)` : ''}</div></div>
+        <a class="btn btn-outline btn-sm" href="#/merchants?open=${x.id}">فتح ملف المتجر</a></div>`)}</div>`
+        : !d.fines.length ? html`<p class="small muted">لا توجد غرامات أو متاجر موقوفة ✅</p>` : ''}
     </section>`);
 
   const reload = () => router.run();
@@ -76,6 +88,10 @@ export async function pagePayouts(_ctx, D) {
     if (st) { e.preventDefault(); return statementDrawer(Number(st.dataset.st)); }
     const v = e.target.closest('[data-verify]');
     if (v) return busy(v, async () => { await api.post(`/api/admin/payments/${v.dataset.verify}/verify`, { approve: true }); toast('تمت المطابقة وسُجّل التحويل في الدفاتر', 'success'); reload(); });
+    const fo = e.target.closest('[data-fine-ok]');
+    if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب توصيلة؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
+    const fn = e.target.closest('[data-fine-no]');
+    if (fn) { const note = await confirmDialog({ title: 'لم يصل مبلغ الغرامة', message: 'سيصل السبب للمتجر.', confirmText: 'إرسال', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, note }); toast('تم إبلاغ المتجر'); reload(); }); }
     const rj = e.target.closest('[data-reject]');
     if (rj) {
       if (!(await confirmDialog({ title: 'التحويل لم يصل؟', message: 'سيُرفض هذا التحويل ويُطلب من المتجر التحقق وإعادة الإرسال. متابعة؟', confirmText: 'رفض التحويل', danger: true }))) return;
@@ -97,14 +113,18 @@ export async function pagePayouts(_ctx, D) {
       body: html`<form id="cf" class="stack">
         <div class="field"><label>دورة التسوية</label><select class="input" name="settlement_cycle"><option value="daily" ${cfg.cycle === 'daily' ? 'selected' : ''}>يومية (موصى بها)</option><option value="weekly" ${cfg.cycle === 'weekly' ? 'selected' : ''}>أسبوعية</option></select></div>
         <div class="field"><label>ساعة الإقفال (بتوقيت الخرطوم)</label><select class="input" name="daily_close_hour">${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${cfg.closeHour === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`)}</select></div>
-        <div class="field"><label>تذكير المتجر بعد (ساعات من الإقفال)</label><input class="input" type="number" min="0" max="72" name="store_pay_deadline_hours" value="${cfg.remindAfterHours}"></div>
+        <div class="field"><label>تحذير + نقطة حمراء بعد (ساعات من الإقفال)</label><input class="input" type="number" min="0" max="72" name="store_pay_deadline_hours" value="${cfg.remindAfterHours}"></div>
         <div class="field"><label>إيقاف استقبال الطلبات بعد (ساعات) — 0 = بدون إيقاف</label><input class="input" type="number" min="0" max="168" name="store_hold_after_hours" value="${cfg.holdAfterHours}"></div>
-        <p class="tiny muted">الإيقاف مؤقت ويُرفع تلقائياً بمجرد أن يُدخل المتجر رقم التحويل. العميل يرى «المتجر غير متاح مؤقتاً» فقط.</p></form>`,
+        <div class="field"><label>تكرار التنبيه الصوتي للمتجر (دقائق)</label><input class="input" type="number" min="5" max="240" name="dues_nag_minutes" value="${cfg.nagMinutes}"></div>
+        <div class="field"><label>غرامة وإيقاف عند (نقاط حمراء)</label><input class="input" type="number" min="1" max="50" name="red_points_fine_at" value="${cfg.fineAt}"></div>
+        <div class="field"><label>إيقاف نهائي إذا تجاوز السجل (نقطة)</label><input class="input" type="number" min="1" max="500" name="red_points_ban_over" value="${cfg.banOver}"></div>
+        <p class="tiny muted">الإيقاف المؤقت يُرفع تلقائياً بمجرد أن يُدخل المتجر رقم التحويل. العميل يرى «المتجر غير متاح مؤقتاً» فقط.</p></form>`,
       foot: html`<button class="btn btn-primary" id="sv">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
     });
     m.el.querySelector('#sv').addEventListener('click', (e) => busy(e.currentTarget, async () => {
       const f = m.el.querySelector('#cf');
-      await api.put('/api/admin/payouts/config', { settlement_cycle: f.settlement_cycle.value, daily_close_hour: Number(f.daily_close_hour.value), store_pay_deadline_hours: Number(f.store_pay_deadline_hours.value), store_hold_after_hours: Number(f.store_hold_after_hours.value) });
+      await api.put('/api/admin/payouts/config', { settlement_cycle: f.settlement_cycle.value, daily_close_hour: Number(f.daily_close_hour.value), store_pay_deadline_hours: Number(f.store_pay_deadline_hours.value), store_hold_after_hours: Number(f.store_hold_after_hours.value),
+        dues_nag_minutes: Number(f.dues_nag_minutes.value), red_points_fine_at: Number(f.red_points_fine_at.value), red_points_ban_over: Number(f.red_points_ban_over.value) });
       m.close(); toast('تم حفظ إعدادات الإقفال', 'success'); reload();
     }));
   });

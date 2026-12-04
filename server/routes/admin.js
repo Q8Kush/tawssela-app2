@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { courierPosition, settleCourier, storeBalance, courierEarnings, postAdjustment } from '../lib/ledger.js';
 import * as fin from '../lib/finance.js';
 import * as daily from '../lib/dailyclose.js';
+import * as disc from '../lib/discipline.js';
 import { config } from '../config.js';
 import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
@@ -160,7 +161,40 @@ export function registerAdmin(r) {
       payable: storeBalance(s.id),
       stats: q.get("SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders WHERE store_id = ?", s.id),
       regFee: feeShape(s),
+      discipline: disc.storeDiscipline(s.id),
     };
+  });
+  // Payment discipline: set the fine, confirm/reject its transfer, waive it (owner), reinstate a removed store (owner).
+  r.post('/api/admin/merchants/:id/fine', P('finance.settle'), ({ user, params, body }) => {
+    const s = storeOr404(params.id); assertCity(user, s.city_id);
+    const b = parse({ amount: v.int({ min: 1, max: 100_000_000 }), note: v.str({ max: 200, optional: true }) }, body);
+    const f = disc.setFineAmount(s.id, b.amount, user, b.note || '');
+    audit(user, 'store.fine_set', 'store', s.id, { fine: f.id, amount: b.amount });
+    return { fine: f, discipline: disc.storeDiscipline(s.id) };
+  });
+  r.post('/api/admin/fines/:id/decide', P('finance.settle'), ({ user, params, body }) => {
+    const f0 = q.get('SELECT store_id FROM store_fines WHERE id = ?', Number(params.id));
+    if (!f0) throw notFound('الغرامة غير موجودة');
+    assertCity(user, storeOr404(f0.store_id).city_id);
+    const b = parse({ ok: v.bool(), note: v.str({ max: 200, optional: true }) }, body);
+    const f = disc.decideFine(Number(params.id), b.ok, user, b.note || '');
+    audit(user, b.ok ? 'store.fine_paid' : 'store.fine_rejected', 'store', f.store_id, { fine: f.id, amount: f.amount });
+    return { fine: f, discipline: disc.storeDiscipline(f.store_id) };
+  });
+  r.post('/api/admin/merchants/:id/fine/waive', P('finance.settle'), ({ user, params, body }) => {
+    if (user.role !== 'super_admin') throw forbidden('الإعفاء من الغرامة للمدير العام فقط');
+    const s = storeOr404(params.id);
+    const b = parse({ note: v.str({ max: 200, optional: true }) }, body);
+    disc.waiveFine(s.id, user, b.note || '');
+    audit(user, 'store.fine_waived', 'store', s.id, {});
+    return { discipline: disc.storeDiscipline(s.id) };
+  });
+  r.post('/api/admin/merchants/:id/reinstate', P('merchants.approve'), ({ user, params }) => {
+    if (user.role !== 'super_admin') throw forbidden('إعادة تفعيل منشأة موقوفة نهائياً للمدير العام فقط');
+    const s = storeOr404(params.id);
+    const d = disc.reinstateStore(s.id, user);
+    audit(user, 'store.reinstated', 'store', s.id, {});
+    return { discipline: d };
   });
   // Registration fee decision for a store: confirm the transfer arrived in Tawseela's account, reject the receipt, or waive.
   r.post('/api/admin/merchants/:id/reg-fee', P('merchants.approve'), ({ user, params, body }) => {
@@ -843,7 +877,9 @@ export function registerAdmin(r) {
   });
   r.put('/api/admin/payouts/config', P('finance.settle'), requireFreshAuth, ({ user, body }) => {
     if (user.role !== 'super_admin') throw forbidden('إعدادات الإقفال للمدير العام فقط');
-    const b = parse({ settlement_cycle: v.oneOf(['daily', 'weekly']), daily_close_hour: v.int({ min: 0, max: 23 }), store_pay_deadline_hours: v.int({ min: 0, max: 72 }), store_hold_after_hours: v.int({ min: 0, max: 168 }) }, body);
+    const b = parse({ settlement_cycle: v.oneOf(['daily', 'weekly']), daily_close_hour: v.int({ min: 0, max: 23 }), store_pay_deadline_hours: v.int({ min: 0, max: 72 }), store_hold_after_hours: v.int({ min: 0, max: 168 }),
+      dues_nag_minutes: v.int({ min: 5, max: 240, optional: true }), red_points_fine_at: v.int({ min: 1, max: 50, optional: true }), red_points_ban_over: v.int({ min: 1, max: 500, optional: true }) }, body);
+    for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
     for (const [k, val] of Object.entries(b)) setSetting(k, val);
     audit(user, 'daily_close.config', 'settings', null, b);
     return daily.payoutBoard();

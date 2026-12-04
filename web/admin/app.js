@@ -260,6 +260,25 @@ function couponForm(k = null) {
   }));
 }
 
+const rdots = (n, max) => html`<span class="rdots" role="img" aria-label="${n} من ${max} نقاط حمراء">${Array.from({ length: max }, (_, i) => html`<i class="${i < n ? 'on' : ''}"></i>`)}</span>`;
+function disciplineSection(x) {
+  if (!x) return '';
+  const f = x.fine?.open ? x.fine : null;
+  const settle = can('finance.settle');
+  return html`<h3 style="margin:1rem 0 .6rem">🔴 الالتزام بالسداد</h3><div class="card">
+    <div class="row between wrap">${rdots(Math.min(x.points, x.fineAt), x.fineAt)}<span class="small">النقاط الحالية <b class="num">${x.points}</b>/${x.fineAt} · مجموع السجل <b class="num ${x.total > x.banOver - 4 ? 'red' : ''}">${x.total}</b>/${x.banOver}</span></div>
+    ${x.banned ? html`<div class="alert danger small" style="margin-top:.6rem">🚫 موقوف نهائياً منذ ${fmtDateTime(x.bannedAt)} — تجاوز ${x.banOver} نقطة.${isGM() ? html` <button class="btn btn-sm btn-outline" data-act="reinstate">↺ إعادة تفعيل بسجل جديد</button>` : ''}</div>` : ''}
+    ${f ? html`<div class="alert ${f.status === 'submitted' ? 'warn' : 'danger'} small" style="margin-top:.6rem">⛔ متوقف حتى دفع غرامة (${f.points} نقاط) — <b>${f.statusAr}</b>${f.amount ? html` · ${money(f.amount)}` : ''}${f.reference ? html` · رقم العملية <b class="num" dir="ltr">${f.reference}</b>` : ''}
+      <div class="row wrap" style="gap:.4rem;margin-top:.4rem">
+        ${settle && ['awaiting_amount', 'due'].includes(f.status) ? html`<button class="btn btn-sm btn-primary" data-act="setfine">${f.status === 'due' ? '✎ تعديل المبلغ' : '💳 تحديد مبلغ الغرامة'}</button>` : ''}
+        ${settle && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="fineok" data-fine="${f.id}">✓ وصل المبلغ</button><button class="btn btn-sm btn-danger" data-act="fineno" data-fine="${f.id}">✕ لم يصل</button>` : ''}
+        ${isGM() ? html`<button class="btn btn-sm btn-ghost" data-act="finewaive">🎁 إعفاء</button>` : ''}</div></div>` : ''}
+    ${x.history.length ? html`<details style="margin-top:.6rem"><summary class="small bold" style="cursor:pointer">سجل النقاط (${x.history.length})</summary><div class="col" style="gap:.3rem;margin-top:.4rem">
+      ${x.history.map((p) => html`<div class="row small" style="gap:.5rem"><i class="rdot ${p.cleared_at ? '' : 'on'}"></i><span class="grow">${p.kindAr}${p.statement_id ? html` · كشف <span class="num">#${p.statement_id}</span>` : ''}</span><span class="tiny muted">${fmtDateTime(p.created_at)}${p.cleared_at ? ' · صُفّرت' : ''}</span></div>`)}</div></details>` : html`<p class="tiny muted" style="margin-top:.5rem">لا توجد نقاط — ملتزم بالسداد.</p>`}
+    ${x.fines.length ? html`<details style="margin-top:.4rem"><summary class="small bold" style="cursor:pointer">الغرامات (${x.fines.length})</summary><div class="col" style="gap:.3rem;margin-top:.4rem">
+      ${x.fines.map((g) => html`<div class="row small" style="gap:.5rem"><span class="grow">#${g.id} · ${g.points} نقاط · ${g.amount ? money(g.amount) : '—'}</span><span class="badge">${g.statusAr}</span></div>`)}</div></details>` : ''}
+  </div>`;
+}
 async function merchantDrawer(id) {
   const dr = drawer({ title: 'ملف التاجر', body: html`<div class="center"><div class="spinner"></div></div>` });
   const render = async () => {
@@ -285,6 +304,7 @@ async function merchantDrawer(id) {
           ${canAct && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="feeok">✓ تأكيد وصول الرسوم</button><button class="btn btn-sm btn-danger" data-act="feeno">✕ رفض الإيصال</button>` : ''}
           ${isGM() && !f.cleared ? html`<button class="btn btn-sm btn-ghost" data-act="feewaive">🎁 إعفاء من الرسوم</button>` : ''}</div>
         ${f.status === 'submitted' ? html`<p class="tiny muted" style="margin-top:.4rem">طابق رقم العملية والمبلغ مع كشف حساب توصيلة قبل التأكيد.</p>` : ''}</div>` : ''}
+      ${disciplineSection(d.discipline)}
       <h3 style="margin:1rem 0 .6rem">📄 المستندات والتراخيص الحكومية</h3>
       <div class="col">${['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'].filter((t) => d.requiredDocs.includes(t) || d.documents.some((x) => x.doc_type === t)).map((t) => {
         const doc = d.documents.find((x) => x.doc_type === t);
@@ -319,6 +339,16 @@ async function merchantDrawer(id) {
     verify: (el) => busy(el, async () => { await api.post(`/api/admin/merchants/${id}/documents/${el.dataset.doc}`, { status: 'verified' }); await render(); }),
     invalid: async (el) => { const note = await confirmDialog({ title: 'مستند غير صالح', message: 'سيظهر السبب للتاجر.', confirmText: 'تأكيد', danger: true, choices: ['صورة غير واضحة', 'المستند منتهي الصلاحية', 'الاسم غير مطابق', 'مستند غير صحيح'], input: { label: 'الملاحظة', required: true } }); if (note) { await api.post(`/api/admin/merchants/${id}/documents/${el.dataset.doc}`, { status: 'invalid', note }).catch(errorToast); render(); } },
     approve: () => act('approve', 'تم اعتماد المتجر ونشره للعملاء'),
+    setfine: async () => {
+      const v = await confirmDialog({ title: 'مبلغ غرامة التأخير', message: 'يصل المبلغ للمتجر مع حساب التحويل. بعد تأكيد وصوله يعود المتجر وتُصفَّر نقاطه.', confirmText: 'إرسال للمتجر', input: { label: 'المبلغ بالجنيه السوداني (أرقام فقط)', required: true, min: 1 } });
+      const amount = Number(String(v || '').replace(/[^\d]/g, ''));
+      if (!v) return; if (!(amount > 0)) { toast('أدخل مبلغاً صحيحاً', 'error'); return; }
+      await api.post(`/api/admin/merchants/${id}/fine`, { amount }); toast('تم إرسال مبلغ الغرامة للمتجر', 'success'); await render();
+    },
+    fineok: async (el) => { if (await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب توصيلة ورقم العملية مطابق؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' })) { await api.post(`/api/admin/fines/${el.dataset.fine}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); await render(); } },
+    fineno: async (el) => { const note = await confirmDialog({ title: 'لم يصل مبلغ الغرامة', message: 'سيصل السبب للمتجر.', confirmText: 'إرسال', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (note) { await api.post(`/api/admin/fines/${el.dataset.fine}/decide`, { ok: false, note }); toast('تم إبلاغ المتجر', 'success'); await render(); } },
+    finewaive: async () => { const note = await confirmDialog({ title: 'إعفاء من الغرامة', message: 'سيعود المتجر وتُصفَّر النقاط الحالية بدون دفع.', confirmText: 'إعفاء', input: { label: 'السبب', required: true, min: 3 } }); if (note) { await api.post(`/api/admin/merchants/${id}/fine/waive`, { note }); toast('تم الإعفاء', 'success'); await render(); } },
+    reinstate: async () => { if (await confirmDialog({ title: 'إعادة تفعيل المنشأة', message: 'ستعود المنشأة للتطبيق بسجل نقاط جديد (صفر).', confirmText: 'إعادة التفعيل' })) { await api.post(`/api/admin/merchants/${id}/reinstate`); toast('تمت إعادة التفعيل', 'success'); await render(); } },
     reject: async () => { const reason = await confirmDialog({ title: 'رفض طلب الانضمام', message: 'السبب إلزامي وسيظهر للتاجر.', confirmText: 'رفض', danger: true, choices: ['مستندات غير واضحة', 'السجل التجاري منتهي', 'ترخيص الصيدلة غير موجود', 'بيانات غير مكتملة'], input: { label: 'سبب الرفض', required: true, min: 3 } }); if (reason) act('reject', 'تم رفض الطلب', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),

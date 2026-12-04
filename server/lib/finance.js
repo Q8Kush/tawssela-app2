@@ -14,6 +14,7 @@ export const ACCOUNTS = {
   SERVICE_FEE_REVENUE: { ar: 'رسوم الخدمة', group: 'revenue', order: 3 },
   AD_REVENUE: { ar: 'الإعلانات والترويج', group: 'revenue', order: 4 },
   REG_FEE_REVENUE: { ar: 'رسوم تسجيل المنشآت', group: 'revenue', order: 5 },
+  FINE_REVENUE: { ar: 'غرامات تأخير السداد', group: 'revenue', order: 5.5 },
   PLATFORM_REVENUE: { ar: 'إيرادات النموذج القديم (دفع للمنصة)', group: 'revenue', order: 6 },
   PROMO_EXPENSE: { ar: 'خصومات وكوبونات على حساب توصيلة', group: 'expense', order: 7 },
   ADJUSTMENTS: { ar: 'تسويات ومعالجات مالية (صافي)', group: 'expense', order: 8 },
@@ -28,7 +29,7 @@ const PNL = Object.keys(ACCOUNTS).filter((k) => ['revenue', 'expense'].includes(
 const inList = (arr) => `(${arr.map((a) => `'${a}'`).join(',')})`;
 export const JOURNAL_AR = {
   order_delivered_direct: 'طلب مسلَّم', order_delivered: 'طلب مسلَّم (قديم)', adjustment: 'تسوية مالية', statement_payment: 'دفعة كشف',
-  reg_fee: 'رسوم تسجيل', ad_campaign: 'حملة ترويج', courier_settlement: 'تسوية مندوب (قديم)', merchant_settlement: 'تسوية متجر (قديم)',
+  reg_fee: 'رسوم تسجيل', ad_campaign: 'حملة ترويج', store_fine: 'غرامة تأخير', courier_settlement: 'تسوية مندوب (قديم)', merchant_settlement: 'تسوية متجر (قديم)',
 };
 export const SEG_AR = { restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' };
 
@@ -74,7 +75,7 @@ export function overview(user, per) {
   const pnl = PNL.map((acc) => {
     const bySeg = Object.fromEntries(segs.map((sg) => [sg, (-(pnlRows.find((r) => r.account === acc && r.segment === sg)?.s || 0)) || 0]));
     return { account: acc, ar: ACCOUNTS[acc].ar, group: ACCOUNTS[acc].group, bySeg, total: segs.reduce((a, sg) => a + bySeg[sg], 0) };
-  }).filter((r) => r.total !== 0 || ['PLATFORM_DELIVERY_SHARE', 'COMMISSION_REVENUE', 'SERVICE_FEE_REVENUE', 'AD_REVENUE', 'REG_FEE_REVENUE', 'PROMO_EXPENSE'].includes(r.account));
+  }).filter((r) => r.total !== 0 || ['PLATFORM_DELIVERY_SHARE', 'COMMISSION_REVENUE', 'SERVICE_FEE_REVENUE', 'AD_REVENUE', 'REG_FEE_REVENUE', 'FINE_REVENUE', 'PROMO_EXPENSE'].includes(r.account));
   const gross = pnl.filter((r) => r.group === 'revenue').reduce((a, r) => a + r.total, 0);
   const net = pnl.reduce((a, r) => a + r.total, 0);
   const netBySeg = Object.fromEntries(segs.map((sg) => [sg, pnl.reduce((a, r) => a + r.bySeg[sg], 0)]));
@@ -213,7 +214,7 @@ export function otherRevenue(user, per) {
   const cs = citySql(user, 'j.city_id');
   const rows = q.all(`SELECT j.id AS journal, j.type, j.ref_type, j.ref_id, j.memo, j.created_at, j.segment, -SUM(l.amount) AS amount, c.name_ar AS city
     FROM ledger_journals j JOIN ledger_lines l ON l.journal_id = j.id LEFT JOIN cities c ON c.id = j.city_id
-    WHERE j.type IN ('reg_fee','ad_campaign') AND l.account IN ('REG_FEE_REVENUE','AD_REVENUE') AND ${inRange('j.created_at')} AND ${cs.sql}
+    WHERE j.type IN ('reg_fee','ad_campaign','store_fine') AND l.account IN ('REG_FEE_REVENUE','AD_REVENUE','FINE_REVENUE') AND ${inRange('j.created_at')} AND ${cs.sql}
     GROUP BY j.id ORDER BY j.created_at DESC`, per.from, per.to, ...cs.params);
   const perf = q.get(`SELECT COUNT(*) AS n, COALESCE(SUM(ad_fee),0) AS s FROM orders o WHERE o.status = 'DELIVERED' AND COALESCE(o.ad_fee,0) > 0 AND ${inRange('o.delivered_at')} AND ${citySql(user, 'o.city_id').sql}`, per.from, per.to, ...citySql(user, 'o.city_id').params);
   return { period: per, rows: rows.map((r) => ({ ...r, typeAr: JOURNAL_AR[r.type], segAr: SEG_AR[r.segment] || '' })), performance: perf };

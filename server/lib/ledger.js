@@ -15,7 +15,7 @@ import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
 // Journals that may exist at most once per reference (also enforced by a unique index — see db.js).
-export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'reg_fee', 'ad_campaign'];
+export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'reg_fee', 'ad_campaign', 'store_fine'];
 
 /** City dimension of a journal, so every report can be scoped to a supervisor's cities. */
 function cityOf(j) {
@@ -210,6 +210,15 @@ export function postRegFeePaid(store, by = null) {
     type: 'reg_fee', refType: 'store', refId: store.id, memo: `رسوم تسجيل ${store.name}${store.reg_fee_ref ? ` — ${store.reg_fee_ref}` : ''}`, by, segment: store.vertical,
     at: store.reg_fee_verified_at ? String(store.reg_fee_verified_at).replace('T', ' ').slice(0, 19) : undefined,
     lines: [{ account: 'PLATFORM_BANK', amount: store.reg_fee_amount }, { account: 'REG_FEE_REVENUE', amount: -store.reg_fee_amount }],
+  });
+}
+
+/** A late-payment fine the store paid and Tawseela confirmed → fine revenue. */
+export function postFinePaid(fine, store, by = null) {
+  if (!fine || fine.status !== 'paid' || !(fine.amount > 0)) return null;
+  return postJournal({
+    type: 'store_fine', refType: 'store_fine', refId: fine.id, memo: `غرامة تأخير سداد — ${store?.name || ''}${fine.reference ? ` — ${fine.reference}` : ''}`, by, segment: store?.vertical ?? null, cityId: store?.city_id ?? null,
+    lines: [{ account: 'PLATFORM_BANK', amount: fine.amount }, { account: 'FINE_REVENUE', amount: -fine.amount }],
   });
 }
 

@@ -9,7 +9,8 @@ import { saveDataUrl } from '../lib/files.js';
 import * as ads from '../lib/ads.js';
 import { orderDetail, getOrder, merchantAccept, merchantReject, merchantReady, merchantConfirmPayment, STATUS_AR, ACTIVE } from '../lib/orders.js';
 import { getStatement, statementLines, partyConfirm, partyDispute, storePay } from '../lib/statements.js';
-import { dailyConfig, businessDay } from '../lib/dailyclose.js';
+import { dailyConfig, businessDay, overdueStores } from '../lib/dailyclose.js';
+import { storeDiscipline, submitFine } from '../lib/discipline.js';
 import { getSetting } from '../db.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
 import { storeBalance } from '../lib/ledger.js';
@@ -334,7 +335,24 @@ export function registerMerchant(r) {
       statements: q.all("SELECT id FROM statements WHERE party_type = 'store' AND party_id = ? AND status != 'pending_review' ORDER BY id DESC LIMIT 60", s.id).map((x) => getStatement(x.id)),
       cycle: c.cycle, closeHour: c.closeHour, remindAfterHours: c.remindAfterHours, holdAfterHours: c.holdAfterHours, nextClose: businessDay(new Date(Date.now() + 86400e3), 0, c.closeHour).end,
       payTo: bank?.accountNo ? bank : null, financeHold: !!q.get('SELECT finance_hold FROM stores WHERE id = ?', s.id)?.finance_hold,
+      discipline: storeDiscipline(s.id),
     };
+  });
+  // Light poll for the store app: is anything overdue right now (drives the 20-minute sound), and the red-point record.
+  r.get('/api/merchant/dues', guard, ({ user }) => {
+    const s = myStore(user);
+    const c = dailyConfig();
+    const due = overdueStores().filter((x) => x.party_id === s.id).map((x) => ({ id: x.id, amount: x.remaining - x.pending_payments, hoursLate: Math.round(x.hoursLate * 10) / 10 }));
+    const d = storeDiscipline(s.id);
+    return { overdue: due, warnAfterHours: c.remindAfterHours, holdAfterHours: c.holdAfterHours, financeHold: !!s.finance_hold,
+      points: d.points, total: d.total, fineAt: d.fineAt, banOver: d.banOver, nagMinutes: d.nagMinutes, fineHold: d.fineHold, banned: d.banned, fine: d.fine?.open ? d.fine : null };
+  });
+  r.post('/api/merchant/fine/pay', guard, ({ user, body }) => {
+    const s = myStore(user);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }) }, body);
+    const f = submitFine(s.id, b.reference);
+    audit(user, 'store.fine_submitted', 'store', s.id, { fine: f.id, reference: b.reference });
+    return { fine: f, discipline: storeDiscipline(s.id) };
   });
   // The store transferred its dues and enters the bank transfer number (Tawseela then matches it).
   r.post('/api/merchant/statements/:id/pay', guard, ({ user, params, body }) => {

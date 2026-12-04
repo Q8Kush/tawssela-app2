@@ -72,7 +72,7 @@ test('closing a day bills every store and courier once; stores are asked to tran
 });
 
 test('overdue store: reminder, then pause (hidden from customers), lifted once the store enters its transfer', async () => {
-  q.run("UPDATE statements SET created_at = datetime('now', '-13 hours') WHERE id = ?", storeSt.id);
+  q.run("UPDATE statements SET created_at = datetime('now', '-25 hours') WHERE id = ?", storeSt.id);
   D.storeDuesJob();
   const store = q.get('SELECT * FROM stores WHERE id = ?', storeSt.party_id);
   assert.ok(q.get('SELECT reminded_at FROM statements WHERE id = ?', storeSt.id).reminded_at, 'reminded');

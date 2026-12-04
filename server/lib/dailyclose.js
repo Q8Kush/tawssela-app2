@@ -11,6 +11,7 @@ import { q, tx, getSetting } from '../db.js';
 import { config } from '../config.js';
 import { notify } from './events.js';
 import { bad } from './http.js';
+import { disciplineConfig, addRedPoint, finesToVerify } from './discipline.js';
 import { generateStoreStatement, generateCourierStatement, sendStatement, autoApprove, getStatement, recordPayment, verifyPayment, financeStaff } from './statements.js';
 
 const DAY = 86400e3;
@@ -19,8 +20,8 @@ const int = (v, d, lo, hi) => { const n = Number(v); return Number.isInteger(n) 
 export const dailyConfig = () => ({
   cycle: getSetting('settlement_cycle', 'daily') === 'weekly' ? 'weekly' : 'daily',
   closeHour: int(getSetting('daily_close_hour', 1), 1, 0, 23),
-  remindAfterHours: int(getSetting('store_pay_deadline_hours', 2), 2, 0, 72),
-  holdAfterHours: int(getSetting('store_hold_after_hours', 12), 12, 0, 168), // 0 = never pause the store
+  remindAfterHours: int(getSetting('store_pay_deadline_hours', 1), 1, 0, 72), // the warning + first red point
+  holdAfterHours: int(getSetting('store_hold_after_hours', 24), 24, 0, 168), // 0 = never pause the store
 });
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
@@ -94,19 +95,37 @@ export function overdueStores(now = new Date()) {
     .map((s) => ({ ...s, hoursLate: Math.max(0, (now.getTime() - Date.parse(s.created_at.replace(' ', 'T') + 'Z')) / 3600e3) }));
 }
 
-/** Reminder after the deadline; pause new orders after the hold limit; lift the pause as soon as nothing is overdue. */
+/**
+ * Overdue daily dues (owner's policy, see lib/discipline.js): a reminder with sound every 20 minutes until the store
+ * enters its transfer number; 1 hour late → warning + red point; a full day late → new orders pause (+1 red point per
+ * full day). The pause lifts as soon as nothing is overdue.
+ */
 export function storeDuesJob(now = new Date()) {
   const c = dailyConfig();
+  const nagMs = disciplineConfig().nagMinutes * 60e3;
   const due = overdueStores(now);
   const holdIds = new Set();
+  const ts = (x) => Date.parse(String(x).replace(' ', 'T') + 'Z');
   for (const s of due) {
     const store = q.get('SELECT id, name, owner_id, finance_hold FROM stores WHERE id = ?', s.party_id);
     if (!store) continue;
-    if (s.hoursLate >= c.remindAfterHours && !s.reminded_at) {
-      q.run("UPDATE statements SET reminded_at = datetime('now') WHERE id = ?", s.id);
-      notify(store.owner_id, '⏰ تذكير: تسوية اليوم لم تُحوَّل بعد', `المبلغ ${fmt(s.remaining - s.pending_payments)} ج.س (كشف #${s.id}). حوّل لحساب توصيلة وأدخل رقم العملية من «التسويات»${c.holdAfterHours ? ` — يتوقف استقبال الطلبات بعد ${c.holdAfterHours} ساعة من الإقفال` : ''}.`, '#/statements');
+    const owed = fmt(s.remaining - s.pending_payments);
+    const h = s.hoursLate;
+    const held = c.holdAfterHours && h >= c.holdAfterHours;
+    if (c.remindAfterHours !== null && h >= c.remindAfterHours && !s.warned_at) {
+      q.run("UPDATE statements SET warned_at = datetime('now'), reminded_at = COALESCE(reminded_at, datetime('now')), nagged_at = datetime('now') WHERE id = ?", s.id);
+      notify(store.owner_id, '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً', `تأخرتم ${c.remindAfterHours} ساعة عن سداد ${owed} ج.س (كشف #${s.id}) وسُجّلت نقطة حمراء.${c.holdAfterHours ? ` يتوقف استقبال الطلبات بعد ${c.holdAfterHours} ساعة من الإقفال.` : ''} حوّل وأدخل رقم العملية من «التسويات».`, '#/statements');
+      addRedPoint(store.id, { statementId: s.id, kind: 'late' });
+    } else if (now.getTime() - ts(s.nagged_at || s.created_at) >= nagMs) {
+      q.run("UPDATE statements SET nagged_at = datetime('now') WHERE id = ?", s.id);
+      const warned = h >= c.remindAfterHours;
+      notify(store.owner_id, held ? '⛔ متجرك موقوف مؤقتاً — ادفع لإعادة التشغيل' : warned ? '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً' : '🔔 تذكير: ادفع مستحقات اليوم',
+        `المطلوب ${owed} ج.س (كشف #${s.id}). حوّل لحساب توصيلة وأدخل رقم العملية من «التسويات»${!held && c.holdAfterHours ? ` — يتوقف المتجر بعد ${Math.max(0, Math.ceil(c.holdAfterHours - h))} ساعة` : ''}.`, '#/statements');
     }
-    if (c.holdAfterHours && s.hoursLate >= c.holdAfterHours) holdIds.add(store.id);
+    if (held) {
+      holdIds.add(store.id);
+      for (let d = 1; d <= Math.floor(h / 24); d++) addRedPoint(store.id, { statementId: s.id, kind: `late_d${d}` });
+    }
   }
   for (const id of holdIds) {
     const st = q.get('SELECT id, name, owner_id, finance_hold FROM stores WHERE id = ?', id);
@@ -130,7 +149,7 @@ export function payoutBoard(now = new Date()) {
   const lastRun = getSetting(`daily_close_${last.end}`, null);
   const pendingStore = q.all(`SELECT p.*, s.party_id, st.name AS store, ou.phone AS store_phone FROM statement_payments p JOIN statements s ON s.id = p.statement_id JOIN stores st ON st.id = s.party_id JOIN users ou ON ou.id = st.owner_id
     WHERE p.status = 'pending_verification' AND s.party_type = 'store' ORDER BY p.recorded_at`);
-  const overdue = overdueStores(now).map((s) => { const st = q.get('SELECT s.name, u.phone, s.finance_hold FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id); return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, held: !!st?.finance_hold, amount: s.remaining - s.pending_payments, day: s.cycle === 'daily' ? localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) : localDay(s.period_start), hoursLate: Math.floor(s.hoursLate), late: s.hoursLate >= c.remindAfterHours }; });
+  const overdue = overdueStores(now).map((s) => { const st = q.get('SELECT s.name, u.phone, s.finance_hold, s.fine_hold, s.red_points, s.red_points_total FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id); return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, held: !!(st?.finance_hold || st?.fine_hold), points: st?.red_points || 0, pointsTotal: st?.red_points_total || 0, amount: s.remaining - s.pending_payments, day: s.cycle === 'daily' ? localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) : localDay(s.period_start), hoursLate: Math.floor(s.hoursLate), late: s.hoursLate >= c.remindAfterHours }; });
   const couriers = q.all(`SELECT s.id FROM statements s WHERE s.party_type = 'courier' AND s.status IN ('approved','partially_settled') ORDER BY s.id`).map((r) => getStatement(r.id))
     .filter((s) => s.remaining - s.pending_payments !== 0)
     .map((s) => { const u = q.get('SELECT u.name, u.phone, p.payout_method, p.payout_account, p.payout_name FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', s.party_id);
@@ -139,7 +158,9 @@ export function payoutBoard(now = new Date()) {
   const collected = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'store' AND p.status = 'verified' AND p.direction = 'to_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
   const paidOut = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'courier' AND p.status = 'verified' AND p.direction = 'from_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
   return {
-    config: c, lastClose: { ...last, done: !!lastRun, summary: lastRun && typeof lastRun === 'object' ? lastRun : null },
+    config: { ...c, ...disciplineConfig() }, fines: finesToVerify(),
+    stopped: q.all('SELECT s.id, s.name, s.red_points, s.red_points_total, s.fine_hold, s.banned_at, f.id AS fine_id, f.status AS fine_status, f.amount AS fine_amount FROM stores s LEFT JOIN store_fines f ON f.id = (SELECT MAX(id) FROM store_fines WHERE store_id = s.id) WHERE s.fine_hold = 1 OR s.banned_at IS NOT NULL ORDER BY s.name'),
+    lastClose: { ...last, done: !!lastRun, summary: lastRun && typeof lastRun === 'object' ? lastRun : null },
     nextClose: businessDay(new Date(now.getTime() + DAY), 0, c.closeHour).end,
     bank: (() => { const b = getSetting('store_reg_bank', null); return b?.accountNo ? b : null; })(),
     pendingStore, overdue, couriers,

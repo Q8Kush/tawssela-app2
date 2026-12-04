@@ -33,7 +33,7 @@ export function withinHours(open, close, now = localHHMM()) {
 }
 
 export function storeAvailability(store) {
-  if (store.finance_hold) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // daily settlement overdue (reason not shown to customers)
+  if (store.finance_hold || store.fine_hold || store.banned_at) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // daily settlement overdue (reason not shown to customers)
   if (store.op_status === 'closed') return { open: false, reason: 'المتجر مغلق حالياً' };
   if (!withinHours(store.open_time, store.close_time)) return { open: false, reason: `خارج ساعات العمل (${store.open_time} - ${store.close_time})` };
   return { open: true, busy: store.op_status === 'busy' };

@@ -408,6 +408,32 @@ CREATE TABLE IF NOT EXISTS statements (
 );
 CREATE INDEX IF NOT EXISTS idx_statements_party ON statements(party_type, party_id, period_start);
 
+-- Payment discipline (lib/discipline.js): red points for late daily dues, fines, and the permanent ban.
+CREATE TABLE IF NOT EXISTS store_red_points (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  statement_id INTEGER,
+  kind TEXT NOT NULL DEFAULT 'late',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  cleared_at TEXT,
+  UNIQUE (store_id, statement_id, kind)
+);
+CREATE TABLE IF NOT EXISTS store_fines (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  points INTEGER NOT NULL,
+  amount INTEGER,
+  status TEXT NOT NULL DEFAULT 'awaiting_amount' CHECK (status IN ('awaiting_amount','due','submitted','paid','waived')),
+  reference TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  set_by INTEGER, set_at TEXT,
+  submitted_at TEXT,
+  decided_by INTEGER, decided_at TEXT,
+  journal_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Recorded settlement payments. Posted to the ledger only once verified.
 CREATE TABLE IF NOT EXISTS statement_payments (
   id INTEGER PRIMARY KEY,
@@ -965,6 +991,15 @@ function applyLedgerV3() {
   } catch (e) { console.error('[db] uq_ledger_once not created — duplicate bookings exist, see «سلامة الدفاتر»:', e.message); }
 }
 
+/** Owner's dues policy (Dec 2026): warn 1 hour after the close, pause after a full day. Moves the old defaults once. */
+function applyDuesPolicyV1() {
+  try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_fine ON ledger_journals(type, ref_type, ref_id) WHERE type = 'store_fine'"); } catch (e) { console.error('[db] uq_ledger_fine:', e.message); }
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'dues_policy_v1'").get()) return;
+  db.prepare("UPDATE settings SET value = '24' WHERE key = 'store_hold_after_hours' AND value = '12'").run();
+  db.prepare("UPDATE settings SET value = '1' WHERE key = 'store_pay_deadline_hours' AND value = '2'").run();
+  db.prepare("INSERT INTO settings(key,value) VALUES ('dues_policy_v1','true')").run();
+}
+
 /** Additive migrations for databases created by earlier versions. */
 const MIGRATIONS = [
   ['orders', 'dispatch_alerted', 'INTEGER NOT NULL DEFAULT 0'],
@@ -1027,6 +1062,13 @@ const MIGRATIONS = [
   ['promo_codes', 'user_id', 'INTEGER'],
   ['dispute_cases', 'kind', "TEXT NOT NULL DEFAULT 'customer_store'"],
   ['users', 'deleted_at', 'TEXT'],
+  // Payment discipline: 20-minute nags, the 1-hour warning, red points, fines and the permanent ban.
+  ['statements', 'nagged_at', 'TEXT'],
+  ['statements', 'warned_at', 'TEXT'],
+  ['stores', 'red_points', 'INTEGER NOT NULL DEFAULT 0'],
+  ['stores', 'red_points_total', 'INTEGER NOT NULL DEFAULT 0'],
+  ['stores', 'fine_hold', 'INTEGER NOT NULL DEFAULT 0'],
+  ['stores', 'banned_at', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -1052,6 +1094,7 @@ export function openDb(file = config.dbFile) {
   db.exec(INDEXES);
   applyFinanceModel();
   applyLedgerV3();
+  applyDuesPolicyV1();
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

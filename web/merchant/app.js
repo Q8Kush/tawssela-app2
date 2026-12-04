@@ -36,8 +36,10 @@ function shell(active, content, title) {
         ${raw(themeButton())}
         <button class="icon-btn" data-act="sound" title="التنبيه الصوتي" aria-label="التنبيه الصوتي">${st.soundOn ? '🔔' : '🔕'}</button>
       </div>
+      <div id="dues-banner"></div>
       <div class="content" id="content">${content}</div>
     </div></div>`);
+  renderDuesBanner();
   bindActions(root, {
     logout: () => { api.setSession(null); st.store = null; location.hash = '#/login'; },
     pw: () => changePasswordDialog(api),
@@ -399,6 +401,74 @@ async function pageReports() {
 const hh = (h) => `${String(h).padStart(2, '0')}:00`;
 const owedNow = (x) => (x.closing_balance > 0 ? Math.max(0, x.remaining - x.pending_payments) : 0);
 const canPay = (x) => x.closing_balance > 0 && ['awaiting_confirmation', 'approved', 'partially_settled'].includes(x.status) && owedNow(x) > 0;
+// ---- Payment discipline: red points, fine, removal (owner's policy) ----
+const rdots = (n, max) => html`<span class="rdots" role="img" aria-label="${n} من ${max} نقاط حمراء">${Array.from({ length: max }, (_, i) => html`<i class="${i < n ? 'on' : ''}"></i>`)}</span>`;
+function disciplineCard(x) {
+  if (!x) return '';
+  const f = x.fine?.open ? x.fine : null;
+  return html`<div class="card disc-card" style="margin-bottom:1rem">
+    <div class="row between wrap"><h3>🔴 سجل الالتزام بالسداد</h3>${rdots(Math.min(x.points, x.fineAt), x.fineAt)}</div>
+    <div class="row wrap small" style="gap:1rem;margin-top:.4rem"><span>النقاط الحالية: <b class="num">${x.points}</b> من <b class="num">${x.fineAt}</b></span><span>مجموع سجلك: <b class="num ${x.total > x.banOver - 4 ? 'red' : ''}">${x.total}</b> من <b class="num">${x.banOver}</b></span></div>
+    ${x.banned ? html`<div class="alert danger" style="margin-top:.7rem">🚫 <b>تم إيقاف المنشأة نهائياً وإزالتها من التطبيق</b> لتجاوز سجلها ${x.banOver} نقطة حمراء. يمكنكم سداد المستحقات من هذه الصفحة، وللاستفسار تواصلوا مع الإدارة.</div>` : ''}
+    ${f ? html`<div class="alert ${f.status === 'submitted' ? 'warn' : 'danger'}" style="margin-top:.7rem">⛔ <b>المتجر متوقف حتى دفع غرامة التأخير</b>
+        <div>${f.status === 'awaiting_amount' ? 'ستحدد الإدارة مبلغ الغرامة ويصلكم إشعار بالمبلغ وطريقة الدفع.' : f.status === 'submitted' ? html`أرسلتم رقم العملية <b class="num" dir="ltr">${f.reference}</b> — بانتظار تأكيد توصيلة.` : html`المبلغ: <b>${money(f.amount)}</b>${x.payTo ? html` — حوّل إلى <b>${x.payTo.name}</b> رقم <b class="num">${x.payTo.accountNo}</b> (${x.payTo.accountName})` : ''}. بعد التأكيد يعود المتجر وتُصفَّر النقاط.`}</div>
+        ${f.status === 'due' ? html`<button class="btn btn-sm btn-primary" style="margin-top:.5rem" data-act="payfine">💳 دفعت الغرامة — أدخل رقم العملية</button>` : ''}</div>` : ''}
+    <details style="margin-top:.6rem"><summary class="small bold" style="cursor:pointer">كيف تُحسب النقاط؟</summary>
+      <ul class="small" style="margin:.4rem 0 0;padding-inline-start:1.1rem;line-height:1.9">
+        <li>بعد إقفال اليوم (الساعة ١ صباحاً) يصلكم تنبيه صوتي كل <b class="num">${x.nagMinutes}</b> دقيقة حتى تدخلوا رقم عملية التحويل.</li>
+        <li>بعد ساعة من الإقفال بدون سداد: تحذير + <b class="red">نقطة حمراء</b>.</li>
+        <li>بعد يوم كامل بدون سداد: يتوقف المتجر مؤقتاً حتى السداد + نقطة حمراء عن كل يوم تأخير.</li>
+        <li>عند <b class="num">${x.fineAt}</b> نقاط: يتوقف المتجر حتى دفع غرامة تحددها الإدارة، ثم تُصفَّر النقاط.</li>
+        <li>إذا تجاوز مجموع سجلكم <b class="num">${x.banOver}</b> نقطة: إيقاف نهائي وإزالة من التطبيق.</li></ul></details>
+    ${x.history.length ? html`<details style="margin-top:.4rem"><summary class="small bold" style="cursor:pointer">سجل النقاط (${x.history.length})</summary>
+      <div class="col" style="gap:.3rem;margin-top:.4rem">${x.history.map((p) => html`<div class="row small" style="gap:.5rem"><i class="rdot ${p.cleared_at ? '' : 'on'}"></i><span class="grow">${p.kindAr}${p.statement_id && p.statement_id < 9000000 ? html` · كشف <span class="num">#${p.statement_id}</span>` : ''}</span><span class="muted tiny">${fmtDateTime(p.created_at)}${p.cleared_at ? ' · صُفّرت' : ''}</span></div>`)}</div></details>` : ''}
+  </div>`;
+}
+function fineDialog() {
+  const m = modal({
+    title: '💳 دفع غرامة التأخير',
+    body: html`<p class="small">انسخ <b>رقم العملية</b> من تطبيق البنك بعد التحويل واكتبه هنا:</p>
+      <form id="ff"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div></form>`,
+    foot: html`<button class="btn btn-primary" id="fs">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  m.el.querySelector('#fs').addEventListener('click', () => { const f = m.el.querySelector('#ff'); if (!f.reportValidity()) return; busy(m.el.querySelector('#fs'), async () => { await api.post('/api/merchant/fine/pay', { reference: f.reference.value.trim() }); m.close(); toast('تم إرسال رقم العملية — بانتظار تأكيد توصيلة', 'success'); router.run(); }); });
+}
+
+// ---- Dues watcher: banner on every page + sound every N minutes while today's dues are unpaid ----
+const dues = { data: null, timer: null };
+const DUES_BEEP = 'tw_m_dues_beep';
+function duesBeep(force = false) {
+  const every = (dues.data?.nagMinutes || 20) * 60e3;
+  const last = Number(localStorage.getItem(DUES_BEEP) || 0);
+  if (!force && Date.now() - last < every) return;
+  try { localStorage.setItem(DUES_BEEP, String(Date.now())); } catch { /* ignore */ }
+  beep(3);
+}
+function renderDuesBanner() {
+  const el = document.getElementById('dues-banner');
+  if (!el) return;
+  const d = dues.data;
+  const owed = d?.overdue?.reduce((a, x) => a + x.amount, 0) || 0;
+  if (!d || (!owed && !d.fine && !d.banned)) { el.innerHTML = ''; return; }
+  const late = d.overdue?.length ? Math.max(...d.overdue.map((x) => x.hoursLate)) : 0;
+  const stage = d.banned ? 'banned' : d.fine ? 'fine' : d.financeHold ? 'held' : late >= d.warnAfterHours ? 'warn' : 'due';
+  mount(el, html`<a class="dues-banner ${stage}" href="#/statements">
+    <span class="grow">${stage === 'banned' ? '🚫 المنشأة موقوفة نهائياً' : stage === 'fine' ? '⛔ المتجر متوقف حتى دفع غرامة التأخير' : stage === 'held' ? '⛔ المتجر متوقف مؤقتاً — ادفع لإعادة التشغيل' : stage === 'warn' ? '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً' : '🔔 ادفع مستحقات اليوم لتوصيلة'}
+      ${owed ? html`<b class="num" style="margin-inline-start:.4rem">${money(owed)}</b>` : ''}</span>
+    ${rdots(Math.min(d.points, d.fineAt), d.fineAt)}<span class="bold">ادفع ←</span></a>`);
+}
+async function refreshDues() {
+  if (!api.token) return;
+  try { dues.data = await api.get('/api/merchant/dues'); } catch { return; }
+  renderDuesBanner();
+  if (dues.data.overdue?.length) duesBeep();
+}
+function startDuesWatch() {
+  if (dues.timer) return;
+  refreshDues();
+  dues.timer = setInterval(refreshDues, 60e3);
+}
+
 async function pageStatements() {
   const c = shell('statements', html`<div class="center"><div class="spinner"></div></div>`, 'التسويات');
   const d = await api.get('/api/merchant/statements');
@@ -407,6 +477,7 @@ async function pageStatements() {
   const dueTotal = due.reduce((a, x) => a + owedNow(x), 0);
   const dir = (x) => (x.closing_balance > 0 ? 'مستحق لتوصيلة' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
   mount(c, html`
+    ${disciplineCard(d.discipline)}
     ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
     ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:var(--on-orange)">
         <div class="small">المطلوب تحويله لتوصيلة الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
@@ -424,7 +495,9 @@ async function pageStatements() {
     open: (el, e) => { if (e?.target?.closest('[data-act=pay]')) return; statementModal(Number(el.dataset.id), d); },
     pay: (el, e) => { e?.stopPropagation?.(); payDialog(statements.find((x) => x.id === Number(el.dataset.id)), d); },
     copyacc: async () => { try { await navigator.clipboard.writeText(d.payTo.accountNo); toast('تم نسخ رقم الحساب', 'success'); } catch { toast(d.payTo.accountNo); } },
+    payfine: () => fineDialog(),
   });
+  refreshDues();
 }
 
 /** «ادفع»: the store transferred in its bank app and enters the transfer number — Tawseela then matches it. */
@@ -796,7 +869,13 @@ async function boot(fromAuth = false) {
   api.get('/api/me').then((r) => { api.setSession({ token: api.token, user: r.user }); enforcePasswordChange(api); syncPush(api, 'merchant'); }).catch(() => {});
   if (!booted) {
     booted = true;
-    api.on((ev, d) => { if (ev === 'notification') { toast(`🔔 ${d.title}`, 'orange'); if (/اعتماد|إيقاف|رفض|تفعيل/.test(d.title)) api.get('/api/merchant/store').then((r) => { st.store = r.store; router.run(); }); } });
+    api.on((ev, d) => { if (ev === 'notification') {
+      toast(`🔔 ${d.title}`, 'orange');
+      if (/^(🔔|⚠️|⛔|🔴|🚫|💳)/u.test(d.title) && d.link === '#/statements') { duesBeep(true); refreshDues(); }
+      else if (/غرامة|نقاط|تفعيل المنشأة/.test(d.title)) refreshDues();
+      if (/اعتماد|إيقاف|رفض|تفعيل/.test(d.title)) api.get('/api/merchant/store').then((r) => { st.store = r.store; router.run(); });
+    } });
+    startDuesWatch();
   }
   if (fromAuth || ['#/login', '#/register', '', '#/'].includes(location.hash)) {
     const target = st.store.approval_status === 'approved' ? '#/orders' : '#/documents';
