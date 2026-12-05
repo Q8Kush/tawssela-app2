@@ -10,7 +10,7 @@ import {
 } from '../lib/security.js';
 import { logAuth, alertOwner } from '../lib/authlog.js';
 import { sendMail, mailConfigured } from '../lib/mailer.js';
-import { waConfigured, numberStatus, registerNumber } from '../lib/whatsapp.js';
+import { waConfigured, numberStatus, registerNumber, requestDisplayName } from '../lib/whatsapp.js';
 import { qrSvgDataUrl } from '../lib/qr.js';
 
 const LOCK_AFTER = 5, LOCK_MIN = 15;
@@ -263,6 +263,17 @@ export function registerOwner(r) {
   r.get('/api/owner/whatsapp-number', async (ctx) => {
     requireOwner(ctx);
     try { return { status: await numberStatus() }; } catch (e) { throw err(502, `تعذر قراءة حالة الرقم من Meta: ${e.message}`, `Could not read the number from Meta: ${e.message}`); }
+  });
+  // Request a new display name from Meta (when editing it in WhatsApp Manager does not go through).
+  r.post('/api/owner/whatsapp-number/name', async (ctx) => {
+    requireOwner(ctx);
+    const name = String(ctx.body?.name || '').trim().replace(/\s+/g, ' ');
+    if (name.length < 3 || name.length > 60) throw err(400, 'الاسم من 3 إلى 60 حرفاً', 'Name must be 3–60 characters');
+    limit(`wa-name:${ctx.user.id}`, 5, 60 * 60e3, 'محاولات كثيرة، حاول بعد ساعة', 'Too many attempts. Try again in an hour.');
+    try { await requestDisplayName(name); } catch (e) { throw err(400, `رفضت Meta الطلب: ${e.message}`, `Meta refused: ${e.message}`); }
+    audit(ctx.user.id, 'whatsapp.name_request', 'phone', null, { name });
+    let status = null; try { status = await numberStatus(); } catch { /* shown next time */ }
+    return { ok: true, status };
   });
   // Re-register the number so an approved new display name shows to customers. The PIN is not stored.
   r.post('/api/owner/whatsapp-number/register', async (ctx) => {

@@ -187,3 +187,15 @@ export async function registerNumber(pin) {
   if (!res.ok || !j.success) throw new Error(j.error?.error_user_msg || j.error?.message || `HTTP ${res.status}`);
   return true;
 }
+
+/** Ask Meta to change the number's display name (same as editing it in WhatsApp Manager). Review and re-registration follow. */
+export async function requestDisplayName(name) {
+  const c = waConfig();
+  if (!c.token || !c.phoneNumberId) throw new Error('WhatsApp is not configured');
+  const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}?new_display_name=${encodeURIComponent(name)}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(20000),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.success === false) throw new Error(j.error?.error_user_msg || j.error?.message || `HTTP ${res.status}`);
+  return true;
+}
