@@ -38,7 +38,7 @@ function listenSR({ onInterim, onFinal, onError, onEnd }) {
     if (e.error === 'language-not-supported' && langIdx < LANGS.length - 1) { langIdx += 1; return; }
     if (e.error !== 'no-speech' && e.error !== 'aborted') onError?.(e.error);
   };
-  rec.onend = () => { if (ended) return; ended = true; const t = finalText.trim(); if (t) onFinal?.(t); onEnd?.(!!t); };
+  rec.onend = () => { if (ended) return; ended = true; noteListenEnded(); const t = finalText.trim(); if (t) onFinal?.(t); onEnd?.(!!t); };
   try { rec.start(); } catch (e) { onError?.(e.message); onEnd?.(false); }
   return () => { try { rec.stop(); } catch { /* ignore */ } };
 }
@@ -57,7 +57,7 @@ function listenRecorder({ api, onInterim, onFinal, onError, onEnd }) {
       const chunks = [];
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop()); ctx?.close?.(); clearInterval(timer);
+        stream.getTracks().forEach((t) => t.stop()); ctx?.close?.(); clearInterval(timer); noteListenEnded();
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         if (blob.size < 2500) { onEnd?.(false); return; } // nothing said
         onInterim?.(EN ? '…understanding' : '…بفهم كلامك');
@@ -104,7 +104,7 @@ export function listen(opts) {
 // Each employee keeps a consistent voice identity (own pitch and rate on the same voice).
 const IDENTITY = { ahmed: [0.9, 0.98], khalid: [0.82, 1.0], noura: [1.12, 1.0], omar: [0.86, 0.95], maryam: [1.08, 0.98], sarah: [1.2, 1.02], youssef: [0.78, 0.93], lian: [1.16, 1.04], hind: [1.05, 0.98], sami: [0.92, 1.0] };
 let voices = [];
-const loadVoices = () => { voices = canSpeak() ? speechSynthesis.getVoices() : []; };
+function loadVoices() { voices = canSpeak() ? speechSynthesis.getVoices() : []; }
 if (canSpeak()) { loadVoices(); speechSynthesis.addEventListener?.('voiceschanged', loadVoices); }
 export const arabicVoiceAvailable = () => voices.some((v) => /^ar/i.test(v.lang));
 
@@ -134,41 +134,58 @@ export function speakable(t) {
 
 let speaking = 0;
 export const isSpeaking = () => speaking > 0 || (canSpeak() && speechSynthesis.speaking);
+const keep = []; // Safari/Chrome drop utterances that get garbage-collected mid-speech: hold references until done
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let lastListenEnd = 0;
+export const noteListenEnded = () => { lastListenEnd = Date.now(); };
 
-/** Speak text; resolves when finished (or stopped). Long answers are split by sentence (Chrome stops after ~15 s). */
-export function speak(text, who = 'ahmed') {
-  if (!canSpeak()) return Promise.resolve();
+/**
+ * Speak text; resolves { started } when finished (or stopped). Long answers are split by sentence (Chrome stops after
+ * ~15 s). started=false means the device stayed silent (no voice, blocked audio) so the caller can offer a tap-to-hear.
+ */
+export async function speak(text, who = 'ahmed') {
+  if (!canSpeak()) return { started: false };
   const clean = speakable(text).slice(0, 2500);
-  if (!clean) return Promise.resolve();
-  speechSynthesis.cancel();
+  if (!clean) return { started: true };
+  loadVoices();
+  // Safari drops an utterance spoken in the same moment as cancel(); and right after the microphone closes the
+  // phone is still switching its audio from recording to playback.
+  if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); await wait(150); }
+  const sinceMic = Date.now() - lastListenEnd;
+  if (sinceMic < 450) await wait(450 - sinceMic);
   const parts = clean.match(/[^.!?؟\n،]{1,220}[.!?؟\n،]?/g) || [clean];
   const v = pickVoice();
   const [pitch, rate] = IDENTITY[who] || [1, 1];
   speaking += 1;
   return new Promise((done) => {
-    let i = 0, finished = false;
-    const end = () => { if (!finished) { finished = true; speaking = Math.max(0, speaking - 1); done(); } };
+    let i = 0, finished = false, started = false;
+    const end = () => { if (!finished) { finished = true; speaking = Math.max(0, speaking - 1); keep.length = 0; done({ started }); } };
     const next = () => {
+      if (finished) return;
       if (i >= parts.length) return end();
       const u = new SpeechSynthesisUtterance(parts[i++].trim());
+      keep.push(u);
       if (v) u.voice = v;
-      u.lang = v?.lang || LANGS[0];
-      u.pitch = pitch; u.rate = rate;
+      u.lang = v?.lang || (EN ? 'en-US' : 'ar-SA'); // ar-SA is the Arabic every phone knows
+      u.pitch = pitch; u.rate = rate; u.volume = 1;
+      u.onstart = () => { started = true; };
       u.onend = next;
       u.onerror = (e) => (e.error === 'interrupted' || e.error === 'canceled' ? end() : next());
       speechSynthesis.speak(u);
       speechSynthesis.resume?.();
     };
     next();
+    // Silent device (no voice / audio blocked): give up after 2.5 s without a start, so the caller can react.
+    setTimeout(() => { if (!started && !finished) { speechSynthesis.cancel(); end(); } }, 2500);
     // Safety net: never wait forever on a device that does not fire end events.
-    setTimeout(end, Math.min(120_000, 4000 + clean.length * 110));
+    setTimeout(end, Math.min(120_000, 6000 + clean.length * 110));
   });
 }
 
 // iOS/Safari only allow speech that starts from a tap: speak a silent utterance inside the tap to unlock audio.
 let primed = false;
-export function primeSpeech() {
-  if (!canSpeak() || primed) return;
+export function primeSpeech(force = false) {
+  if (!canSpeak() || (primed && !force)) return;
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.resume?.(); primed = true; } catch { /* ignore */ }
 }
 export const stopSpeaking = () => { if (canSpeak()) speechSynthesis.cancel(); };
@@ -179,8 +196,8 @@ export const autoSpeak = { get: () => { try { return localStorage.getItem(KEY) =
 // ---------------- conversation mode ----------------
 
 const T = EN
-  ? { listen: 'Listening… speak now', think: 'Thinking…', speak: 'Speaking — tap to interrupt', idle: 'Tap to talk', end: 'End', noMic: 'Microphone access is blocked. Allow it from the address bar.', unsupported: 'Voice is not supported on this browser.', you: 'You' }
-  : { listen: 'بسمعك… اتكلم هسي', think: 'بيفكّر…', speak: 'بيتكلم — اضغط عشان تقاطعه', idle: 'اضغط واتكلم', end: 'إنهاء', noMic: 'المايك مقفول — اسمح بيه من شريط العنوان.', unsupported: 'المتصفح دا ما بيدعم الصوت.', you: 'إنت' };
+  ? { listen: 'Listening… speak now', think: 'Thinking…', speak: 'Speaking — tap to interrupt', idle: 'Tap to talk', end: 'End', noMic: 'Microphone access is blocked. Allow it from the address bar.', unsupported: 'Voice is not supported on this browser.', you: 'You', hear: 'Hear the reply', tapHear: 'Tap 🔊 to hear the reply', tip: 'If you hear nothing, check the silent switch and volume.', noSound: 'No sound — check the silent switch and the volume' }
+  : { listen: 'بسمعك… اتكلم هسي', think: 'بيفكّر…', speak: 'بيتكلم — اضغط عشان تقاطعه', idle: 'اضغط واتكلم', end: 'إنهاء', noMic: 'المايك مقفول — اسمح بيه من شريط العنوان.', unsupported: 'المتصفح دا ما بيدعم الصوت.', you: 'إنت', hear: 'اسمع الرد', tapHear: 'اضغط 🔊 عشان تسمع الرد', tip: 'لو ما سمعت حاجة، شيل الجهاز من الوضع الصامت وارفع الصوت.', noSound: 'ما في صوت — شيل الوضع الصامت وارفع الصوت' };
 
 /**
  * Hands-free voice conversation in a bottom sheet.
@@ -196,10 +213,12 @@ export function voiceConversation({ api, title, avatar = '🎧', ask, onClose })
     <button type="button" class="vc-orb" data-vc-orb aria-label="${T.idle}"><span class="vc-ring"></span><span class="vc-mic">🎙️</span></button>
     <div class="vc-state" aria-live="polite">${T.idle}</div>
     <div class="vc-you" dir="auto" data-no-tr></div>
-    <div class="vc-reply" dir="auto" data-no-tr></div></div>`);
+    <div class="vc-reply" dir="auto" data-no-tr></div>
+    <button type="button" class="btn btn-outline btn-sm vc-hear" data-vc-hear hidden>🔊 ${T.hear}</button>
+    <div class="vc-tip tiny muted" hidden>${T.tip}</div></div>`);
   document.body.appendChild(sheet);
   const $ = (s) => sheet.querySelector(s);
-  let alive = true, state = 'idle', stopListen = null;
+  let alive = true, state = 'idle', stopListen = null, lastReply = null;
   const set = (s, msg) => { state = s; sheet.dataset.state = s; $('.vc-state').textContent = msg || T[s] || ''; };
   const close = () => { if (!alive) return; alive = false; stopListen?.(); stopSpeaking(); sheet.remove(); onClose?.(); };
 
@@ -220,20 +239,37 @@ export function voiceConversation({ api, title, avatar = '🎧', ask, onClose })
         if (!alive) return;
         if (!r?.text) { set('idle'); return; }
         $('.vc-reply').textContent = `${r.name ? `${r.name}: ` : ''}${r.text}`;
+        lastReply = r;
         set('speak');
-        await speak(r.text, r.who);
-        if (alive && state === 'speak') turn(); // keep the conversation going
+        const { started } = await speak(r.text, r.who);
+        if (!alive) return;
+        if (!started) { // the phone blocked automatic sound: a tap always plays it
+          $('[data-vc-hear]').hidden = false; $('.vc-tip').hidden = false;
+          set('idle', T.tapHear);
+          return;
+        }
+        if (state === 'speak') turn(); // keep the conversation going
       },
       onEnd: (got) => { if (!got && alive && state === 'listen') set('idle'); },
     });
   };
   $('[data-vc-orb]').addEventListener('click', () => {
-    primeSpeech();
+    primeSpeech(true);
     if (state === 'speak') { stopSpeaking(); turn(); return; }
     if (state === 'listen') { stopListen?.(); return; }
     if (state === 'idle') turn();
   });
   $('[data-vc-end]').addEventListener('click', close);
+  $('[data-vc-hear]').addEventListener('click', async () => {
+    if (!lastReply) return;
+    primeSpeech(true);
+    $('[data-vc-hear]').hidden = true;
+    set('speak');
+    const { started } = await speak(lastReply.text, lastReply.who);
+    if (!started) { $('[data-vc-hear]').hidden = false; set('idle', T.noSound); return; }
+    $('.vc-tip').hidden = true;
+    if (alive && state === 'speak') turn();
+  });
   sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
   window.addEventListener('hashchange', close, { once: true });
   turn();
