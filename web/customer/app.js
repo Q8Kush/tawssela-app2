@@ -209,6 +209,7 @@ async function pageHome() {
     ${siteFooter()}
   `);
   trackAds(view);
+  rowArrows(view);
   // Auto-rotating hero
   const slides = $('#slides');
   const slideCount = d.banners.length + (d.adSpaces?.banner ? 1 : 0);
@@ -900,6 +901,24 @@ function authPage(mode) {
   };
 }
 
+/** Desktop: rows of stores scroll sideways with ‹ › buttons (a mouse has no sideways swipe). */
+function rowArrows(root) {
+  if (!matchMedia('(min-width: 900px)').matches) return;
+  root.querySelectorAll('.section').forEach((sec) => {
+    const row = sec.querySelector(':scope > .hscroll');
+    const head = sec.querySelector(':scope > .section-head');
+    if (!row || !head || row.scrollWidth <= row.clientWidth + 4 || head.querySelector('.row-arrows')) return;
+    const box = document.createElement('span');
+    box.className = 'row-arrows';
+    box.innerHTML = '<button type="button" class="icon-btn" data-dir="1" aria-label="السابق">›</button><button type="button" class="icon-btn" data-dir="-1" aria-label="التالي">‹</button>';
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dir]'); if (!b) return;
+      row.scrollBy({ left: Number(b.dataset.dir) * row.clientWidth * 0.9, behavior: 'smooth' }); // › moves right, ‹ moves left
+    });
+    head.appendChild(box);
+  });
+}
+
 // ---------------- Boot ----------------
 bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
@@ -911,6 +930,7 @@ const router = createRouter([
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); cleanup = [];
     routeCtl.abort(); routeCtl = new AbortController();
     scrollTo(0, 0);
+    document.documentElement.dataset.route = p.split('/')[1] || 'home'; // lets the desktop layout size each page
     $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p || (a.dataset.nav !== '/' && p.startsWith(a.dataset.nav))));
     renderCartBar();
   },

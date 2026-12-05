@@ -1,5 +1,5 @@
 // Network-first service worker: installable app shell, works offline for static files, never caches API.
-const CACHE = 'tawseela-customer-v33';
+const CACHE = 'tawseela-customer-v34';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/customer/", "/customer/app.js", "/shared/styles.css", "/shared/theme-boot.js", "/shared/prefs.js", "/shared/i18n.js", "/shared/ui.js", "/shared/api.js", "/shared/map.js", "/icons/icon-192.png", "/customer/customer.css"])).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-customer') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
