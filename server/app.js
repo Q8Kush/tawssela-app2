@@ -17,6 +17,7 @@ import { registerComplaints } from './routes/complaints.js';
 import { registerChat } from './routes/chat.js';
 import { registerAi } from './routes/ai.js';
 import { registerMigration } from './routes/migration.js';
+import { registerVoice } from './routes/voice.js';
 import { handoverState, handoverGuard } from './lib/migration.js';
 
 const WEB = path.join(ROOT, 'web');
@@ -30,6 +31,7 @@ export function buildRouter() {
   const r = new Router();
   registerPublic(r);
   registerAuth(r);
+  registerVoice(r);
   registerOtp(r);
   registerOwner(r);
   registerCustomer(r);

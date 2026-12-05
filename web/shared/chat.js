@@ -1,6 +1,7 @@
 // «تواصل مع الموظفين»: the in-app support chat (customer, store, courier). Live through the 'chat' event, with a
 // light polling fallback; the composer stays usable while the employee is typing.
 import { html, mount, esc, toast, errorToast, timeAgo } from './ui.js';
+import { canListen, listen, speak, stopSpeaking, primeSpeech, voiceConversation, waitForReply } from './voice.js';
 
 const linkify = (s) => esc(s).replace(/\n/g, '<br>');
 
@@ -14,6 +15,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     <div class="chat-list" id="ch-list" aria-live="polite"><div class="chat-loading">⏳ جاري فتح المحادثة…</div></div>
     <div class="chat-choices" id="ch-choices"></div>
     <form class="chat-compose" id="ch-form" autocomplete="off">
+      ${canListen() ? html`<button class="btn btn-ghost chat-mic" type="button" id="ch-mic" aria-label="تكلم بدل الكتابة" title="تكلم بدل الكتابة">🎤</button>` : ''}
       <textarea id="ch-text" rows="1" maxlength="1500" placeholder="اكتب رسالتك هنا…" aria-label="رسالتك"></textarea>
       <button class="btn btn-primary chat-send" type="submit" aria-label="إرسال">➤</button>
     </form>
@@ -39,7 +41,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   const head = (t) => html`<div class="chat-who"><span class="chat-av">${t.with.avatar}</span><div class="grow"><b>${t.with.name}</b><div class="tiny muted">${t.with.title}${t.deptAr ? ` · ${t.deptAr}` : ''}</div></div>
     <span class="badge ${t.stage === 'manager' ? 'amber' : t.stage === 'closed' ? 'dark' : 'green'}">${t.stageAr}</span></div>
     <div class="row chat-tools">${t.order ? html`<span class="tiny muted">🧾 الطلب <b class="num">${t.order.code}</b></span>` : ''}${t.complaint ? html`<span class="tiny muted">📝 الشكوى <b class="num">${t.complaint.code}</b></span>` : ''}
-      <span class="grow"></span>${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
+      <span class="grow"></span>${canListen() && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-primary" type="button" data-voice>🎙️ محادثة صوتية</button>` : ''}${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
       ${(t.stage === 'dept' || t.stage === 'manager') && t.messages.some((m) => m.sender === 'user') ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="resolved">✅ تم الحل — إنهاء المحادثة</button>` : ''}</div>`;
   const bubble = (m) => {
     if (m.sender === 'system') return `<div class="chat-sys">${linkify(m.body)}</div>`;
@@ -95,7 +97,40 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   });
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#ch-form').requestSubmit(); } });
   text.addEventListener('input', () => { text.style.height = ''; text.style.height = `${Math.min(text.scrollHeight, 120)}px`; });
+  // Voice: 🎤 dictates one message; «محادثة صوتية» is a hands-free conversation with the employee.
+  const lastMsg = async () => {
+    const d = await api.get('/api/chat'); const t = d.thread; const m = t?.messages.at(-1);
+    if (t) { thread = t; draw(t); }
+    return m && { id: m.id, mine: m.sender === 'user' || m.sender === 'system', pending: !!t.pending, text: m.body, who: m.key || 'sarah', name: m.name || t.with?.name };
+  };
+  let micStop = null;
+  $('#ch-mic')?.addEventListener('click', () => {
+    primeSpeech();
+    const mic = $('#ch-mic');
+    if (micStop) { micStop(); return; }
+    stopSpeaking();
+    mic.classList.add('rec'); text.placeholder = 'بسمعك… اتكلم';
+    micStop = listen({
+      api,
+      onInterim: (t) => { if (t) text.value = t; },
+      onFinal: (t) => { text.value = t; $('#ch-form').requestSubmit(); },
+      onError: (err) => toast(err === 'not-allowed' || err === 'service-not-allowed' ? 'اسمح للمتصفح باستخدام المايك من أيقونة القفل جنب العنوان' : err === 'unsupported' ? 'المتصفح دا ما بيدعم الصوت' : 'ما قدرت أسمع كويس — حاول تاني', 'error'),
+      onEnd: () => { micStop = null; mic.classList.remove('rec'); text.placeholder = 'اكتب رسالتك هنا…'; },
+    });
+  });
   el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-voice]')) {
+      const w = thread?.with || {};
+      voiceConversation({
+        api, title: `${w.name || 'خدمة العملاء'}${w.title ? ` — ${w.title}` : ''}`, avatar: w.avatar || '🎧',
+        ask: async (said) => {
+          const before = (await lastMsg())?.id;
+          await api.post('/api/chat', { text: said, ...(orderId ? { orderId: Number(orderId) } : {}) });
+          return waitForReply(lastMsg, before, 45_000);
+        },
+      });
+      return;
+    }
     const b = e.target.closest('[data-choice]');
     if (!b || !el.contains(b)) return;
     const c = b.dataset.choice;

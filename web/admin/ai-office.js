@@ -1,7 +1,7 @@
 // AI Office – المكتب الإلكتروني (owner only). Every number shown comes from recorded activity in the API.
 import { html, mount, $, fmtDateTime, timeAgo, toast, errorToast, modal, drawer, confirmDialog } from '/shared/ui.js';
 import { renderOffice } from './office.js';
-import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable, primeSpeech } from './voice.js';
+import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoiceAvailable, primeSpeech, voiceConversation, waitForReply } from './voice.js';
 
 const TABS = [
   ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '🏢', 'المكتب والموظفون'], ['tasks', '🗂️', 'المهام'],
@@ -16,7 +16,7 @@ const APPR_AR = { pending: 'بانتظار قرارك', executed: 'نُفّذ', 
 const SENDER = (s, emps) => (s === 'owner' ? { name: 'المدير العام', avatar: '👑' } : s === 'system' ? { name: 'النظام', avatar: '⚙️' } : emps[s] || { name: s, avatar: '🤖' });
 const voiceBar = () => html`${canListen() ? html`<button type="button" class="btn btn-outline" data-mic title="اضغط وتكلم">🎤</button>` : ''}${canSpeak() ? html`<button type="button" class="btn btn-ghost" data-spk title="قراءة كل الردود بصوت (حتى المكتوبة). لما تتكلم بالمايك الرد بيكون صوتي تلقائياً">${autoSpeak.get() ? '🔊' : '🔇'}</button>` : ''}`;
 /** Mic: transcribe into the input; send automatically unless recognition confidence is low (then the owner reviews it). */
-function wireVoice(form, send) {
+function wireVoice(form, send, api) {
   const input = form.querySelector('input[name=text]');
   const mic = form.querySelector('[data-mic]');
   const spk = form.querySelector('[data-spk]');
@@ -31,12 +31,9 @@ function wireVoice(form, send) {
     mic.classList.add('btn-danger'); mic.textContent = '⏺️';
     input.placeholder = 'بسمعك… اتكلم';
     stop = listen({
+      api,
       onInterim: (t) => { input.value = t; },
-      onFinal: (t, conf) => {
-        input.value = t;
-        if (conf !== null && conf > 0 && conf < 0.55) { toast('الكلام ما كان واضح تماماً — راجع النص وعدّله ثم اضغط إرسال'); input.focus(); return; }
-        send(t, true);
-      },
+      onFinal: (t) => { input.value = t; send(t, true); },
       onError: (err) => { if (err === 'retry-lang') return; toast(err === 'not-allowed' || err === 'service-not-allowed' ? 'اسمح للمتصفح باستخدام المايكروفون (من أيقونة القفل بجانب العنوان)' : err === 'no-speech' ? 'ما سمعت أي كلام، جرّب تاني' : err === 'unsupported' ? 'المتصفح دا ما بيدعم التعرف على الصوت — استخدم Chrome أو Edge' : `تعذّر التعرف على الصوت (${err})`); },
       onEnd: () => { stop = null; mic.classList.remove('btn-danger'); mic.textContent = '🎤'; input.placeholder = 'اكتب أو اضغط 🎤 وتكلم'; },
     });
@@ -113,6 +110,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       const d = await api.get(`/api/ai/chat?to=${to}`);
       mount(el, html`${RULES_NOTE}
         <div class="chips" style="margin-bottom:.8rem">${o.employees.map((e) => html`<a class="chip ${to === e.key ? 'active' : ''}" href="#/ai/chat?to=${e.key}">${e.avatar} ${e.name}</a>`)}</div>
+        ${canListen() ? html`<button type="button" class="btn btn-primary vc-start" id="vconv">🎙️ محادثة صوتية مع ${emps[to]?.name || 'أحمد'}</button>` : ''}
         <div class="card" style="display:flex;flex-direction:column;gap:.6rem;max-height:60vh;overflow:auto" id="chatlog">
           ${d.messages.length ? d.messages.map((m) => bubble(m, emps)) : html`<p class="muted small" style="${pre}">${d.help}</p>`}
         </div>
@@ -143,7 +141,15 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
         } catch (er) { errorToast(er); form.querySelector('button.btn-primary').disabled = false; }
       };
       form.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
-      wireVoice(form, send);
+      wireVoice(form, send, api);
+      $('#vconv')?.addEventListener('click', () => {
+        const last = async () => { const x = await api.get(`/api/ai/chat?to=${to}`); const l = x.messages.at(-1); return l && { id: l.id, mine: ['owner', 'system'].includes(l.sender) || l.kind === 'plan', text: l.body, who: l.sender, name: emps[l.sender]?.name }; };
+        voiceConversation({
+          api, title: `${emps[to]?.name || 'أحمد'} — ${emps[to]?.title || ''}`, avatar: emps[to]?.avatar || '🧑🏾‍💼',
+          ask: async (text) => { const before = (await last())?.id; await api.post('/api/ai/chat', { to, text, voice: true }); return waitForReply(last, before, 60_000); },
+          onClose: () => { if (el.isConnected) render(); },
+        });
+      });
     };
     await render();
   }
@@ -192,7 +198,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       if (mf) {
         const send = async (text, voice = false) => { voiceMode = voice; mf.querySelector('button.btn-primary').disabled = true; try { await api.post(`/api/ai/meetings/${id}/message`, { text, voice }); count = -1; await render(); } catch (er) { errorToast(er); } };
         mf.addEventListener('submit', (e) => { e.preventDefault(); const text = e.target.text.value.trim(); if (text) send(text); });
-        wireVoice(mf, send);
+        wireVoice(mf, send, api);
       }
       bind(el, { close: async () => {
         if (!(await confirmDialog({ title: 'إنهاء الاجتماع', message: 'أحمد حيكتب المحضر ويقفل الاجتماع.' }))) return;

@@ -49,6 +49,43 @@ let transport = null; // tests only: (provider, body, path) => response JSON
 export function setLlmTransport(fn) { if (process.env.NODE_ENV === 'test' || process.env.AI_TEST_TRANSPORT === '1') transport = fn; }
 export function resetLlmState() { state.clear(); modelCool.clear(); }
 
+/**
+ * Speech to text with Gemini (free tier): used when a browser has no speech recognition of its own.
+ * Audio is sent once to Google, never stored. Returns the words only.
+ */
+export async function transcribe(base64, mime, lang = 'ar') {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw Object.assign(new Error('stt_unavailable'), { ar: 'تحويل الصوت لنص غير متاح حالياً' });
+  const u = usage();
+  if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
+  const known = st('gemini').models || [];
+  const models = [...new Set([process.env.GEMINI_STT_MODEL, ...known.filter((m) => /flash/.test(m)), 'gemini-flash-latest'].filter(Boolean))].slice(0, 3);
+  const prompt = lang === 'en'
+    ? 'Transcribe this voice message exactly, in English. Output only the words spoken, nothing else. If nothing is said, output nothing.'
+    : 'اكتب الكلام الموجود في الرسالة الصوتية دي حرفياً بالعربي، بنفس اللهجة (غالباً سودانية) وبدون تصحيح أو إضافة أو شرح. اكتب الكلام بس. لو ما في كلام ما تكتب أي حاجة.';
+  let last;
+  for (const model of models) {
+    const t0 = Date.now();
+    try {
+      const body = { contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }], generationConfig: { temperature: 0, maxOutputTokens: 600 } };
+      const res = transport
+        ? await transport({ id: 'gemini' }, body, `/models/${model}:generateContent`)
+        : await (async () => {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw Object.assign(new Error(`gemini ${r.status}: ${j.error?.message || ''}`.slice(0, 200)), { httpStatus: r.status });
+          return j;
+        })();
+      const text = (res.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+      const um = res.usageMetadata || {};
+      q.run('INSERT INTO ai_usage(employee, task_id, model, prompt_tokens, completion_tokens, ok, ms) VALUES (?,?,?,?,?,1,?)', 'voice', null, `gemini:${model}:stt`, um.promptTokenCount || 0, um.candidatesTokenCount || 0, Date.now() - t0);
+      return text.replace(/^["«]|["»]$/g, '').slice(0, 1500);
+    } catch (e) { last = e; if (e.httpStatus && ![404, 429, 500, 502, 503].includes(e.httpStatus)) break; }
+  }
+  q.run('INSERT INTO ai_usage(employee, task_id, model, ok, error, ms) VALUES (?,?,?,0,?,0)', 'voice', null, 'gemini:stt', String(last?.message || 'failed').slice(0, 200));
+  throw Object.assign(new Error('stt_failed'), { ar: 'ما قدرت أفهم التسجيل — حاول تاني أو اكتب رسالتك' });
+}
+
 async function http(p, path, body, timeoutMs = null) {
   if (transport) return transport(p, body, path);
   const r = await fetch(`${p.baseUrl}${path}`, {

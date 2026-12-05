@@ -528,3 +528,23 @@ test('customer-facing replies carry the public policies (and no internal procedu
   assert.doesNotMatch(all, /موافقة المدير من شاشة|consult_colleague|القيد المزدوج/, 'internal procedures stay internal');
   assert.match(all, /كاش\) غير متاح/);
 });
+
+test('voice for everyone: a recording is transcribed (browsers without speech recognition), with checks and limits', async () => {
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  L.resetLlmState();
+  let seen = null;
+  L.setLlmTransport(async (p, body, path) => {
+    seen = { path, part: body.contents?.[0]?.parts?.[1]?.inline_data };
+    return { candidates: [{ content: { parts: [{ text: 'وين طلبي يا جماعة' }] } }], usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 8 } };
+  });
+  try {
+    const audio = `data:audio/webm;codecs=opus;base64,${Buffer.alloc(3000, 7).toString('base64')}`;
+    const r = await ok(api('POST', '/api/voice/transcribe', { token: customer, body: { audio } }));
+    assert.equal(r.text, 'وين طلبي يا جماعة');
+    assert.match(seen.path, /:generateContent$/); assert.equal(seen.part.mime_type, 'audio/webm');
+    const bad = await api('POST', '/api/voice/transcribe', { token: customer, body: { audio: 'data:text/html;base64,PGgxPg==' + 'A'.repeat(200) } });
+    assert.equal(bad.status, 400, 'only audio');
+    const anon = await api('POST', '/api/voice/transcribe', { body: { audio } });
+    assert.equal(anon.status, 401, 'signed-in people only');
+  } finally { L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
+});
