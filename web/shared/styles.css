@@ -416,3 +416,5 @@ html[data-theme="dark"] .vc-reply:not(:empty) { background: #1d1d24; }
 .chat-voicebar .btn { padding: .3rem .7rem; font-size: .85rem; border-radius: 999px; }
 .chat-say { background: none; border: 0; padding: 0 .1rem; margin-inline-end: .4rem; font-size: 1rem; cursor: pointer; line-height: 1; vertical-align: middle; }
 .chat-say:active { transform: scale(.9); }
+
+.vc-hear[hidden], .vc-tip[hidden] { display: none !important; }

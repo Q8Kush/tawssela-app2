@@ -19,7 +19,7 @@ let langIdx = 0;
 // ---------------- listening ----------------
 
 /** Browser speech recognition: one utterance. */
-function listenSR({ onInterim, onFinal, onError, onEnd }) {
+function listenSR({ onStart, onInterim, onFinal, onError, onEnd }) {
   const rec = new SR();
   rec.lang = LANGS[langIdx];
   rec.interimResults = true;
@@ -38,6 +38,7 @@ function listenSR({ onInterim, onFinal, onError, onEnd }) {
     if (e.error === 'language-not-supported' && langIdx < LANGS.length - 1) { langIdx += 1; return; }
     if (e.error !== 'no-speech' && e.error !== 'aborted') onError?.(e.error);
   };
+  rec.onaudiostart = () => onStart?.();
   rec.onend = () => { if (ended) return; ended = true; noteListenEnded(); const t = finalText.trim(); if (t) onFinal?.(t); onEnd?.(!!t); };
   try { rec.start(); } catch (e) { onError?.(e.message); onEnd?.(false); }
   return () => { try { rec.stop(); } catch { /* ignore */ } };
@@ -46,12 +47,13 @@ function listenSR({ onInterim, onFinal, onError, onEnd }) {
 const blobToDataUrl = (b) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
 
 /** Record the microphone until a pause (or 25 s), then transcribe on the server. */
-function listenRecorder({ api, onInterim, onFinal, onError, onEnd }) {
+function listenRecorder({ api, onStart, onInterim, onFinal, onError, onEnd }) {
   let stopped = false, rec = null, stream = null, ctx = null, timer = null;
   const finish = () => { if (!stopped) { stopped = true; try { rec?.state === 'recording' && rec.stop(); } catch { /* ignore */ } } };
   (async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      onStart?.();
       const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
       rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
       const chunks = [];
@@ -196,8 +198,8 @@ export const autoSpeak = { get: () => { try { return localStorage.getItem(KEY) =
 // ---------------- conversation mode ----------------
 
 const T = EN
-  ? { listen: 'Listening… speak now', think: 'Thinking…', speak: 'Speaking — tap to interrupt', idle: 'Tap to talk', end: 'End', noMic: 'Microphone access is blocked. Allow it from the address bar.', unsupported: 'Voice is not supported on this browser.', you: 'You', hear: 'Hear the reply', tapHear: 'Tap 🔊 to hear the reply', tip: 'If you hear nothing, check the silent switch and volume.', noSound: 'No sound — check the silent switch and the volume' }
-  : { listen: 'بسمعك… اتكلم هسي', think: 'بيفكّر…', speak: 'بيتكلم — اضغط عشان تقاطعه', idle: 'اضغط واتكلم', end: 'إنهاء', noMic: 'المايك مقفول — اسمح بيه من شريط العنوان.', unsupported: 'المتصفح دا ما بيدعم الصوت.', you: 'إنت', hear: 'اسمع الرد', tapHear: 'اضغط 🔊 عشان تسمع الرد', tip: 'لو ما سمعت حاجة، شيل الجهاز من الوضع الصامت وارفع الصوت.', noSound: 'ما في صوت — شيل الوضع الصامت وارفع الصوت' };
+  ? { listen: 'Listening… speak now', think: 'Thinking…', speak: 'Speaking — tap to interrupt', idle: 'Tap to talk', end: 'End', noMic: 'Microphone access is blocked. Allow it from the address bar.', unsupported: 'Voice is not supported on this browser.', you: 'You', hear: 'Hear the reply', tapHear: 'Tap 🔊 to hear the reply', tip: 'If you hear nothing, check the silent switch and volume.', noSound: 'No sound — check the silent switch and the volume', waitMic: 'Opening the microphone…', allowMic: 'Allow the microphone in the browser prompt above ↑' }
+  : { listen: 'بسمعك… اتكلم هسي', think: 'بيفكّر…', speak: 'بيتكلم — اضغط عشان تقاطعه', idle: 'اضغط واتكلم', end: 'إنهاء', noMic: 'المايك مقفول — اسمح بيه من شريط العنوان.', unsupported: 'المتصفح دا ما بيدعم الصوت.', you: 'إنت', hear: 'اسمع الرد', tapHear: 'اضغط 🔊 عشان تسمع الرد', tip: 'لو ما سمعت حاجة، شيل الجهاز من الوضع الصامت وارفع الصوت.', noSound: 'ما في صوت — شيل الوضع الصامت وارفع الصوت', waitMic: 'بيفتح المايك…', allowMic: 'اسمح بالمايك من الطلب اللي ظاهر فوق في المتصفح ↑' };
 
 /**
  * Hands-free voice conversation in a bottom sheet.
@@ -224,10 +226,13 @@ export function voiceConversation({ api, title, avatar = '🎧', ask, onClose })
 
   const turn = () => {
     if (!alive) return;
-    set('listen');
+    // Until the microphone really opens, say so: the browser may be waiting for the user to allow it.
+    set('listen', T.waitMic);
     $('.vc-you').textContent = '';
+    navigator.permissions?.query({ name: 'microphone' }).then((p) => { if (alive && state === 'listen' && p.state === 'prompt') $('.vc-state').textContent = T.allowMic; }).catch(() => {});
     stopListen = listen({
       api,
+      onStart: () => { if (alive && state === 'listen') set('listen'); },
       onInterim: (t) => { if (t) $('.vc-you').textContent = t; },
       onError: (e) => { if (e === 'not-allowed' || e === 'service-not-allowed') { set('idle', T.noMic); } else if (e === 'unsupported') set('idle', T.unsupported); },
       onFinal: async (text) => {

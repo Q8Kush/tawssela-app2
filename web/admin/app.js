@@ -1355,12 +1355,19 @@ function staffForm(d, u = null) {
 
 async function pageAudit({ query }) {
   const c = shell('audit', 'سجل نشاط الإدارة');
+  // Details are stored as JSON: show them as readable «key: value» pairs, skipping empty values.
+  const auditDetails = (raw) => {
+    let o; try { o = JSON.parse(raw || '{}'); } catch { return raw || ''; }
+    if (!o || typeof o !== 'object') return String(o ?? '');
+    return Object.entries(o).filter(([, v]) => v !== null && v !== '' && v !== undefined)
+      .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ');
+  };
   if (!isGM()) return denied(c);
   const { logs } = await api.get(`/api/admin/audit?${qs({ q: query.q })}`);
   mount(c, html`<div class="filters"><input class="input search" name="q" placeholder="بحث في الإجراءات أو الموظفين…" value="${query.q || ''}"><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
     <div class="table-wrap"><table class="table"><thead><tr><th>الوقت</th><th>المنفّذ</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th></tr></thead><tbody>
     ${logs.map((l) => html`<tr><td class="small">${fmtDateTime(l.created_at)}<div class="tiny muted">${timeAgo(l.created_at)}</div></td><td><b>${l.actor_name}</b></td><td><span class="badge ${/reject|suspend|cancel|delete|revoke|invalid/.test(l.action) ? 'red' : /approve|verified|settled|created/.test(l.action) ? 'green' : ''}">${l.action}</span></td>
-      <td class="small">${l.entity} <span class="num">${l.entity_id ?? ''}</span></td><td class="tiny muted" style="max-width:380px;overflow-wrap:anywhere">${l.details === '{}' ? '' : l.details}</td></tr>`)}</tbody></table></div>`);
+      <td class="small">${l.entity} <span class="num">${l.entity_id ?? ''}</span></td><td class="tiny muted" style="max-width:380px;overflow-wrap:anywhere">${auditDetails(l.details)}</td></tr>`)}</tbody></table></div>`);
   wireFilters(c, '#/audit', {});
 }
 
