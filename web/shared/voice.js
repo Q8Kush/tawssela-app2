@@ -110,16 +110,27 @@ function loadVoices() { voices = canSpeak() ? speechSynthesis.getVoices() : []; 
 if (canSpeak()) { loadVoices(); speechSynthesis.addEventListener?.('voiceschanged', loadVoices); }
 export const arabicVoiceAvailable = () => voices.some((v) => /^ar/i.test(v.lang));
 
-/** The most natural voice for the language: cloud/neural voices first, then any voice of the language. */
-function pickVoice() {
-  const pref = EN ? ['en-US', 'en-GB', 'en'] : ['ar-SD', 'ar-SA', 'ar-EG', 'ar-AE', 'ar'];
-  const ofLang = (l) => voices.filter((v) => v.lang?.toLowerCase().replace('_', '-').startsWith(l.toLowerCase()));
-  for (const l of pref) {
-    const vs = ofLang(l);
-    const best = vs.find((v) => /natural|neural|online|google|premium|enhanced|siri/i.test(v.name)) || vs[0];
-    if (best) return best;
+// Women on the team speak with a woman's voice, men with a man's.
+const FEMALE_STAFF = new Set(['noura', 'maryam', 'sarah', 'lian', 'hind']);
+const FEMALE_VOICE = /female|woman|hoda|zariyah|salma|amina|laila|layla|mariam|maryam|fatima|sana|rana|mouna|muna|hala|reem|noura|yasmin|samantha|zira|aria|jenny|libby|sonia|karen|moira|tessa|victoria|google (العربية|arabic)|google us english|google uk english female/i;
+const MALE_VOICE = /\bmale\b|naayf|hamed|shakir|majed|maged|tarik|tariq|omar|moaz|bassel|hamdan|fahed|david|mark|guy|ryan|daniel|alex|fred|google uk english male/i;
+export const voiceGender = (v) => (!v ? '' : MALE_VOICE.test(v.name) ? 'm' : FEMALE_VOICE.test(v.name) ? 'f' : '');
+
+/** The best voice for this speaker: right language, right gender, and the most natural (cloud/neural) quality. */
+function pickVoice(who = '') {
+  const pref = EN ? ['en-us', 'en-gb', 'en'] : ['ar-sd', 'ar-sa', 'ar-eg', 'ar-ae', 'ar'];
+  const want = FEMALE_STAFF.has(who) ? 'f' : who ? 'm' : '';
+  let best = null, bestScore = -1e9;
+  for (const v of voices) {
+    const lang = (v.lang || '').toLowerCase().replace('_', '-');
+    const li = pref.findIndex((l) => lang.startsWith(l));
+    if (li < 0) continue;
+    const g = voiceGender(v);
+    const score = (/natural|neural|online/i.test(v.name) ? 30 : /google|premium|enhanced|siri/i.test(v.name) ? 20 : 0)
+      + (want && g ? (g === want ? 25 : -25) : 0) - li;
+    if (score > bestScore) { bestScore = score; best = v; }
   }
-  return null;
+  return best;
 }
 
 /** Text as it should be heard: no emojis, markdown, codes or bracketed notes; numbers read cleanly. */
@@ -156,8 +167,11 @@ export async function speak(text, who = 'ahmed') {
   const sinceMic = Date.now() - lastListenEnd;
   if (sinceMic < 450) await wait(450 - sinceMic);
   const parts = clean.match(/[^.!?؟\n،]{1,220}[.!?؟\n،]?/g) || [clean];
-  const v = pickVoice();
-  const [pitch, rate] = IDENTITY[who] || [1, 1];
+  const v = pickVoice(who);
+  let [pitch, rate] = IDENTITY[who] || [1, 1];
+  // A voice of the other gender sounds odd when pushed up or down: keep it natural.
+  const g = voiceGender(v), want = FEMALE_STAFF.has(who) ? 'f' : 'm';
+  if (g && g !== want) pitch = 1;
   speaking += 1;
   return new Promise((done) => {
     let i = 0, finished = false, started = false;
