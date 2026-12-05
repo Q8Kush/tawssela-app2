@@ -161,6 +161,11 @@ export function registerOtp(r) {
     const replies = [];
     for (const entry of body.entry || []) {
       for (const ch of entry.changes || []) {
+        // Account events (display-name review, quality, limits): log the decision so the owner can see it.
+        if (ch.field && ch.field !== 'messages') {
+          const v0 = ch.value || {};
+          console.log(`[whatsapp] event ${ch.field}: ${JSON.stringify({ decision: v0.decision, name: v0.requested_verified_name, reason: v0.rejection_reason, event: v0.event, limit: v0.current_limit }).slice(0, 300)}`);
+        }
         // Inbound verification messages from users (reverse OTP).
         for (const m of ch.value?.messages || []) {
           const from = String(m.from || '').replace(/\D/g, '');

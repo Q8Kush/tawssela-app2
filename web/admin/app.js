@@ -1588,6 +1588,15 @@ function migrationActions() {
         foot: html`<button class="btn btn-danger" id="migok">تحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
       m.el.querySelector('#migok').addEventListener('click', (e) => busy(e.currentTarget, async () => { await setMode('redirect', m.el.querySelector('#migt').value.trim()); m.close(); }));
     },
+    wareg: async () => {
+      const m = modal({ title: 'تثبيت اسم واتساب الجديد', body: html`<p class="small" style="margin-bottom:.6rem">رمز الحماية هو رمز التحقق بخطوتين (6 أرقام) اللي حطيته للرقم في WhatsApp Manager. بيتبعت لـ Meta مباشرة وما بيتحفظ عندنا.</p>
+        <div class="field"><label>رمز الحماية</label><input class="input" id="wapin" dir="ltr" inputmode="numeric" maxlength="6" autocomplete="off" required></div>`,
+        foot: html`<button class="btn btn-primary" id="wapok">تثبيت</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+      m.el.querySelector('#wapok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+        const r = await api.post('/api/owner/whatsapp-number/register', { pin: m.el.querySelector('#wapin').value.trim() });
+        m.close(); toast(`تم — الاسم الظاهر الآن: ${r.status?.name || 'يتحدث خلال دقائق'}`, 'success'); router.run();
+      }));
+    },
     migsync: async () => {
       const m = modal({ title: 'مزامنة نهائية', body: html`<p class="small" style="margin-bottom:.6rem">ينسخ آخر نسخة من بيانات الخادم القديم إلى هنا ثم يعيد التشغيل. أنشئ رمز نقل جديداً في الخادم القديم والصقه هنا.</p>
         <div class="field"><label>رمز النقل</label><input class="input" id="migsc" dir="ltr" placeholder="mig_..." required></div>`,
@@ -1600,6 +1609,12 @@ function migrationActions() {
   };
 }
 
+const WA_NAME_STATUS = { APPROVED: 'تمت الموافقة', AVAILABLE_WITHOUT_REVIEW: 'متاح بدون مراجعة', PENDING_REVIEW: 'قيد المراجعة', DECLINED: 'مرفوض', NON_EXISTS: 'غير موجود', NONE: '—' };
+function cfgWa(r) {
+  const w = r?.status;
+  return w ? { ...w, newNameLabel: WA_NAME_STATUS[w.newNameStatus] || w.newNameStatus || '' } : null;
+}
+
 async function pageSecurity() {
   const c = shell('security', 'الأمان والجلسات');
   if (st.me.role !== 'super_admin') return denied(c);
@@ -1607,6 +1622,7 @@ async function pageSecurity() {
   const mig = await api.get('/api/owner/migration').catch(() => null);
   const demo = await api.get('/api/owner/demo').catch(() => null);
   const off = await api.get('/api/owner/offsite').catch(() => null);
+  const wa = cfgWa(await api.get('/api/owner/whatsapp-number').catch(() => null));
   const cfg = d.config;
   const flag = (on, yes, no) => (on ? html`<span class="badge green">✓ ${yes}</span>` : html`<span class="badge amber">${no}</span>`);
   mount(c, html`<div class="grid grid-4">
@@ -1621,6 +1637,11 @@ async function pageSecurity() {
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="pw">🔑 تغيير كلمة المرور</button><button class="btn btn-outline btn-sm" data-act="codes">🔁 رموز استرداد جديدة</button></div></div>
       <div class="card"><h4>حماية فورية</h4><p class="small muted" style="margin-bottom:.6rem">إذا شككت في أي دخول، أنهِ الجلسات ثم غيّر كلمة المرور.</p>
         <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn btn-dark btn-sm" data-act="revall">⛔ إنهاء جلساتي الأخرى</button><button class="btn btn-danger btn-sm" data-act="revstaff">⛔ إنهاء كل الجلسات (مع الموظفين)</button></div></div></div>
+    ${wa ? html`<div class="card" style="margin-top:1rem"><h4>💬 رقم واتساب</h4>
+      <p class="small" style="margin:.3rem 0">الرقم <b class="num" dir="ltr">${wa.number}</b> · الجودة ${wa.quality === 'GREEN' ? html`<span class="badge green">ممتازة</span>` : html`<span class="badge amber">${wa.quality || '—'}</span>`}</p>
+      <p class="small">الاسم الظاهر للعملاء: <b>${wa.name}</b>${wa.newName && wa.newName !== wa.name ? html` · الاسم الجديد المطلوب: <b>${wa.newName}</b> <span class="badge amber">${wa.newNameLabel}</span>` : ''}</p>
+      <p class="tiny muted" style="margin:.4rem 0 .6rem">بعد ما Meta توافق على الاسم الجديد، لازم يُعاد تسجيل الرقم عشان يظهر للعملاء. اكتب رمز الحماية (6 أرقام) اللي حطيته للرقم — الرمز ما بيتحفظ.</p>
+      <button class="btn btn-primary btn-sm" data-act="wareg">تثبيت الاسم الجديد</button></div>` : ''}
     ${demo && (demo.users || demo.stores) ? html`<div class="card" style="margin-top:1rem;border-color:var(--red)"><h4>🧹 البيانات التجريبية</h4>
       <p class="small" style="margin:.4rem 0">موجود حالياً: <b class="num">${demo.users}</b> حساب تجريبي · <b class="num">${demo.stores}</b> متجر · <b class="num">${demo.orders}</b> طلب${demo.realOrdersAtDemoStores ? html` (منها <b class="num">${demo.realOrdersAtDemoStores}</b> طلب تجربة من حسابات حقيقية على متاجر تجريبية)` : ''}.</p>
       <p class="tiny muted" style="margin-bottom:.6rem">احذفها يوم الإطلاق. الحسابات الحقيقية ما بتتأثر، وبتتأخذ نسخة احتياطية كاملة تلقائياً قبل الحذف.</p>

@@ -10,7 +10,7 @@ import {
 } from '../lib/security.js';
 import { logAuth, alertOwner } from '../lib/authlog.js';
 import { sendMail, mailConfigured } from '../lib/mailer.js';
-import { waConfigured } from '../lib/whatsapp.js';
+import { waConfigured, numberStatus, registerNumber } from '../lib/whatsapp.js';
 import { qrSvgDataUrl } from '../lib/qr.js';
 
 const LOCK_AFTER = 5, LOCK_MIN = 15;
@@ -259,6 +259,22 @@ export function registerOwner(r) {
   });
 
   // ---------------- Security centre (owner only) ----------------
+  // The WhatsApp sending number: its display name and review status straight from Meta.
+  r.get('/api/owner/whatsapp-number', async (ctx) => {
+    requireOwner(ctx);
+    try { return { status: await numberStatus() }; } catch (e) { throw err(502, `تعذر قراءة حالة الرقم من Meta: ${e.message}`, `Could not read the number from Meta: ${e.message}`); }
+  });
+  // Re-register the number so an approved new display name shows to customers. The PIN is not stored.
+  r.post('/api/owner/whatsapp-number/register', async (ctx) => {
+    requireOwner(ctx);
+    const pin = String(ctx.body?.pin || '');
+    if (!/^\d{6}$/.test(pin)) throw err(400, 'رمز الحماية 6 أرقام', 'The PIN is 6 digits');
+    limit(`wa-register:${ctx.user.id}`, 5, 60 * 60e3, 'محاولات كثيرة، حاول بعد ساعة', 'Too many attempts. Try again in an hour.');
+    try { await registerNumber(pin); } catch (e) { throw err(400, `رفضت Meta التسجيل: ${e.message}`, `Meta refused: ${e.message}`); }
+    audit(ctx.user.id, 'whatsapp.register', 'phone', null, {});
+    let status = null; try { status = await numberStatus(); } catch { /* shown next time */ }
+    return { ok: true, status };
+  });
   r.get('/api/owner/security', (ctx) => {
     requireOwner(ctx);
     const o = owner();

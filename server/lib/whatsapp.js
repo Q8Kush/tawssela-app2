@@ -157,3 +157,33 @@ export async function ensureWabaSubscription() {
     return false;
   }
 }
+
+/** The sending number as Meta sees it now: current and requested display name, review status, quality. */
+export async function numberStatus() {
+  const c = waConfig();
+  if (!c.token || !c.phoneNumberId || testTransport) return null;
+  const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}?fields=display_phone_number,verified_name,name_status,new_display_name,new_name_status,quality_rating,messaging_limit_tier`,
+    { headers: { Authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(15000) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error?.message || `HTTP ${res.status}`);
+  return {
+    number: j.display_phone_number || '', name: j.verified_name || '', nameStatus: j.name_status || '',
+    newName: j.new_display_name || '', newNameStatus: j.new_name_status || '', quality: j.quality_rating || '', tier: j.messaging_limit_tier || '',
+  };
+}
+
+/**
+ * Re-register the number with WhatsApp so an approved display-name change takes effect (Meta's documented last step).
+ * The 6-digit PIN is the number's two-step verification PIN; it is passed straight to Meta and never stored or logged.
+ */
+export async function registerNumber(pin) {
+  const c = waConfig();
+  if (!c.token || !c.phoneNumberId) throw new Error('WhatsApp is not configured');
+  const res = await fetch(`https://graph.facebook.com/${c.apiVersion}/${c.phoneNumberId}/register`, {
+    method: 'POST', headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', pin }), signal: AbortSignal.timeout(20000),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.success) throw new Error(j.error?.error_user_msg || j.error?.message || `HTTP ${res.status}`);
+  return true;
+}
