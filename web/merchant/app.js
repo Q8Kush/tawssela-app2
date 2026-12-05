@@ -129,7 +129,9 @@ async function pageOrders() {
   };
   const load = async () => { orders = (await api.get('/api/merchant/orders?scope=active')).orders; render(); };
   await load();
-  const timer = setInterval(render, 30000);
+  // A customer who already transferred is waiting: ring every 30 s until the store checks its account.
+  const waitingPay = () => orders.filter((o) => o.status === 'PLACED' && o.payment_method === 'direct_store' && o.payment_receipt && o.payment_status !== 'confirmed');
+  const timer = setInterval(() => { render(); if (st.soundOn && waitingPay().length) beep(2); }, 30000);
   routeCtl.signal.addEventListener('abort', () => clearInterval(timer));
   bind(c, {
     accept: async (el) => {
@@ -162,6 +164,7 @@ async function pageOrders() {
   const off = api.on((ev, d) => {
     if (ev === 'order' && d.store_id === st.store.id) {
       if (d.status === 'PLACED' && !orders.some((o) => o.id === d.id)) { if (st.soundOn) beep(4); toast(`🆕 طلب جديد #${d.code}`, 'orange'); }
+      if (d.remind === 'payment') { if (st.soundOn) beep(4); toast('⏰ عميل حوّل وينتظر تأكيدك — راجع حسابك وأكّد', 'orange'); }
       load();
     }
   });

@@ -40,6 +40,39 @@ export function expireUnacceptedOrders() {
   return n;
 }
 
+/**
+ * Keep the customer's wait short after a transfer: remind the store once, then ask operations staff to call it.
+ * The order still auto-cancels at merchant_accept_timeout_paid_min if nobody confirms.
+ */
+export function chaseUnconfirmedPayments() {
+  const remind = Number(getSetting('payment_check_remind_min', 3));
+  const escalate = Number(getSetting('payment_check_escalate_min', 8));
+  let n = 0;
+  if (remind) {
+    const rows = q.all(`SELECT o.id, o.code, o.store_id, s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id
+      WHERE o.status = 'PLACED' AND o.payment_method = 'direct_store' AND o.payment_status = 'pending' AND o.payment_receipt IS NOT NULL
+      AND o.payment_reminded_at IS NULL AND julianday('now') - julianday(COALESCE(o.payment_receipt_at, o.created_at)) > ? / 1440.0`, remind);
+    for (const o of rows) {
+      if (!q.run("UPDATE orders SET payment_reminded_at = datetime('now') WHERE id = ? AND payment_reminded_at IS NULL", o.id).changes) continue;
+      notify(o.owner_id, `⏰ العميل حوّل — الطلب ${o.code} ينتظرك`, 'راجع حسابك وأكّد وصول المبلغ عشان تبدأ التحضير. الطلب بيتلغى تلقائياً لو ما اتأكد.', '#/orders');
+      publish(`store:${o.store_id}`, 'order', { id: o.id, store_id: o.store_id, remind: 'payment' });
+      n++;
+    }
+  }
+  if (escalate) {
+    const rows = q.all(`SELECT o.id, o.code, s.name AS store_name, COALESCE(NULLIF(s.owner_contact, ''), u.phone) AS store_phone FROM orders o JOIN stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id
+      WHERE o.status = 'PLACED' AND o.payment_method = 'direct_store' AND o.payment_status = 'pending' AND o.payment_receipt IS NOT NULL
+      AND o.payment_escalated_at IS NULL AND julianday('now') - julianday(COALESCE(o.payment_receipt_at, o.created_at)) > ? / 1440.0`, escalate);
+    for (const o of rows) {
+      if (!q.run("UPDATE orders SET payment_escalated_at = datetime('now') WHERE id = ? AND payment_escalated_at IS NULL", o.id).changes) continue;
+      notifyStaff('orders.intervene', `📞 اتصل بالمتجر — الطلب ${o.code}`, `${o.store_name} لم يؤكد تحويل العميل خلال ${escalate} دقائق${o.store_phone ? ` · ${o.store_phone}` : ''}`, '#/orders');
+      publish('admin', 'badges', {});
+      n++;
+    }
+  }
+  return n;
+}
+
 /** Alert operations staff once about accepted orders that no courier has taken. */
 export function alertUnassignedOrders() {
   const mins = Number(getSetting('dispatch_alert_min', 10));
@@ -102,7 +135,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
+    for (const fn of [expireUnacceptedOrders, chaseUnconfirmedPayments, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

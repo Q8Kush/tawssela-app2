@@ -1078,6 +1078,9 @@ const MIGRATIONS = [
   // Store payments carry the bank receipt (إشعار الدفع) and the invoice; a refusal says why (not received / rejected).
   ['statement_payments', 'receipt', 'TEXT'],
   ['statement_payments', 'invoice', 'TEXT'],
+  // Fast payment checks: one reminder to the store, then one escalation to operations staff.
+  ['orders', 'payment_reminded_at', 'TEXT'],
+  ['orders', 'payment_escalated_at', 'TEXT'],
   ['statement_payments', 'reject_kind', 'TEXT'],
   ['statement_payments', 'reject_note', 'TEXT'],
   ['store_fines', 'receipt', 'TEXT'],

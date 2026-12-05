@@ -604,6 +604,12 @@ const TRACK_STEPS = [
   ['PICKED_UP', 'المندوب استلم الطلب', ''], ['ON_THE_WAY', 'في الطريق إليك', ''], ['DELIVERED', 'تم التوصيل', 'بالهناء والشفاء!'],
 ];
 
+// Live "mm:ss" since the customer's transfer (corrected for the server clock).
+setInterval(() => document.querySelectorAll('[data-elapsed]').forEach((el) => {
+  const t = Math.max(0, Math.floor((Date.now() - Number(el.dataset.skew || 0) - Date.parse(el.dataset.elapsed)) / 1000));
+  el.textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}), 1000);
+
 async function pageOrder({ params }) {
   renderTop({ search: false, title: 'تتبع الطلب', back: '#/orders' });
   if (!requireLogin()) return;
@@ -625,6 +631,9 @@ async function pageOrder({ params }) {
       ${o.courier && !failed && o.status !== 'DELIVERED' ? html`<div class="card row" style="margin-top:.8rem"><div class="media" style="width:48px;height:48px;border-radius:50%"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
         <div class="grow"><b>${o.courier.name}</b><div class="tiny muted">${VEHICLE_AR[o.courier.vehicle_type]} · ${o.courier.plate || ''} ${o.courier.rating ? html`· ⭐ <span class="num">${o.courier.rating}</span>` : ''}</div></div>
         <a class="btn btn-primary btn-sm" href="tel:${o.courier.phone}">📞 اتصال</a></div>` : ''}
+      ${o.payment_wait ? html`<div class="card pay-wait" style="margin-top:.8rem;border:1.5px solid var(--amber)">
+        <div class="row between" style="gap:.6rem;align-items:center"><b>⏳ المتجر بيتحقق من وصول تحويلك</b><span class="num" data-elapsed="${o.payment_wait.since}" data-skew="${Date.now() - Date.parse(o.payment_wait.serverNow)}"></span></div>
+        <p class="small muted" style="margin:.35rem 0 0">عادة خلال 3 إلى 5 دقائق. لو المتجر اتأخر، فريق زول فود بيتصل بيه فوراً. لو ما أكّد خلال ${o.payment_wait.minutes} دقيقة، الطلب بيتلغى تلقائياً والمتجر ملزم يرجّع لك المبلغ.</p></div>` : ''}
       ${!failed && o.status !== 'DELIVERED' ? html`<div class="map" id="tmap" style="margin-top:.8rem"></div>` : ''}
       <div class="section card"><ul class="timeline">${TRACK_STEPS.map(([s, t, sub], i) => {
         const ev = o.events.find((e) => e.to_status === s);

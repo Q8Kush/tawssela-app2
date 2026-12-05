@@ -361,3 +361,25 @@ test('approved money model: store keeps 100% of items, delivery split 40% courie
   const s = splitDelivery(25000, 40); assert.deepEqual([s.courier, s.platform], [10000, 15000]);
   await ok(api('POST', `/api/merchant/orders/${o.id}/reject`, { token: merchant, body: { reason: 'اختبار' } }));
 });
+
+test('a transfer waiting for the store: reminder at 3 min, staff call at 8 min, customer sees the deadline', async () => {
+  const { chaseUnconfirmedPayments } = await import('../server/lib/jobs.js');
+  (await import('../server/lib/security.js')).resetLimits(); // earlier tests used up the hourly order allowance
+  const o = await place();
+  const owner = q.get('SELECT s.owner_id FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.id = ?', o.id).owner_id;
+  q.run("UPDATE orders SET payment_receipt_at = datetime('now', '-4 minutes') WHERE id = ?", o.id);
+  chaseUnconfirmedPayments();
+  assert.ok(q.get('SELECT payment_reminded_at FROM orders WHERE id = ?', o.id).payment_reminded_at, 'store reminded');
+  assert.match(q.get('SELECT title FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1', owner).title, /ينتظرك/);
+  assert.equal(q.get('SELECT payment_escalated_at FROM orders WHERE id = ?', o.id).payment_escalated_at, null, 'not escalated yet');
+  q.run("UPDATE orders SET payment_receipt_at = datetime('now', '-9 minutes') WHERE id = ?", o.id);
+  const before = q.get('SELECT COUNT(*) AS n FROM notifications WHERE title LIKE ?', '%اتصل بالمتجر%').n;
+  chaseUnconfirmedPayments(); chaseUnconfirmedPayments();
+  assert.ok(q.get('SELECT payment_escalated_at FROM orders WHERE id = ?', o.id).payment_escalated_at, 'staff alerted');
+  const after = q.get('SELECT COUNT(*) AS n FROM notifications WHERE title LIKE ?', '%اتصل بالمتجر%').n;
+  assert.ok(after > before, 'staff notified');
+  assert.equal(chaseUnconfirmedPayments(), 0, 'each step happens once');
+  const tok = await login(q.get('SELECT phone FROM users WHERE id = (SELECT customer_id FROM orders WHERE id = ?)', o.id).phone, 'customer');
+  const d = (await ok(api('GET', `/api/customer/orders/${o.id}`, { token: tok }))).order;
+  assert.ok(d.payment_wait && d.payment_wait.minutes === 20 && Date.parse(d.payment_wait.deadline) > Date.parse(d.payment_wait.since), 'customer sees the wait and the deadline');
+});

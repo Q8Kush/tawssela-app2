@@ -174,7 +174,7 @@ async function pageWallet() {
   const [w, po] = await Promise.all([api.get('/api/courier/wallet'), api.get('/api/courier/payout')]);
   mount(view, html`
     <div class="card card-dark" style="margin-top:1rem"><div class="small" style="opacity:.85">أرباح مستحقة لك من زول فود</div><div style="font-size:2rem;font-weight:800">${money(w.earnings)}</div>
-      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. كل يوم بعد إقفال اليوم (الساعة 1 صباحاً) تُحوَّل أرباحك لحسابك، ويصلك إشعار «تم صرف» برقم العملية.</div></div>
+      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. كل يوم بعد إقفال اليوم (الساعة 1 صباحاً) تُحوَّل أرباحك لحسابك، ويصلك إشعار «تم صرف» برقم العملية. حقك ما مربوط بتحويلات المتاجر — بيصلك في موعده دائماً.</div></div>
     <div class="card" style="margin-top:1rem">
       <div class="row between"><b>🏦 حساب استلام أرباحك</b>${po.account ? html`<span class="badge green">مضاف</span>` : html`<span class="badge amber">مطلوب</span>`}</div>
       ${po.account && !st.editPayout ? html`<div class="small" style="margin-top:.4rem">${po.methods[po.method] || ''}: <b class="num">${po.account}</b> · ${po.name}</div><button class="btn btn-sm btn-outline" style="margin-top:.5rem" data-act="editpo">تعديل الحساب</button>`

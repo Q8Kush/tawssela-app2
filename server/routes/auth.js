@@ -62,7 +62,7 @@ export function registerAuth(r) {
   r.post('/api/auth/login', ({ body, ip, ua }) => {
     const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)) }, body);
     // Per network too, so one device cannot try a common password across many phone numbers.
-    limit(`login-ip:${ip}`, 40, 15 * 60e3, 'محاولات دخول كثيرة من هذه الشبكة، حاول بعد 15 دقيقة', 'Too many sign-in attempts from this network. Try again in 15 minutes.');
+    limit(`login-ip:${ip}`, Number(process.env.AUTH_RATE_LIMIT) >= 1000 ? Number(process.env.AUTH_RATE_LIMIT) : 40, 15 * 60e3, 'محاولات دخول كثيرة من هذه الشبكة، حاول بعد 15 دقيقة', 'Too many sign-in attempts from this network. Try again in 15 minutes.');
     limit(`login-phone:${b.phone}`, 10, 15 * 60e3, 'محاولات دخول كثيرة لهذا الرقم، حاول بعد 15 دقيقة', 'Too many sign-in attempts for this number. Try again in 15 minutes.');
     const u = q.get('SELECT * FROM users WHERE phone = ?', b.phone);
     if (!u) burnPasswordCheck(b.password);

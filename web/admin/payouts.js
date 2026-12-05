@@ -52,6 +52,7 @@ export async function pagePayouts(_ctx, D) {
 
     <section class="fin-sec"><h3>② أرباح المناديب — حوّل ثم أدخل رقم العملية</h3>
       <p class="tiny muted">انسخ رقم الحساب والمبلغ، حوّل من تطبيق البنك، ثم اكتب رقم العملية واضغط «تم التحويل». يُسجَّل في الدفاتر فوراً ويصل للمندوب إشعار.</p>
+      <p class="tiny" style="margin:.2rem 0 .5rem"><b>السياسة:</b> كل مندوب ياخد حقه كاملاً في موعده (قبل الساعة 2 صباحاً) حتى لو متجر طلباته ما حوّل بعد — زول فود تسترد من المتجر عبر كشفه ونظام الانضباط.</p>
       ${d.couriers.length ? html`<div class="pay-list">${d.couriers.map((x) => html`<div class="card pay-row ${x.amount < 0 ? 'owes' : ''}">
         <div class="grow"><b>${x.name}</b> <span class="tiny muted num">${x.phone}</span> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} توصيلة · يوم ${x.day}</span>
           ${x.amount < 0 ? html`<div class="small red">على المندوب لزول فود (خصومات) — يُحصَّل منه</div>`

@@ -1,5 +1,5 @@
 // Customer endpoints: addresses, quotes, orders, cancellation, ratings, prescriptions.
-import { q, tx } from '../db.js';
+import { q, tx, getSetting } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
@@ -106,6 +106,12 @@ export function registerCustomer(r) {
     const o = ownOrder(user, params.id);
     const d = orderDetail(o.id);
     if (d.courier) { delete d.courier.photo; }
+    // While the store checks a transfer, tell the customer how long it may take at most (then it auto-cancels).
+    if (d.status === 'PLACED' && d.payment_method === 'direct_store' && d.payment_status !== 'confirmed' && d.payment_receipt) {
+      const mins = Number(getSetting('merchant_accept_timeout_paid_min', 20)) || Number(getSetting('merchant_accept_timeout_min', 8));
+      const from = Date.parse(`${(d.payment_receipt_at || d.created_at).replace(' ', 'T')}Z`);
+      d.payment_wait = { since: new Date(from).toISOString(), deadline: new Date(from + mins * 60e3).toISOString(), minutes: mins, serverNow: new Date().toISOString() };
+    }
     return { order: d };
   });
 
