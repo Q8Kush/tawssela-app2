@@ -150,7 +150,8 @@ export async function ensureWabaSubscription() {
     const h = pjh.health_status || {};
     const blocks = (h.entities || []).flatMap((x) => (x.errors || []).map((er) => `${x.entity_type}: ${er.error_code} ${er.error_description || ''} ${er.possible_solution || ''}`));
     console.log(`[whatsapp] number ${ph.status} ${JSON.stringify({ number: pjh.display_phone_number, name: pjh.verified_name, nameStatus: pjh.name_status, quality: pjh.quality_rating, platform: pjh.platform_type, status: pjh.status, mode: pjh.account_mode, tier: pjh.messaging_limit_tier, canSend: h.can_send_message, error: pjh.error?.message }).slice(0, 400)}`);
-    for (const b of blocks) console.error(`[whatsapp] health: ${b}`.slice(0, 400));
+    // Voice calling (SIP) is not used by ZOL FOOD, so its "not configured" notices are not problems.
+    for (const b of blocks) (/ 13802[45] /.test(b) ? console.log : console.error)(`[whatsapp] health: ${b}`.slice(0, 400));
     return post.ok;
   } catch (e) {
     console.error('[whatsapp] WABA subscribe failed', e.message);

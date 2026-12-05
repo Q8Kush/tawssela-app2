@@ -481,3 +481,50 @@ test('team of 10: Hind scans risks (signals, no verdict) and Sami measures store
   assert.deepEqual(p1.intents.map((i) => i.who), ['sami']);
   assert.ok(parseCommand('في أي احتيال أو حاجة مريبة؟').intents.some((i) => i.who === 'hind'));
 });
+
+test('every employee is briefed with the current handbook, its own expertise and the expert method (live numbers)', async () => {
+  const K = await import('../server/ai/knowledge.js');
+  const { setSetting } = await import('../server/db.js');
+  setSetting('store_pay_deadline_hours', 7);
+  try {
+    const hb = K.staffHandbook();
+    assert.match(hb, /معتمد نهائياً/, 'payment model approved');
+    assert.match(hb, /بعد 7 ساعات/, 'numbers come from live settings');
+    assert.match(hb, /قبل 02:00/, 'couriers paid by 02:00 whatever the store does');
+    assert.match(hb, /كاش\) غير متاح/, 'cash on delivery off');
+    assert.doesNotMatch(hb, /تسوية أسبوعية|تجريبي/, 'no outdated policy');
+    for (const k of Object.keys(K.EXPERTISE)) {
+      const t = K.expertiseFor(k);
+      assert.ok(t.length > 300, `${k} has a real playbook`);
+      assert.doesNotMatch(t, /\$\{/, `${k}: every placeholder filled`);
+    }
+    // The prompt the model actually receives
+    process.env.GROQ_API_KEY = 'test-groq';
+    L.resetLlmState();
+    const seen = {};
+    L.setLlmTransport(async (p, body, path) => {
+      if (path === '/models') return { data: [{ id: 'openai/gpt-oss-120b' }] };
+      const sys = body.messages[0]?.content || '';
+      const who = /أنت (\S+)،/.exec(sys)?.[1];
+      if (who) seen[who] = sys;
+      return { choices: [{ message: { content: 'تمام يا مدير.' } }] };
+    });
+    for (const [key, name] of [['maryam', 'مريم'], ['omar', 'عمر'], ['khalid', 'خالد']]) {
+      await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: key, text: 'اشرح لي دورك باختصار' } }));
+      const sys = seen[name];
+      assert.ok(sys, `${name} got a system prompt`);
+      assert.match(sys, /دليل التشغيل الحالي/); assert.match(sys, /منهجية عملك/); assert.match(sys, /خبرتك/);
+      assert.ok(sys.length < 20000, `${name} prompt stays compact (${sys.length})`);
+    }
+    assert.match(seen['مريم'], /القيد المزدوج/); assert.match(seen['عمر'], /وقائع مثبتة/); assert.match(seen['خالد'], /GPS/);
+  } finally { L.setLlmTransport(null); delete process.env.GROQ_API_KEY; L.resetLlmState(); setSetting('store_pay_deadline_hours', 6); }
+});
+
+test('customer-facing replies carry the public policies (and no internal procedures)', async () => {
+  const { factsFor } = await import('../server/lib/wasupport.js');
+  const f = factsFor('249900000000', null, 'كيف ادفع؟');
+  assert.ok(f.policies?.model && f.policies.waiting && f.policies.complaints && f.policies.couriers);
+  const all = JSON.stringify(f.policies);
+  assert.doesNotMatch(all, /موافقة المدير من شاشة|consult_colleague|القيد المزدوج/, 'internal procedures stay internal');
+  assert.match(all, /كاش\) غير متاح/);
+});

@@ -12,6 +12,7 @@ import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
 import { detectIntent, instant, storeIn, factsFor, safeAiReply, STATUS_AR, norm } from './wasupport.js';
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
+import { publicHandbook } from '../ai/knowledge.js';
 import { HttpError } from './http.js';
 import { openCase, handleChoice, partyText, kindOf } from './disputes.js';
 
@@ -35,7 +36,7 @@ export const DEPTS = {
   ],
   merchant: [
     D('store_ops', '🏪 المتجر والطلبات', 'noura', 'الطلبات، الحالة، ساعات العمل، القائمة'),
-    D('finance', '💰 الحسابات والتسويات', 'maryam', 'الرصيد، الكشوفات الأسبوعية، الدفعات'),
+    D('finance', '💰 الحسابات والتسويات', 'maryam', 'الرصيد، الكشوفات اليومية، الدفعات'),
     D('dispute', '⚖️ نزاع أو شكوى', 'omar', 'خلاف مع عميل أو مندوب، شكوى على المتجر'),
     D('ads', '📣 الإعلانات والترويج', 'lian', 'الباقات، المساحات، الحملات'),
     D('docs', '📄 التسجيل والمستندات', 'noura', 'الاعتماد، المستندات، رسوم التسجيل'),
@@ -113,7 +114,7 @@ function orderFacts(id, userId, field = 'customer_id') {
     timeline: q.all('SELECT to_status, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: STATUS_AR[e.to_status] || e.to_status, note: e.note, at: e.created_at })) };
 }
 function factsFor2(t, user, text) {
-  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] } };
+  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] }, policies: publicHandbook() };
   const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
   if (t.role === 'customer') {
     const f = { ...base, ...factsFor(`app:${user.id}`, user, text) };

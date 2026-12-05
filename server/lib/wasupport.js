@@ -12,6 +12,7 @@
 //     alerts the owner (worker SLA check).
 // Replies stay inside the customer-opened 24-hour window, so they are free. Every message in/out is logged for
 // the staff transcript and for conversation context.
+import { publicHandbook } from '../ai/knowledge.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { notify, publish } from './events.js';
@@ -161,8 +162,7 @@ export function factsFor(from, cust, text) {
     cities: activeCities().map((c) => ({ name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
     comingSoon: soonCities(),
     cityInQuestion: city?.name_ar || null, storesInThatCity: stores,
-    payment: 'العميل يحوّل قيمة الطلب كاملة (الأصناف + التوصيل) لحساب المتجر البنكي الظاهر عند إتمام الطلب، ويكتب رقم العملية ويرفع صورة الإيصال، والمتجر يؤكد الاستلام. ما في رسوم خدمة على العميل.',
-    cancel: 'العميل يقدر يلغي الطلب من التطبيق قبل قبول المتجر. بعد القبول يتواصل مع خدمة العملاء.',
+    policies: publicHandbook(), // how payment, waiting, cancellation, complaints, stores, couriers and accounts work (live numbers)
     customer: cust ? { name: firstName(cust.name), lastOrders: q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id).map((o) => ({ code: o.code, store: o.store, status: STATUS_AR[o.status] || o.status })) } : null,
   };
 }
@@ -323,7 +323,7 @@ export function instant(intent, from, cust, accounts, text) {
       const soon = soonCities();
       return `📍 زول فود متاحة الآن في: ${activeCities().map((x) => x.name_ar).join('، ')}.${soon.length ? `\nقريباً: ${soon.join('، ')}.` : ''}\n${SIGN.sarah}`;
     }
-    case 'payment': return `💳 طريقة الدفع:\nبعد ما تختار طلبك، التطبيق بيعرض ليك حساب المتجر البنكي. حوّل المبلغ كامل (الأصناف + التوصيل)، اكتب رقم العملية وارفع صورة الإيصال، والمتجر بيأكد ويبدأ التجهيز.\nما في رسوم خدمة إضافية على العميل.\n${SIGN.sarah}`;
+    case 'payment': return `💳 طريقة الدفع:\nبعد ما تختار طلبك، التطبيق بيعرض ليك حساب المتجر البنكي. حوّل المبلغ كامل (الأصناف + التوصيل)، اكتب رقم العملية وارفع صورة الإيصال، والمتجر بيأكد ويبدأ التجهيز (عادة خلال 3 إلى 5 دقائق).\nلو المتجر ما أكّد في الوقت، الطلب بيتلغى تلقائياً والمتجر ملزم يرجّع ليك المبلغ.\nالدفع عند الاستلام (كاش) غير متاح حالياً، وما في رسوم خدمة إضافية على العميل.\n${SIGN.sarah}`;
     case 'howto': return `🛵 الطلب من زول فود في 4 خطوات:\n1. افتح التطبيق: ${publicUrl()}/customer/\n2. اختار المطعم أو الصيدلية أو السوبر ماركت\n3. أضف الأصناف للسلة وحدد عنوانك\n4. حوّل المبلغ لحساب المتجر وارفع الإيصال — وتابع طلبك لحظة بلحظة\n${SIGN.sarah}`;
     case 'cancel': return `تقدر تلغي الطلب من التطبيق ← «طلباتي» ← الطلب ← «إلغاء» قبل ما المتجر يقبله.\nلو المتجر قبل الطلب وعايز تلغي، اكتب 6 وموظف حيساعدك فوراً.\n${SIGN.sarah}`;
     case 'join':
