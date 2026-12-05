@@ -68,7 +68,7 @@ export function renderOffice(el, overview, { api }) {
     <div class="office-floor">
       <div class="exec-zone"><span class="rug"></span>${exec ? desk(exec, true) : ''}</div>
       <div class="desks">${team.map((e) => desk(e))}</div>
-      <span class="plant p1">🪴</span><span class="plant p2">🌿</span><span class="cooler">🚰</span>
+      <span class="plant p1">🌱</span><span class="plant p2">🌿</span><span class="cooler">🚰</span>
     </div>
     <div class="office-ticker"><span class="live"><span class="dot"></span> مباشر</span><div class="tk-track" id="office-ticker">${ticker(emps)}</div></div>
   </section>`);

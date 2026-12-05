@@ -1112,9 +1112,18 @@ export function openDb(file = config.dbFile) {
   applyLedgerV3();
   applyDuesPolicyV1();
   applyDuesPolicyV2();
+  replaceNewEmoji(db);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;
+}
+
+/** Emoji newer than Unicode 12 (🫘 🫓 🫗 🪪 🪴) show as empty boxes on Windows 10 and older phones: swap them for widely supported ones. */
+const EMOJI_SWAP = [['🫘', '🥣'], ['🫓', '🥞'], ['🫗', '🧴'], ['🪪', '🆔'], ['🪴', '🌱']];
+function replaceNewEmoji(d) {
+  for (const [t, c] of [['stores', 'logo'], ['products', 'image'], ['banners', 'emoji']]) {
+    for (const [a, b] of EMOJI_SWAP) d.prepare(`UPDATE ${t} SET ${c} = REPLACE(${c}, ?, ?) WHERE instr(${c}, ?) > 0`).run(a, b, a);
+  }
 }
 
 /** Databases from v1 restricted payment_method to cod/bankak; rebuild the table without that CHECK, keeping all rows. */

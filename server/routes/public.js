@@ -96,7 +96,7 @@ export function registerPublic(r) {
       sections: city.active ? [
         { key: 'featured', title: 'مميز في زول فود ⭐', sponsored: true, stores: featuredRow },
         { key: 'suggested', title: 'مقترح لك 🔥', sponsored: true, stores: suggestedRow.sort(openFirst) },
-        { key: 'sudanese', title: 'أكل سوداني أصيل 🇸🇩', stores: stores.filter((s) => s.tags.includes('سوداني')).sort(openFirst) },
+        { key: 'sudanese', title: 'أكل سوداني أصيل 🍲', stores: stores.filter((s) => s.tags.includes('سوداني')).sort(openFirst) },
         { key: 'fast', title: 'الأسرع توصيلاً ⚡', stores: [...stores].sort((a, b) => openFirst(a, b) || a.etaMinutes - b.etaMinutes).slice(0, 10) },
         { key: 'fastfood', title: 'وجبات سريعة ومقرمشات 🍔', stores: stores.filter((s) => s.tags.includes('وجبات سريعة')).sort(openFirst) },
         { key: 'top', title: 'الأعلى تقييماً ⭐', stores: stores.filter((s) => s.rating).sort((a, b) => openFirst(a, b) || b.rating - a.rating).slice(0, 10) },

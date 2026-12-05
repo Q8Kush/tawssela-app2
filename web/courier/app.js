@@ -245,7 +245,7 @@ function docsForm(p = {}) {
   return html`<form id="df">
     <div class="field"><label>نوع المركبة</label><select class="input" name="vehicleType" id="veh">${Object.entries(VEHICLE_AR).map(([k, v]) => html`<option value="${k}" ${p.vehicle_type === k ? 'selected' : ''}>${v}</option>`)}</select></div>
     <div class="field" id="plate-f"><label>رقم اللوحة</label><input class="input" name="plate" value="${p.plate || ''}" maxlength="20"></div>
-    ${[['idDoc', '🪪 صورة الهوية الوطنية', true], ['licenseDoc', '📄 رخصة القيادة', false], ['photo', '🤳 صورة شخصية واضحة', true]].map(([k, t, req]) => html`
+    ${[['idDoc', '🆔 صورة الهوية الوطنية', true], ['licenseDoc', '📄 رخصة القيادة', false], ['photo', '🤳 صورة شخصية واضحة', true]].map(([k, t, req]) => html`
       <div class="doc" style="margin-bottom:.5rem" id="d-${k}"><div class="thumb" id="t-${k}">📷</div><div class="grow"><b>${t}</b> ${req ? html`<span class="badge solid">مطلوب</span>` : html`<span class="badge" id="lic-badge">مطلوب للمركبات</span>`}</div>
         <label class="btn btn-sm btn-outline"><input type="file" accept="image/*${k !== 'photo' ? ',application/pdf' : ''}" class="sr-only" data-f="${k}">رفع</label></div>`)}
     <button class="btn btn-primary btn-lg btn-block" id="dsend" style="margin-top:.6rem">إرسال</button></form>`;

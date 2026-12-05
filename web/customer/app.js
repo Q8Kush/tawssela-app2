@@ -176,7 +176,7 @@ function storeCard(s) {
 }
 
 // ---------------- Home ----------------
-const QUICK = [['🇸🇩', 'سوداني', 'restaurant'], ['🫘', 'فطور', 'restaurant'], ['🍔', 'برجر', 'restaurant'], ['🌯', 'شاورما', 'restaurant'], ['🍕', 'بيتزا', 'restaurant'],
+const QUICK = [['🍲', 'سوداني', 'restaurant'], ['🥣', 'فطور', 'restaurant'], ['🍔', 'برجر', 'restaurant'], ['🌯', 'شاورما', 'restaurant'], ['🍕', 'بيتزا', 'restaurant'],
   ['🍗', 'فرايد تشيكن', 'restaurant'], ['🍖', 'مشويات', 'restaurant'], ['🐟', 'أسماك', 'restaurant'], ['💊', 'صيدلية', 'pharmacy'], ['🛒', 'بقالة', 'supermarket']];
 const THEME_BG = { orange: 'grad-orange', black: 'grad-black', sudanese: 'grad-sudanese', fastfood: 'grad-fastfood', pharmacy: 'grad-pharmacy', supermarket: 'grad-supermarket' };
 
