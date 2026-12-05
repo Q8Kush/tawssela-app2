@@ -411,3 +411,8 @@ html[data-theme="dark"] .vc-reply:not(:empty) { background: #1d1d24; }
 @keyframes vc-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 @keyframes vc-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .vc-ring, .vc-orb, .chat-mic.rec, .vc-card { animation: none !important; } }
+
+.chat-voicebar { display: flex; gap: .4rem; flex-wrap: wrap; padding: .35rem .55rem 0; flex-shrink: 0; }
+.chat-voicebar .btn { padding: .3rem .7rem; font-size: .85rem; border-radius: 999px; }
+.chat-say { background: none; border: 0; padding: 0 .1rem; margin-inline-end: .4rem; font-size: 1rem; cursor: pointer; line-height: 1; vertical-align: middle; }
+.chat-say:active { transform: scale(.9); }

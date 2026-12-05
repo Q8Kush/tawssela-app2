@@ -1,7 +1,7 @@
 // «تواصل مع الموظفين»: the in-app support chat (customer, store, courier). Live through the 'chat' event, with a
 // light polling fallback; the composer stays usable while the employee is typing.
 import { html, mount, esc, toast, errorToast, timeAgo } from './ui.js';
-import { canListen, listen, speak, stopSpeaking, primeSpeech, voiceConversation, waitForReply } from './voice.js';
+import { canListen, canSpeak, listen, speak, stopSpeaking, primeSpeech, voiceConversation, waitForReply } from './voice.js';
 
 const linkify = (s) => esc(s).replace(/\n/g, '<br>');
 
@@ -14,6 +14,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     <div class="chat-head" id="ch-head"></div>
     <div class="chat-list" id="ch-list" aria-live="polite"><div class="chat-loading">⏳ جاري فتح المحادثة…</div></div>
     <div class="chat-choices" id="ch-choices"></div>
+    ${canListen() || canSpeak() ? html`<div class="chat-voicebar">${canListen() ? html`<button class="btn btn-sm btn-primary" type="button" data-voice>🎙️ محادثة صوتية</button>` : ''}${canSpeak() ? html`<button class="btn btn-sm btn-ghost" type="button" id="ch-read" aria-pressed="false">🔈 الردود بالصوت</button>` : ''}</div>` : ''}
     <form class="chat-compose" id="ch-form" autocomplete="off">
       ${canListen() ? html`<button class="btn btn-ghost chat-mic" type="button" id="ch-mic" aria-label="تكلم بدل الكتابة" title="تكلم بدل الكتابة">🎤</button>` : ''}
       <textarea id="ch-text" rows="1" maxlength="1500" placeholder="اكتب رسالتك هنا…" aria-label="رسالتك"></textarea>
@@ -41,12 +42,12 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   const head = (t) => html`<div class="chat-who"><span class="chat-av">${t.with.avatar}</span><div class="grow"><b>${t.with.name}</b><div class="tiny muted">${t.with.title}${t.deptAr ? ` · ${t.deptAr}` : ''}</div></div>
     <span class="badge ${t.stage === 'manager' ? 'amber' : t.stage === 'closed' ? 'dark' : 'green'}">${t.stageAr}</span></div>
     <div class="row chat-tools">${t.order ? html`<span class="tiny muted">🧾 الطلب <b class="num">${t.order.code}</b></span>` : ''}${t.complaint ? html`<span class="tiny muted">📝 الشكوى <b class="num">${t.complaint.code}</b></span>` : ''}
-      <span class="grow"></span>${canListen() && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-primary" type="button" data-voice>🎙️ محادثة صوتية</button>` : ''}${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
+      <span class="grow"></span>${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
       ${(t.stage === 'dept' || t.stage === 'manager') && t.messages.some((m) => m.sender === 'user') ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="resolved">✅ تم الحل — إنهاء المحادثة</button>` : ''}</div>`;
   const bubble = (m) => {
     if (m.sender === 'system') return `<div class="chat-sys">${linkify(m.body)}</div>`;
     const mine = m.sender === 'user';
-    return `<div class="chat-msg ${mine ? 'mine' : 'theirs'} ${m.sender === 'staff' ? 'staff' : ''}">${mine ? '' : `<div class="chat-from">${esc(m.avatar || '💬')} ${esc(m.name || '')}${m.title ? ` <span>${esc(m.title)}</span>` : ''}</div>`}<div class="chat-body" data-no-tr>${linkify(m.body)}</div><div class="chat-at">${esc(timeAgo(m.at))}</div></div>`;
+    return `<div class="chat-msg ${mine ? 'mine' : 'theirs'} ${m.sender === 'staff' ? 'staff' : ''}">${mine ? '' : `<div class="chat-from">${esc(m.avatar || '💬')} ${esc(m.name || '')}${m.title ? ` <span>${esc(m.title)}</span>` : ''}</div>`}<div class="chat-body" data-no-tr>${linkify(m.body)}</div><div class="chat-at">${!mine && canSpeak() ? `<button type="button" class="chat-say" data-say="${esc(m.id)}" aria-label="اسمع الرد" title="اسمع الرد">🔊</button>` : ''}${esc(timeAgo(m.at))}</div></div>`;
   };
   function draw(t) {
     const last = t.messages.at(-1);
@@ -59,10 +60,30 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
       ;
     fit();
     if (nearBottom || last?.sender === 'user') list.scrollTop = list.scrollHeight;
+    readNew(t);
     // quick replies: those of the latest team message only
     const lastTeam = [...t.messages].reverse().find((m) => m.sender !== 'user');
     const choices = (lastTeam && lastTeam === t.messages.at(-1) && lastTeam.meta?.choices) || (t.stage === 'reception' && t.messages.length <= 1 ? t.depts : []);
     $('#ch-choices').innerHTML = choices.length ? choices.map((c) => `<button type="button" class="chip" data-choice="${esc(c.id)}">${esc(c.label)}</button>`).join('') : '';
+  }
+  // «🔈 الردود بالصوت»: new replies from the team are read aloud (remembered on this device).
+  const RKEY = 'tw_chat_read';
+  let readOn = (() => { try { return localStorage.getItem(RKEY) === '1'; } catch { return false; } })();
+  let spokenId = null, inConversation = false;
+  const paintRead = () => { const b = $('#ch-read'); if (b) { b.textContent = readOn ? '🔊 الردود بالصوت: شغّال' : '🔈 الردود بالصوت'; b.setAttribute('aria-pressed', String(readOn)); b.classList.toggle('btn-primary', readOn); b.classList.toggle('btn-ghost', !readOn); } };
+  const setRead = (on, say = true) => { readOn = on; try { localStorage.setItem(RKEY, on ? '1' : '0'); } catch { /* ignore */ } paintRead(); if (say) toast(on ? '🔊 الردود حتتقرأ ليك بالصوت' : 'الردود بقت مكتوبة بس'); };
+  const sayMsg = async (m) => {
+    const { started } = await speak(m.body, m.key || 'sarah');
+    if (!started) toast('ما طلع صوت — شيل الجهاز من الوضع الصامت وارفع الصوت، أو اضغط 🔊 جنب الرد', 'error');
+  };
+  function readNew(t) {
+    const team = t.messages.filter((m) => m.sender !== 'user' && m.sender !== 'system');
+    const top = team.at(-1)?.id ?? 0;
+    if (spokenId === null) { spokenId = top; return; } // don't read old history on open
+    if (!readOn || inConversation) { spokenId = top; return; }
+    const fresh = team.filter((m) => m.id > spokenId);
+    spokenId = top;
+    if (fresh.length) sayMsg({ ...fresh.at(-1), body: fresh.map((m) => m.body).join('\n') });
   }
   async function load(force = false) {
     if (alive && !el.isConnected) stop();
@@ -93,6 +114,8 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     if (!v) return text.focus();
     if (v.length > 1500) return toast('الرسالة طويلة جداً', 'error');
     text.value = ''; text.style.height = '';
+    primeSpeech(true); // the send tap unlocks sound on iPhone for the coming reply
+    if (!readOn && canSpeak() && /(بالصوت|صوتي|بصوت|اسمع|كلمني|اتكلم معاي|voice|speak)/i.test(v)) setRead(true);
     send({ text: v });
   });
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#ch-form').requestSubmit(); } });
@@ -118,8 +141,18 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
       onEnd: () => { micStop = null; mic.classList.remove('rec'); text.placeholder = 'اكتب رسالتك هنا…'; },
     });
   });
+  paintRead();
+  $('#ch-read')?.addEventListener('click', () => { primeSpeech(true); setRead(!readOn); if (!readOn) stopSpeaking(); });
   el.addEventListener('click', (e) => {
+    const sb = e.target.closest('[data-say]');
+    if (sb) {
+      primeSpeech(true);
+      const m = thread?.messages.find((x) => String(x.id) === sb.dataset.say);
+      if (m) { stopSpeaking(); sayMsg(m); }
+      return;
+    }
     if (e.target.closest('[data-voice]')) {
+      inConversation = true;
       const w = thread?.with || {};
       voiceConversation({
         api, title: `${w.name || 'خدمة العملاء'}${w.title ? ` — ${w.title}` : ''}`, avatar: w.avatar || '🎧',
@@ -128,6 +161,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
           await api.post('/api/chat', { text: said, ...(orderId ? { orderId: Number(orderId) } : {}) });
           return waitForReply(lastMsg, before, 45_000);
         },
+        onClose: () => { inConversation = false; spokenId = thread?.messages.filter((m) => m.sender !== 'user' && m.sender !== 'system').at(-1)?.id ?? spokenId; },
       });
       return;
     }
