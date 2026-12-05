@@ -112,8 +112,8 @@ export const arabicVoiceAvailable = () => voices.some((v) => /^ar/i.test(v.lang)
 
 // Women on the team speak with a woman's voice, men with a man's.
 const FEMALE_STAFF = new Set(['noura', 'maryam', 'sarah', 'lian', 'hind']);
-const FEMALE_VOICE = /female|woman|hoda|zariyah|salma|amina|laila|layla|mariam|maryam|fatima|sana|rana|mouna|muna|hala|reem|noura|yasmin|samantha|zira|aria|jenny|libby|sonia|karen|moira|tessa|victoria|google (العربية|arabic)|google us english|google uk english female/i;
-const MALE_VOICE = /\bmale\b|naayf|hamed|shakir|majed|maged|tarik|tariq|omar|moaz|bassel|hamdan|fahed|david|mark|guy|ryan|daniel|alex|fred|google uk english male/i;
+const FEMALE_VOICE = /female|woman|hoda|zariyah|salma|amany|iman|aysha|yasmine|amina|laila|layla|mariam|maryam|fatima|sana|rana|mouna|muna|hala|reem|noura|yasmin|samantha|zira|aria|jenny|libby|sonia|karen|moira|tessa|victoria|google (العربية|arabic)|google us english|google uk english female/i;
+const MALE_VOICE = /\bmale\b|naayf|hamed|shakir|rami|jamal|\bali\b|hedi|kareem|laith|saleh|taim|ismael|majed|maged|tarik|tariq|omar|moaz|bassel|hamdan|fahed|david|mark|guy|ryan|daniel|alex|fred|google uk english male/i;
 export const voiceGender = (v) => (!v ? '' : MALE_VOICE.test(v.name) ? 'm' : FEMALE_VOICE.test(v.name) ? 'f' : '');
 
 /** The best voice for this speaker: right language, right gender, and the most natural (cloud/neural) quality. */
