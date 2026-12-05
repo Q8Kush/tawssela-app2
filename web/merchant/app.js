@@ -340,7 +340,7 @@ async function pageStore() {
       <div class="card"><h3 style="margin-bottom:.8rem">الهوية البصرية</h3>
         <div class="row"><div id="logoprev" style="width:64px;height:64px"></div><div class="grow"><label class="btn btn-sm btn-outline"><input type="file" accept="image/*" class="sr-only" id="logofile">رفع شعار</label> <input class="input" id="logoemoji" style="width:90px;display:inline-block" maxlength="8" placeholder="🍔" value="${isEmoji(s.logo) ? s.logo : ''}"></div></div>
         <div id="coverprev" style="height:120px;border-radius:14px;overflow:hidden;margin-top:.8rem"></div>
-        <label class="btn btn-sm btn-outline" style="margin-top:.5rem"><input type="file" accept="image/*" class="sr-only" id="coverfile">رفع صورة الغلاف</label>
+        <label class="btn btn-sm btn-outline" style="margin-top:.5rem"><input type="file" accept="image/*" class="sr-only" id="coverfile">رفع صورة الغلاف</label> <button type="button" class="btn btn-sm btn-ghost" style="margin-top:.5rem" id="coverrm">🗑️ إزالة الغلاف</button>
       </div>
       <div class="card">${pushRow()}<p class="hint" style="margin-top:.4rem">تصلك الطلبات الجديدة كإشعار على الجوال حتى لو كانت البوابة مغلقة.</p></div>
       <div class="card flat"><dl class="kv"><dt>المدينة</dt><dd>${st.city?.name_ar}</dd><dt>النوع</dt><dd>${VERTICAL_AR[s.vertical]}</dd><dt>العمولة</dt><dd><span class="num">${s.commission_pct ?? st.city?.commission_pct}</span>%</dd><dt>الحالة</dt><dd>${approvalBadge(s.approval_status)}</dd></dl></div>
@@ -369,6 +369,7 @@ async function pageStore() {
   const up = async (file) => (await api.post('/api/uploads', { dataUrl: await fileToDataUrl(file, { maxDim: 1200 }) })).url;
   $('#logofile').addEventListener('change', async (e) => { try { logoVal = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
   $('#coverfile').addEventListener('change', async (e) => { try { cover = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
+  $('#coverrm').addEventListener('click', () => { cover = ''; prevs(); toast('اتشالت صورة الغلاف — اضغط حفظ عشان تتطبّق'); });
   $('#logoemoji').addEventListener('input', (e) => { if (e.target.value.trim()) { logoVal = e.target.value.trim(); prevs(); } });
   $('#sf').addEventListener('submit', (e) => {
     e.preventDefault();
