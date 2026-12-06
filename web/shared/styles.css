@@ -289,9 +289,10 @@ html, body { max-width: 100%; overflow-x: hidden; }
   --shadow: 0 1px 2px rgba(20,16,10,.04), 0 8px 24px rgba(20,16,10,.06);
   --shadow-lg: 0 18px 48px rgba(20,16,10,.16);
   /* default brand = customer */
-  --orange: #881337; --orange-600: #6E0F2C; --orange-50: #FBEFF2; --orange-100: #F3DCE2; --brand-deep: #5A0C24;
+  --orange: #FF5A00; --orange-600: #E04E00; --orange-50: #FFF1E8; --orange-100: #FFDCC7; --brand-deep: #111111;
 }
-html[data-app="customer"] { --orange: #881337; --orange-600: #6E0F2C; --orange-50: #FBEFF2; --orange-100: #F3DCE2; --brand-deep: #5A0C24; }
+html[data-app="customer"] { --orange: #FF5A00; --orange-600: #E04E00; --orange-50: #FFF1E8; --orange-100: #FFDCC7; --brand-deep: #111111;
+  --gold: #FF5A00; --gold-text: #C24400; --gold-soft: #FFE6D6; --on-gold: #111111; --canvas: #F5F2EC; --canvas-2: #EFEBE3; }
 html[data-app="courier"]  { --orange: #7A5C0E; --orange-600: #5F470A; --orange-50: #FAF5E6; --orange-100: #EEE3C2; --brand-deep: #4A380A; }
 html[data-app="merchant"] { --orange: #065F46; --orange-600: #054A37; --orange-50: #EAF5F0; --orange-100: #D1ECE2; --brand-deep: #043D2D; }
 html[data-app="admin"]    { --orange: #0A0A0A; --orange-600: #262626; --orange-50: #F6F1E3; --orange-100: #EFE6CC; --brand-deep: #000000; }
@@ -309,7 +310,8 @@ html[data-theme="dark"] {
   --shadow: 0 1px 2px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.30);
   --shadow-lg: 0 18px 48px rgba(0,0,0,.55);
 }
-html[data-theme="dark"][data-app="customer"], html[data-theme="dark"]:not([data-app]) { --orange: #E07A98; --orange-600: #F0A3BA; --on-orange: #1E0710; --brand-deep: #2E0814; }
+html[data-theme="dark"]:not([data-app]) { --orange: #FF6A1A; --orange-600: #FF8A47; --on-orange: #FFFFFF; --brand-deep: #0B0B0B; }
+html[data-theme="dark"][data-app="customer"] { --orange: #FF6A1A; --orange-600: #FF8A47; --on-orange: #FFFFFF; --brand-deep: #0B0B0B; --gold: #FF6A1A; --gold-text: #FF9A5C; --gold-soft: #3A2010; --on-gold: #111111; --canvas: #0F0F10; --canvas-2: #141416; }
 html[data-theme="dark"][data-app="courier"]  { --orange: #D9B75E; --orange-600: #EAD08E; --on-orange: #1E1605; --brand-deep: #221A06; }
 html[data-theme="dark"][data-app="merchant"] { --orange: #3CC594; --orange-600: #7DDDB9; --on-orange: #03251A; --brand-deep: #06261C; }
 html[data-theme="dark"][data-app="admin"]    { --orange: #D4AF5A; --orange-600: #E6C98A; --on-orange: #1A1405; --brand-deep: #0B0B0D; }
@@ -370,13 +372,15 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; } h4
 
 /* ---------- ZOL FOOD wordmark: «zol» + gold smile + Arabic name, in each app's own colour ---------- */
 .brand { gap: .65rem; font-weight: 700; }
-.brand .zol-word { display: inline-flex; flex-direction: column; align-items: center; direction: ltr; font-family: 'Fredoka', 'IBM Plex Sans Arabic', system-ui, sans-serif; font-weight: 700; font-size: 2.1rem; line-height: .85; letter-spacing: -.02em; color: var(--orange); }
-.brand .zol-smile { width: 1.25em; height: .3em; margin-top: .02em; overflow: visible; }
-.brand .zol-smile path { fill: none; stroke: var(--gold); stroke-width: 9; stroke-linecap: round; }
-.brand .zol-ar { font-family: 'Marhey', var(--font); font-weight: 700; font-size: 1.05rem; color: var(--heading); white-space: nowrap; }
-.brand.light .zol-word, .brand.light .zol-ar { color: #fff; }
-.sidebar .brand .zol-word { color: #fff; }
-.sidebar .brand .zol-smile path { stroke: var(--gold); }
+.brand { --logo-lines: #FF5A00; --logo-box: #FF5A00; --logo-z: #111111; --logo-ink: var(--heading); --logo-ar: #FF5A00; }
+.brand .zol-mark { width: 3.6rem; height: auto; flex: none; overflow: visible; }
+.brand .zm-l { stroke: var(--logo-lines); stroke-width: 5; } .brand .zm-b { fill: var(--logo-box); }
+.brand .zm-z { stroke: var(--logo-z); stroke-width: 3.8; stroke-linecap: square; stroke-linejoin: miter; } .brand .zm-i { stroke: var(--logo-ink); stroke-width: 5; }
+.brand .zol-text { display: inline-flex; flex-direction: column; align-items: center; gap: .1rem; padding-inline-start: .6rem; border-inline-start: 1.5px solid color-mix(in srgb, var(--logo-ink) 22%, transparent); line-height: 1; }
+.brand .zol-en { direction: ltr; font-family: 'Lexend', 'Fredoka', system-ui, sans-serif; font-weight: 800; font-size: 1rem; letter-spacing: .32em; margin-inline-end: -.32em; color: var(--logo-ink); white-space: nowrap; }
+.brand .zol-ar { font-family: 'Lalezar', 'Marhey', var(--font); font-weight: 400; font-size: 1.05rem; color: var(--logo-ar); white-space: nowrap; }
+.brand.light, .sidebar .brand, .c-nav .brand { --logo-ink: #FFFFFF; }
+html[data-theme="dark"] .brand { --logo-ink: #F6F1E7; }
 
 /* English mode: hide the page for a moment while the dictionary loads (theme-boot.js lifts it after 2.5 s at most). */
 html.i18n-loading body { visibility: hidden; }

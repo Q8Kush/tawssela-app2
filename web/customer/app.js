@@ -109,6 +109,7 @@ function renderTop({ search = true, title = null, back = null } = {}) {
   const a = currentAddress();
   mount(top, html`
     ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div>${raw(prefButtons())}</div>` : html`
+    <a href="#/" class="top-brand" aria-label="زول فود">${brand()}</a>
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">

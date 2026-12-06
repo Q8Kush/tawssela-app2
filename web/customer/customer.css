@@ -209,7 +209,19 @@ html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var
 @media (min-width: 1400px) { .c-top, .c-view { max-width: 1320px; } .c-nav { padding: 0 max(1.5rem, calc((100vw - 1320px) / 2 + 1.5rem)); } }
 @media (min-width: 900px) {
   .c-nav .nav-brand span, .c-nav .nav-brand svg { filter: none !important; opacity: 1 !important; font-size: inherit; }
-  .c-nav .nav-brand .zol-word { font-size: 2rem; color: #fff; }
-  .c-nav .nav-brand .zol-ar { font-size: 1rem; color: #F3E7C9; }
+  .c-nav .nav-brand .zol-mark { width: 3.3rem; }
 }
 @media (min-width: 900px) { html[dir="ltr"] .row-arrows { flex-direction: row-reverse; } }
+
+/* logo on top of the phone home screen (desktop shows it in the top bar) */
+.top-brand { display: flex; justify-content: center; padding: .1rem 0 .45rem; }
+.top-brand .brand .zol-mark { width: 3.4rem; }
+.top-brand .brand .zol-en { font-size: .9rem; }
+.top-brand .brand .zol-ar { font-size: .95rem; }
+@media (min-width: 900px) {
+  .top-brand { display: none; }
+  .c-nav .nav-brand .brand { transform: none; }
+  .c-nav .nav-brand .zol-mark { width: 4.4rem; }
+  .c-nav .nav-brand .zol-en { font-size: 1.1rem; }
+  .c-nav .nav-brand .zol-ar { font-size: 1.1rem; }
+}

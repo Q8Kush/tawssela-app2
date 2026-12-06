@@ -295,7 +295,9 @@ export function beep(times = 3) {
 
 export const stars = (n) => html`<span class="orange" aria-label="${n} من 5">${'★'.repeat(Math.round(n || 0))}<span style="color:var(--gray-200)">${'★'.repeat(5 - Math.round(n || 0))}</span></span>`;
 /** ZOL FOOD wordmark: «zol» with the gold smile, and the Arabic name. Coloured with each app's own brand colour. */
-export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}" role="img" aria-label="زول فود ZOL FOOD"><span class="zol-word" aria-hidden="true">zol<svg class="zol-smile" viewBox="0 0 120 26"><path d="M8 6q52 30 104 0"/></svg></span><span class="zol-ar" aria-hidden="true">زول فود</span></div>`;
+/** The ZOL FOOD logo: speed lines + «Z» box riding a scooter, with the wordmark. Colours come from CSS (--logo-*). */
+export const BRAND_INNER = '<svg class="zol-mark" viewBox="0 0 108 66" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="zm-l" d="M3 15.5h9M1 23.5h9"/><rect class="zm-b" x="17" y="5" width="30" height="26" rx="6"/><path class="zm-z" d="M26 12H38L26 24H38"/><path class="zm-i" d="M30 51H75Q83 51 87.2 39M81 9.5L93 51M81 9.5H90"/><circle class="zm-i" cx="30" cy="51" r="9"/><circle class="zm-i" cx="93" cy="51" r="10"/></g></svg><span class="zol-text" aria-hidden="true"><span class="zol-en">ZOL FOOD</span><span class="zol-ar">زول فود</span></span>';
+export const brand = (light = false) => html`<div class="brand ${light ? 'light' : ''}" role="img" aria-label="زول فود ZOL FOOD">${raw(BRAND_INNER)}</div>`;
 
 // ---------- Show / hide password (eye button) ----------
 // Every password field in every portal gets a small eye button automatically, including fields added later.

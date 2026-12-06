@@ -2,7 +2,7 @@
 // Both choices are remembered on this device.
 import { isEn } from './i18n.js';
 const KEY = 'tw_theme';
-const BRAND = { customer: '#881337', courier: '#7A5C0E', merchant: '#065F46', admin: '#0A0A0A' };
+const BRAND = { customer: '#FF5A00', courier: '#7A5C0E', merchant: '#065F46', admin: '#0A0A0A' };
 export const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
 function syncMeta() {
