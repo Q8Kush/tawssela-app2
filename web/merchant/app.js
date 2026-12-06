@@ -895,13 +895,13 @@ const authed = (fn) => (ctx) => { if (!api.token || !st.store) { location.hash =
 const router = createRouter([
   ['/', authed(() => router.go(st.store.approval_status === 'approved' ? '#/orders' : '#/documents'))], ['/orders', authed(pageOrders)], ['/history', authed(pageHistory)], ['/catalog', authed(pageCatalog)],
   ['/store', authed(pageStore)], ['/statements', authed(pageStatements)], ['/reports', authed(pageReports)], ['/promote', authed(pagePromote)], ['/documents', authed(pageDocuments)], ['/support', authed(pageSupport)], ['/login', pageLogin], ['/register', pageRegister],
-], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
+], { before: async () => { if (!st.meta) st.meta = await api.cached('/api/meta', 300_000, { persist: true }); }, onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); } });
 
 document.addEventListener('pointerdown', () => { if (!window.__audioUnlocked) { window.__audioUnlocked = true; if (st.soundOn) beep(0); } }, { once: true });
 
 let booted = false;
 async function boot(fromAuth = false) {
-  st.meta ||= await api.get('/api/meta');
+  st.meta ||= await api.cached('/api/meta', 300_000, { persist: true });
   if (!api.token) {
     // Back from WhatsApp after the phone reloaded the app: reopen the sign-up form to finish verification.
     if (hasPendingVerification('merchant')) { if (location.hash !== '#/register') location.hash = '#/register'; }

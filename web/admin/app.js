@@ -149,7 +149,7 @@ async function pageCities() {
       <td class="num">${x.stores_count}</td><td class="num">${x.couriers_count} <span class="green">(${x.online_couriers})</span></td><td class="num">${x.orders_count} <span class="orange">(${x.orders_today})</span></td>
       <td>${can('cities.manage') ? html`<button class="btn btn-sm btn-outline" data-act="edit" data-id="${x.id}">تعديل التسعير</button>` : ''}</td></tr>`)}</tbody></table></div>`);
   c.querySelectorAll('[data-toggle]').forEach((sw) => sw.addEventListener('change', async () => {
-    try { await api.patch(`/api/admin/cities/${sw.dataset.toggle}`, { active: sw.checked }); toast(sw.checked ? 'تم تفعيل المدينة' : 'تم إيقاف المدينة', 'success'); st.meta = await api.get('/api/meta'); } catch (e) { sw.checked = !sw.checked; errorToast(e); }
+    try { await api.patch(`/api/admin/cities/${sw.dataset.toggle}`, { active: sw.checked }); toast(sw.checked ? 'تم تفعيل المدينة' : 'تم إيقاف المدينة', 'success'); st.meta = await api.cached('/api/meta', 300_000, { persist: true }); } catch (e) { sw.checked = !sw.checked; errorToast(e); }
   }));
   bind(c, {
     edit: (el) => {
@@ -1770,7 +1770,7 @@ const router = createRouter([
 
 let booted = false;
 async function boot(fromAuth = false) {
-  st.meta ||= await api.get('/api/meta');
+  st.meta ||= await api.cached('/api/meta', 300_000, { persist: true });
   if (api.token) {
     try { st.me = (await api.get('/api/me')).user; } catch { st.me = null; }
     if (st.me && !['staff', 'super_admin'].includes(st.me.role)) { api.setSession(null); st.me = null; }

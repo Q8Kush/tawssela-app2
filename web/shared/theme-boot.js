@@ -9,4 +9,8 @@
     d.setAttribute('lang', 'en'); d.setAttribute('dir', 'ltr'); d.classList.add('i18n-loading');
     setTimeout(function () { d.classList.remove('i18n-loading'); }, 2500); // never stay hidden
   }
+  // Web fonts load without holding up the first paint (system font shows until they arrive).
+  var swap = function () { var g = document.getElementById('gfonts'); if (!g) return; if (g.sheet) g.media = 'all'; else g.addEventListener('load', function () { g.media = 'all'; }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', swap); else swap();
+  setTimeout(swap, 0);
 })();

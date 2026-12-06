@@ -312,11 +312,11 @@ const authed = (fn) => async (ctx) => {
 };
 const router = createRouter([
   ['/', authed(pageHome)], ['/active', authed(pageActive)], ['/wallet', authed(pageWallet)], ['/account', authed(pageAccount)], ['/support', pageSupport], ['/login', pageLogin], ['/register', pageRegister],
-], { before: async () => { if (!st.meta) st.meta = await api.get('/api/meta'); }, onRoute: (p) => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p)); } });
+], { before: async () => { if (!st.meta) st.meta = await api.cached('/api/meta', 300_000, { persist: true }); }, onRoute: (p) => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p)); } });
 
 let booted = false;
 async function boot(fromAuth = false) {
-  st.meta ||= await api.get('/api/meta');
+  st.meta ||= await api.cached('/api/meta', 300_000, { persist: true });
   if (api.token) {
     try {
       await refreshMe();

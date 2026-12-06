@@ -6,11 +6,16 @@ export function createApi(portal) {
   try { session = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { session = null; }
   const listeners = new Set();
   let es = null;
+  // Same GET already on its way → share it; recently fetched catalogue data → answer instantly (api.cached).
+  const inflight = new Map();
+  const memo = new Map(); // path -> { at, data }
+  const opened = new Set(); // saved copies are used once, when the app opens
 
   const api = {
     get token() { return session?.token || null; },
     get user() { return session?.user || null; },
     setSession(s) {
+      if ((s?.token || null) !== (session?.token || null)) memo.clear(); // a different person: forget their data
       session = s;
       try { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); } catch { /* storage blocked */ }
       api.reconnect();
@@ -38,11 +43,34 @@ export function createApi(portal) {
       if (!res.ok) { const e = new Error(data.error || `خطأ ${res.status}`); e.status = res.status; e.details = data.details; e.en = data.errorEn; throw e; }
       return data;
     },
-    get: (p) => api.request('GET', p),
-    post: (p, b = {}) => api.request('POST', p, b),
-    put: (p, b = {}) => api.request('PUT', p, b),
-    patch: (p, b = {}) => api.request('PATCH', p, b),
-    del: (p) => api.request('DELETE', p),
+    get: (p) => {
+      if (inflight.has(p)) return inflight.get(p);
+      const pr = api.request('GET', p).finally(() => inflight.delete(p));
+      inflight.set(p, pr);
+      return pr;
+    },
+    /** GET that reuses an answer younger than ttl ms (page changes feel instant); any change the user makes clears it. */
+    cached: (p, ttl = 30_000, { persist = false } = {}) => {
+      const m = memo.get(p);
+      if (m && Date.now() - m.at < ttl) return Promise.resolve(m.data);
+      const skey = `tw_c_${portal}_${session?.user?.id || 0}_${p}`;
+      const fresh = api.get(p).then((data) => {
+        memo.set(p, { at: Date.now(), data });
+        if (persist) try { localStorage.setItem(skey, JSON.stringify(data)); } catch { /* full */ }
+        return data;
+      });
+      if (persist && !opened.has(p)) { // opening the app: answer from the last visit right away, refresh quietly in the background
+        let saved = null; try { saved = JSON.parse(localStorage.getItem(skey) || 'null'); } catch { saved = null; }
+        opened.add(p);
+        if (saved) { fresh.catch(() => {}); memo.set(p, { at: Date.now() - ttl + 2000, data: saved }); return Promise.resolve(saved); }
+      }
+      return fresh;
+    },
+    forget: (prefix = '') => { for (const k of memo.keys()) if (k.startsWith(prefix)) memo.delete(k); },
+    post: (p, b = {}) => { if (!p.startsWith('/api/stats/')) memo.clear(); return api.request('POST', p, b); },
+    put: (p, b = {}) => { memo.clear(); return api.request('PUT', p, b); },
+    patch: (p, b = {}) => { memo.clear(); return api.request('PATCH', p, b); },
+    del: (p) => { memo.clear(); return api.request('DELETE', p); },
     /** Fetch a private file with auth and return an object URL usable in <img>/<iframe>. */
     async fileUrl(name) {
       const res = await fetch(`/api/files/${encodeURIComponent(name)}`, { headers: { Authorization: `Bearer ${session?.token}` } });

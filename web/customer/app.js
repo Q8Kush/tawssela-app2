@@ -122,7 +122,7 @@ function renderTop({ search = true, title = null, back = null } = {}) {
     ${search ? html`<form class="searchbar" data-search><span>🔍</span><input name="q" placeholder="ابحث عن مطعم، أكلة سودانية، وجبات سريعة، صيدلية، أو سوبر ماركت..." autocomplete="off" aria-label="بحث"></form>` : ''}`);
   const f = top.querySelector('[data-search]');
   f?.addEventListener('submit', (e) => { e.preventDefault(); const qv = new FormData(f).get('q').trim(); if (qv) location.hash = `#/search?q=${encodeURIComponent(qv)}`; });
-  if (api.token) api.get('/api/notifications').then((d) => { const dot = $('#notif-dot'); if (dot && d.unread) { dot.textContent = d.unread; dot.classList.remove('hidden'); } }).catch(() => {});
+  if (api.token) api.cached('/api/notifications').then((d) => { const dot = $('#notif-dot'); if (dot && d.unread) { dot.textContent = d.unread; dot.classList.remove('hidden'); } }).catch(() => {});
   document.documentElement.style.setProperty('--top-h', `${top.offsetHeight}px`);
 }
 window.addEventListener('scroll', () => top.classList.toggle('scrolled', scrollY > 4), { passive: true });
@@ -185,7 +185,7 @@ async function pageHome() {
   renderTop();
   if (!state.cityId) return chooseCity(true);
   view.innerHTML = '<div class="skeleton" style="height:172px;margin-top:.5rem"></div><div class="grid grid-3" style="margin-top:1rem"><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div></div>';
-  const d = await api.get(`/api/home?cityId=${state.cityId}${pointQs()}`);
+  const d = await api.cached(`/api/home?cityId=${state.cityId}${pointQs()}`);
   state.home = d;
   mount(view, html`
     ${d.banners.length || d.adSpaces?.banner ? html`<div class="hero-slider"><div class="slides" id="slides">${d.banners.map((b) => html`
@@ -242,7 +242,7 @@ async function pageVertical({ params, query }) {
   view.innerHTML = '<div class="skeleton" style="height:150px;margin-top:1rem"></div>';
   let stores;
   if (query.section && state.home) stores = state.home.sections.find((s) => s.key === query.section)?.stores || [];
-  else stores = (await api.get(`/api/stores?cityId=${state.cityId}${v !== 'all' ? `&vertical=${v}` : ''}${query.tag ? `&tag=${encodeURIComponent(query.tag)}` : ''}&sort=${sort}${query.free ? '&free=1' : ''}${pointQs()}`)).stores;
+  else stores = (await api.cached(`/api/stores?cityId=${state.cityId}${v !== 'all' ? `&vertical=${v}` : ''}${query.tag ? `&tag=${encodeURIComponent(query.tag)}` : ''}&sort=${sort}${query.free ? '&free=1' : ''}${pointQs()}`)).stores;
   const qs = (o) => '?' + new URLSearchParams(Object.fromEntries(Object.entries({ tag: query.tag, sort, free: query.free, ...o }).filter(([, x]) => x))).toString();
   mount(view, html`
     <div class="row between" style="margin:.9rem 0 .6rem"><h2>${query.section ? state.home?.sections.find((s) => s.key === query.section)?.title : titles[v]}</h2><span class="small muted"><span class="num">${stores.length}</span> متجر</span></div>
@@ -264,7 +264,7 @@ async function pageSearch({ query }) {
   }
   view.innerHTML = '<div class="center"><div class="spinner"></div></div>';
   let d;
-  try { d = await api.get(`/api/search?cityId=${state.cityId}&q=${encodeURIComponent(query.q)}${pointQs()}`); } catch (e) { mount(view, html`<div class="empty">${e.message}</div>`); return; }
+  try { d = await api.cached(`/api/search?cityId=${state.cityId}&q=${encodeURIComponent(query.q)}${pointQs()}`); } catch (e) { mount(view, html`<div class="empty">${e.message}</div>`); return; }
   mount(view, html`
     <div class="section"><h3>المتاجر (<span class="num">${d.stores.length}</span>)</h3>
       ${d.stores.length ? html`<div class="hscroll" style="margin-top:.6rem">${d.stores.map(storeCard)}</div>` : html`<p class="muted small" style="margin-top:.4rem">لا توجد متاجر مطابقة</p>`}</div>
@@ -280,7 +280,7 @@ async function pageStore({ params, query }) {
   top.classList.add('hidden');
   document.documentElement.style.setProperty('--top-h', '0px');
   view.innerHTML = '<div class="skeleton" style="height:190px;margin:0 -1rem"></div>';
-  const d = await api.get(`/api/stores/${params.id}?x=1${pointQs()}`);
+  const d = await api.cached(`/api/stores/${params.id}?x=1${pointQs()}`);
   const s = d.store;
   const byCat = d.categories.map((c) => ({ ...c, products: d.products.filter((p) => p.category_id === c.id) })).filter((c) => c.products.length);
   const uncategorized = d.products.filter((p) => !d.categories.some((c) => c.id === p.category_id));
@@ -431,7 +431,7 @@ function pageCart() {
 // ---------------- Checkout ----------------
 async function loadAddresses() {
   if (!api.token) { state.addresses = []; return; }
-  state.addresses = (await api.get('/api/customer/addresses')).addresses;
+  state.addresses = (await api.cached('/api/customer/addresses', 60_000, { persist: true })).addresses;
   if (!currentAddress()) {
     const a = state.addresses.find((x) => x.city_id === state.cityId);
     state.addressId = a?.id || null;
@@ -926,7 +926,7 @@ const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout],
   ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
-  before: async () => { if (!state.meta) state.meta = await api.get('/api/meta'); },
+  before: async () => { if (!state.meta) state.meta = await api.cached('/api/meta', 300_000, { persist: true }); },
   onRoute: (p) => {
     cleanup.forEach((fn) => { try { fn(); } catch { /* ignore */ } }); cleanup = [];
     routeCtl.abort(); routeCtl = new AbortController();
@@ -939,12 +939,12 @@ const router = createRouter([
 
 async function boot() {
   try {
-    state.meta = await api.get('/api/meta');
+    // settings/cities and the saved addresses load together; both answer instantly from the last visit
+    [state.meta] = await Promise.all([api.cached('/api/meta', 300_000, { persist: true }), loadAddresses().catch(() => {})]);
   } catch (e) { mount(view, html`<div class="empty"><div class="big">📡</div>${e.message}<br><button class="btn btn-primary" style="margin-top:1rem" data-reload>إعادة المحاولة</button></div>`); return; }
   if (!state.cityId && api.user?.cityId) state.cityId = api.user.cityId;
   if (state.cityId && !state.meta.cities.find((c) => c.id === state.cityId)) state.cityId = null;
-  await loadAddresses().catch(() => {});
-  api.on((ev, d) => { if (ev === 'notification') toast(`🔔 ${d.title}`, 'orange'); });
+  api.on((ev, d) => { if (ev === 'notification') { api.forget('/api/notifications'); } if (ev === 'notification') toast(`🔔 ${d.title}`, 'orange'); });
   // Back from WhatsApp after the phone reloaded the app: reopen the sign-up form to finish verification.
   if (!api.token && hasPendingVerification('customer') && location.hash !== '#/register') location.hash = '#/register'; // hashchange renders it
   else router.run();
