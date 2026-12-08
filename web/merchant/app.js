@@ -684,7 +684,7 @@ function promoCheckout(d, sel) {
     foot: html`<button class="btn btn-primary" id="pc-go">إرسال طلب الترويج</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
   const box = m.el.querySelector('#pc');
-  const needsBanner = () => (sel.kind === 'package' ? sel.package === 'platinum' : sel.placement === 'banner');
+  const needsBanner = () => (sel.kind === 'package' ? sel.package === 'platinum' : ['banner', 'banner_mid'].includes(sel.placement));
   const draw = () => {
     const qt = st0.quote;
     mount(box, html`<div class="grid grid-2 stack-sm">

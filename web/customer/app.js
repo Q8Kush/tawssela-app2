@@ -187,14 +187,10 @@ async function pageHome() {
   view.innerHTML = '<div class="skeleton" style="height:172px;margin-top:.5rem"></div><div class="grid grid-3" style="margin-top:1rem"><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div></div>';
   const d = await api.cached(`/api/home?cityId=${state.cityId}${pointQs()}`);
   state.home = d;
+  const mid = d.midBanners || [];
+  const midSlider = slider('slides2', mid, d.adSpaces?.bannerMid, 'بانر في وسط الصفحة الرئيسية — يشوفه كل عميل وهو يتصفّح', 'mid');
   mount(view, html`
-    ${d.banners.length || d.adSpaces?.banner ? html`<div class="hero-slider"><div class="slides" id="slides">${d.banners.map((b) => html`
-      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''}>
-        ${b.sponsored ? html`<span class="ad-chip">إعلان</span>` : ''}
-        <div><h2>${b.title}</h2><p>${b.subtitle}</p></div>
-        ${b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
-        ${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}
-      </div>`)}${d.adSpaces?.banner ? html`<a class="slide ad-space" href="/merchant/#/promote"><div><h2>مساحتك الإعلانية هنا 📣</h2><p>اعرض متجرك لكل عملاء المدينة في الواجهة الرئيسية</p></div><span class="cta">أعلن معنا ←</span></a>` : ''}</div><div class="dots" id="dots">${[...d.banners, ...(d.adSpaces?.banner ? [1] : [])].map((_, i) => html`<i class="${i === 0 ? 'on' : ''}"></i>`)}</div></div>` : ''}
+    ${slider('slides', d.banners, d.adSpaces?.banner, 'اعرض متجرك لكل عملاء المدينة في أعلى الواجهة الرئيسية')}
     ${!d.city.active ? html`<div class="alert warn" style="margin-top:1rem">⏳ خدمة التوصيل غير متاحة حالياً في ${d.city.name_ar}. قريباً جداً! يمكنك اختيار مدينة أخرى.</div>` : ''}
     <div class="verticals">
       <a class="vtile" href="#/v/restaurant"><span class="e">🍽️</span><div><h3>المطاعم</h3><span class="tiny"><span class="num">${d.counts.restaurant}</span> مطعم</span></div></a>
@@ -205,30 +201,47 @@ async function pageHome() {
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
       <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
     ${d.adSpaces?.featured && !d.sections.some((s) => s.key === 'featured') ? html`<div class="section sponsored"><div class="section-head"><h3>مميز في زول فود ⭐</h3></div><div class="hscroll">${adSpaceCard()}</div></div>` : ''}
-    ${d.sections.map((s) => html`<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}${s.key === 'featured' && d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>`)}
+    ${d.sections.map((s, k) => html`${k === Math.min(2, d.sections.length - 1) ? midSlider : ''}<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}${s.key === 'featured' && d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>`)}
+    ${!d.sections.length ? midSlider : ''}
     ${d.city.active && !d.sections.length ? html`<div class="empty"><div class="big">🏪</div>لا توجد متاجر في هذه المدينة بعد</div>` : ''}
     ${siteFooter()}
   `);
   trackAds(view);
   rowArrows(view);
-  // Auto-rotating hero
-  const slides = $('#slides');
-  const slideCount = d.banners.length + (d.adSpaces?.banner ? 1 : 0);
-  if (slides && slideCount > 1) {
-    let i = 0;
-    const dots = $$('#dots i');
-    const go = (n) => { i = (n + slideCount) % slideCount; const el = slides.children[i]; slides.scrollTo({ left: el.offsetLeft - slides.offsetLeft - (slides.clientWidth - el.clientWidth) / 2, behavior: 'smooth' }); };
-    slides.addEventListener('scroll', debounce(() => {
-      const center = slides.scrollLeft + slides.clientWidth / 2;
-      let best = 0, dist = Infinity;
-      [...slides.children].forEach((c, k) => { const dd = Math.abs(c.offsetLeft - slides.offsetLeft + c.clientWidth / 2 - center); if (dd < dist) { dist = dd; best = k; } });
-      i = best; dots.forEach((dt, k) => dt.classList.toggle('on', k === best));
-    }, 80), { passive: true });
-    let paused = false;
-    slides.addEventListener('pointerdown', () => { paused = true; setTimeout(() => { paused = false; }, 6000); });
-    const t = setInterval(() => { if (!paused && document.visibilityState === 'visible') go(i + 1); }, 4500);
-    onLeave(() => clearInterval(t));
-  }
+  // Auto-rotating banner strips (top + middle)
+  rotate('slides', d.banners.length + (d.adSpaces?.banner ? 1 : 0));
+  rotate('slides2', mid.length + (d.adSpaces?.bannerMid ? 1 : 0));
+}
+/** A banner strip: sponsored/own banners, then an «advertise here» slide when places are free. */
+function slider(id, list, free, pitch, cls = '') {
+  if (!list.length && !free) return '';
+  return html`<div class="hero-slider ${cls}"><div class="slides" id="${id}">${list.map((b) => html`
+      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''}>
+        ${b.sponsored ? html`<span class="ad-chip">إعلان</span>` : ''}
+        <div><h2>${b.title}</h2><p>${b.subtitle}</p></div>
+        ${b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
+        ${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}
+      </div>`)}${free ? html`<a class="slide ad-space" href="/merchant/#/promote"><div><h2>مساحتك الإعلانية هنا 📣</h2><p>${pitch}</p></div><span class="cta">أعلن معنا ←</span></a>` : ''}</div><div class="dots" data-dots="${id}">${[...list, ...(free ? [1] : [])].map((_, i) => html`<i class="${i === 0 ? 'on' : ''}"></i>`)}</div></div>`;
+}
+function rotate(id, slideCount) {
+  const slides = document.getElementById(id);
+  if (!slides || slideCount < 2) return;
+  let i = 0;
+  const dots = $$(`[data-dots="${id}"] i`);
+  const go = (n) => { i = (n + slideCount) % slideCount; const el = slides.children[i]; slides.scrollTo({ left: el.offsetLeft - slides.offsetLeft - (slides.clientWidth - el.clientWidth) / 2, behavior: 'smooth' }); };
+  slides.addEventListener('scroll', debounce(() => {
+    const center = slides.scrollLeft + slides.clientWidth / 2;
+    let best = 0, dist = Infinity;
+    [...slides.children].forEach((c, k) => { const dd = Math.abs(c.offsetLeft - slides.offsetLeft + c.clientWidth / 2 - center); if (dd < dist) { dist = dd; best = k; } });
+    i = best; dots.forEach((dt, k) => dt.classList.toggle('on', k === best));
+  }, 80), { passive: true });
+  let paused = false;
+  slides.addEventListener('pointerdown', () => { paused = true; setTimeout(() => { paused = false; }, 6000); });
+  const t = setInterval(() => {
+    const r = slides.getBoundingClientRect(); // only rotate while on screen
+    if (!paused && document.visibilityState === 'visible' && r.bottom > 0 && r.top < innerHeight) go(i + 1);
+  }, id === 'slides' ? 4500 : 5200);
+  onLeave(() => clearInterval(t));
 }
 
 // ---------------- Vertical listing ----------------

@@ -1,6 +1,6 @@
 // Service worker: static files come straight from this version's cache (instant), pages try the network first.
 // A new release ships a new CACHE name: the new worker precaches everything, then old caches are removed.
-const CACHE = 'tawseela-admin-v37';
+const CACHE = 'tawseela-admin-v38';
 const PRECACHE = ['/admin/', '/shared/styles.css', '/shared/portal.css', '/admin/office.css', '/admin/fin.css', '/admin/app.js', '/shared/ui.js', '/shared/api.js', '/shared/prefs.js', '/shared/account.js', '/admin/ai-office.js', '/admin/fin.js', '/admin/payouts.js', '/admin/storeaccounts.js', '/admin/xtable.js', '/shared/i18n.js', '/admin/office.js', '/admin/voice.js', '/shared/voice.js', '/shared/theme-boot.js', '/icons/admin/icon-192.png', '/icons/admin/favicon.svg'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-admin') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

@@ -66,12 +66,13 @@ test('owner configures promotions (off by default; needs Tawseela bank account)'
   assert.equal(p0.enabled, false);
   assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, ...payObj() } })).status, 400);
   const c = (await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: {
-    enabled: true, packages: { silver: 10000, gold: 20000, platinum: 40000 }, slots: { banner: { capacity: 2, price: 30000 }, section_top: { capacity: 2 } },
+    enabled: true, rate: 10000, round: 100, usd: { packages: { silver: 1, gold: 2, platinum: 4 }, slots: { banner: 3 } }, slots: { banner: { capacity: 2 }, section_top: { capacity: 2 } },
     performance: { enabled: true, pct: 5 }, cityFactors: { [city]: 1.5 },
   } }))).config;
   assert.equal(c.slots.banner.capacity, 2);
   assert.equal(c.slots.home_featured.capacity, 6, 'untouched values kept');
   assert.equal(c.performance.autoApprove, true);
+  assert.deepEqual([c.packages.silver, c.slots.banner.price, c.slots.banner_mid.capacity], [10000, 30000, 5], 'dollar prices × reference rate; middle strip has 5 places');
 });
 
 test('pricing: city factor and position discount', async () => {
@@ -131,6 +132,23 @@ test('slots: capacity and positions are enforced; reject needs reason; merchant 
   const s2 = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 1, startsAt: later, ...payObj() } }))).campaign;
   assert.equal((await ok(api('POST', `/api/merchant/promote/${s2.id}/cancel`, { token: mPizza }))).campaign.status, 'cancelled');
   assert.equal((await api('POST', '/api/merchant/promote/999999/cancel', { token: mPizza })).status, 404);
+});
+
+test('middle banner strip: priced in dollars below the top banner, needs banner text, shown mid-page only', async () => {
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { usd: { slots: { banner: 15, banner_mid: 13 } } } })); // the launch prices
+  const p = await ok(api('GET', '/api/merchant/promote', { token: mPizza }));
+  const mid = p.placements.find((x) => x.key === 'banner_mid'), top = p.placements.find((x) => x.key === 'banner');
+  assert.equal(mid.capacity, 5);
+  assert.ok(mid.topPrice < top.topPrice && mid.topPrice > top.topPrice / 2, 'slightly cheaper than the top banner');
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'banner_mid', position: 1, weeks: 1, ...payObj() } })).status, 400, 'banner title required');
+  const a = (await ok(api('POST', '/api/merchant/promote', { token: mPizza, body: { kind: 'slot', placement: 'banner_mid', position: 1, weeks: 1, bannerTitle: 'بيتزا وسط الصفحة', ...payObj() } }))).campaign;
+  await ok(api('POST', `/api/admin/ads/${a.id}/decide`, { token: admin, body: { action: 'approve' } }));
+  const home = await ok(api('GET', `/api/home?cityId=${city}`));
+  assert.equal(home.midBanners[0].title, 'بيتزا وسط الصفحة');
+  assert.ok(!home.banners.some((b) => b.title === 'بيتزا وسط الصفحة'), 'not in the top slider');
+  assert.equal(home.adSpaces.bannerMid, 4);
+  q.run("UPDATE ad_campaigns SET status = 'cancelled' WHERE id = ?", a.id);
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { usd: { slots: { banner: 3 } } } }));
 });
 
 test('scheduled campaign starts on its date and expires after its last day', async () => {

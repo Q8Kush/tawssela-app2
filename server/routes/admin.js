@@ -271,11 +271,16 @@ export function registerAdmin(r) {
   });
   const cityName0 = (id) => q.get('SELECT name_ar FROM cities WHERE id = ?', id)?.name_ar || '';
   r.put('/api/admin/ads/config', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
-    const money0 = v.int({ min: 0, max: 100_000_000, optional: true });
+    const usd0 = v.num({ min: 0.5, max: 10_000, optional: true });
+    const cap = (max) => v.obj({ capacity: v.int({ min: 1, max, optional: true }) }, { optional: true });
     const b = parse({
       enabled: v.bool({ optional: true }), maxWeeks: v.int({ min: 1, max: 52, optional: true }), positionStep: v.int({ min: 0, max: 30, optional: true }),
-      packages: v.obj({ silver: money0, gold: money0, platinum: money0 }, { optional: true }),
-      slots: v.obj({ banner: v.obj({ capacity: v.int({ min: 1, max: 12, optional: true }), price: money0 }, { optional: true }), home_featured: v.obj({ capacity: v.int({ min: 1, max: 20, optional: true }), price: money0 }, { optional: true }), section_top: v.obj({ capacity: v.int({ min: 1, max: 10, optional: true }), price: money0 }, { optional: true }) }, { optional: true }),
+      rate: v.int({ min: 100, max: 1_000_000, optional: true }), round: v.int({ min: 100, max: 100_000, optional: true }),
+      usd: v.obj({
+        packages: v.obj({ silver: usd0, gold: usd0, platinum: usd0 }, { optional: true }),
+        slots: v.obj({ banner: usd0, banner_mid: usd0, home_featured: usd0, section_top: usd0 }, { optional: true }),
+      }, { optional: true }),
+      slots: v.obj({ banner: cap(12), banner_mid: cap(12), home_featured: cap(20), section_top: cap(10) }, { optional: true }),
       performance: v.obj({ enabled: v.bool({ optional: true }), pct: v.num({ min: 0.5, max: 30, optional: true }), autoApprove: v.bool({ optional: true }), homeMax: v.int({ min: 1, max: 20, optional: true }) }, { optional: true }),
       cityFactors: (val) => val ?? null,
     }, body);
@@ -283,7 +288,7 @@ export function registerAdmin(r) {
     if (b.enabled && !ads.adsBank()) throw bad('أضف حساب زول فود البنكي أولاً من صفحة «رسوم التسجيل والأكواد» — المتاجر بتحوّل له قيمة الإعلان');
     const before = ads.adsConfig();
     const c = ads.setAdsConfig(b);
-    audit(user, 'settings.ads', 'setting', null, { before: { enabled: before.enabled, packages: before.packages, performance: before.performance }, after: { enabled: c.enabled, packages: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors } });
+    audit(user, 'settings.ads', 'setting', null, { before: { enabled: before.enabled, rate: before.rate, usd: before.usd, performance: before.performance }, after: { enabled: c.enabled, rate: c.rate, usd: c.usd, packages: c.packages, slots: c.slots, performance: c.performance, cityFactors: c.cityFactors } });
     return { config: c };
   });
   r.post('/api/admin/ads/:id/decide', P('content.manage'), ({ user, params, body }) => {

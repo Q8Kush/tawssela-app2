@@ -163,7 +163,7 @@ export function registerMerchant(r) {
     return ads.availability(myStore(user), query.placement, 8);
   });
   const promoShape = {
-    kind: v.oneOf(['package', 'slot']), package: v.oneOf(['silver', 'gold', 'platinum'], { optional: true }), placement: v.oneOf(['banner', 'home_featured', 'section_top'], { optional: true }),
+    kind: v.oneOf(['package', 'slot']), package: v.oneOf(['silver', 'gold', 'platinum'], { optional: true }), placement: v.oneOf(['banner', 'banner_mid', 'home_featured', 'section_top'], { optional: true }),
     position: v.int({ min: 1, max: 20, optional: true }), weeks: v.int({ min: 1, max: 52 }), startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
     bannerTitle: v.str({ max: 40, optional: true }), bannerSubtitle: v.str({ max: 70, optional: true }), bannerTheme: v.str({ max: 20, optional: true }), bannerUseCover: v.bool({ optional: true }),
   };

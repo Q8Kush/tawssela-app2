@@ -564,7 +564,7 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (
   city_id INTEGER NOT NULL REFERENCES cities(id),
   kind TEXT NOT NULL CHECK (kind IN ('package','slot','performance')),
   package TEXT CHECK (package IS NULL OR package IN ('silver','gold','platinum')),
-  placement TEXT CHECK (placement IS NULL OR placement IN ('banner','home_featured','section_top')),
+  placement TEXT CHECK (placement IS NULL OR placement IN ('banner','banner_mid','home_featured','section_top')),
   position INTEGER,
   weeks INTEGER NOT NULL DEFAULT 1,
   starts_at TEXT NOT NULL,
@@ -1113,6 +1113,7 @@ export function openDb(file = config.dbFile) {
   applyDuesPolicyV1();
   applyDuesPolicyV2();
   replaceNewEmoji(db);
+  allowMidBanner(db);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;
@@ -1124,6 +1125,25 @@ function replaceNewEmoji(d) {
   for (const [t, c] of [['stores', 'logo'], ['products', 'image'], ['banners', 'emoji']]) {
     for (const [a, b] of EMOJI_SWAP) d.prepare(`UPDATE ${t} SET ${c} = REPLACE(${c}, ?, ?) WHERE instr(${c}, ?) > 0`).run(a, b, a);
   }
+}
+
+/** Older databases only allowed three ad placements; rebuild ad_campaigns so the middle banner strip can be booked. */
+function allowMidBanner(d) {
+  const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ad_campaigns'").get();
+  const old = "placement IN ('banner','home_featured','section_top')";
+  if (!row || !row.sql.includes(old)) return;
+  d.exec('PRAGMA foreign_keys = OFF');
+  d.exec('BEGIN');
+  try {
+    d.exec(`CREATE TABLE ad_campaigns__new ${row.sql.slice(row.sql.indexOf('(')).replace(old, "placement IN ('banner','banner_mid','home_featured','section_top')")}`);
+    d.exec('INSERT INTO ad_campaigns__new SELECT * FROM ad_campaigns');
+    d.exec('DROP TABLE ad_campaigns');
+    d.exec('ALTER TABLE ad_campaigns__new RENAME TO ad_campaigns');
+    d.exec(`CREATE INDEX IF NOT EXISTS idx_ads_city_status ON ad_campaigns(city_id, status, starts_at, ends_at);
+      CREATE INDEX IF NOT EXISTS idx_ads_store ON ad_campaigns(store_id, status);
+      CREATE INDEX IF NOT EXISTS idx_ads_receipt ON ad_campaigns(pay_receipt);`);
+    d.exec('COMMIT');
+  } catch (e) { d.exec('ROLLBACK'); throw e; } finally { d.exec('PRAGMA foreign_keys = ON'); }
 }
 
 /** Databases from v1 restricted payment_method to cod/bankak; rebuild the table without that CHECK, keeping all rows. */

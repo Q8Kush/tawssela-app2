@@ -32,6 +32,8 @@
 .dots { display: flex; justify-content: center; gap: 5px; margin-top: .55rem; }
 .dots i { width: 6px; height: 6px; border-radius: 99px; background: var(--gray-200); transition: .3s; }
 .dots i.on { width: 20px; background: var(--orange); }
+.hero-slider.mid { margin-top: 1.25rem; }
+.hero-slider.mid .slide { height: 140px; }
 /* Verticals */
 .verticals { display: grid; grid-template-columns: repeat(3, 1fr); gap: .65rem; margin-top: 1rem; }
 .vtile { border-radius: 18px; padding: .8rem .7rem; min-height: 104px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; background: var(--orange-50); }
@@ -176,6 +178,7 @@ html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var
   .slides { padding: 0; }
   .slide { flex-basis: calc(50% - .4rem); height: 210px; padding: 1.4rem 1.6rem; }
   .slide h2 { font-size: 1.6rem; } .slide p { font-size: .95rem; } .slide .art { font-size: 4rem; }
+  .hero-slider.mid .slide { height: 170px; }
   .verticals { gap: 1rem; } .vtile { min-height: 120px; padding: 1.1rem 1.2rem; } .vtile .e { font-size: 2.6rem; } .vtile h3 { font-size: 1.1rem; }
   /* each section is one tidy row: 4 stores (6 dishes) in view, the rest a click away */
   .hscroll { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 3 * 1.25rem) / 4); gap: 1.25rem; overflow-x: auto; margin: 0; padding: 0 0 .4rem; scroll-snap-type: x mandatory; }

@@ -24,7 +24,8 @@ export const PACKAGES = {
   platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك'] },
 };
 export const PLACEMENTS = {
-  banner: { ar: 'بانر الواجهة الرئيسية', icon: '🖼️' },
+  banner: { ar: 'بانر أعلى الواجهة الرئيسية', icon: '🖼️' },
+  banner_mid: { ar: 'بانر وسط الصفحة الرئيسية', icon: '🎞️' },
   home_featured: { ar: 'صف «مميز في زول فود»', icon: '⭐' },
   section_top: { ar: 'أعلى قسم متجرك', icon: '🔝' },
 };
@@ -37,25 +38,38 @@ export const THEMES = ['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 's
 const LIVE = ['submitted', 'scheduled', 'active', 'paused']; // statuses that hold capacity
 const SHOWN = ['active'];
 
+// Prices are set in US dollars and shown in pounds at the owner's reference exchange rate (the pound moves fast, so one
+// number keeps every price current). Campaigns already booked keep the price they were sold at.
 const DEFAULTS = {
   enabled: false, // paid packages + slots (owner turns on after setting prices)
-  packages: { silver: 15000, gold: 35000, platinum: 70000 }, // per week
-  slots: { banner: { capacity: 5, price: 50000 }, home_featured: { capacity: 6, price: 30000 }, section_top: { capacity: 3, price: 15000 } },
+  rate: 11000, // pounds per dollar (reference)
+  round: 5000, // pound prices rounded to the nearest…
+  usd: { packages: { silver: 5, gold: 12, platinum: 25 }, slots: { banner: 15, banner_mid: 13, home_featured: 9, section_top: 5 } }, // per week
+  packages: { silver: 55000, gold: 130000, platinum: 275000 }, // derived from usd × rate
+  slots: { banner: { capacity: 5, price: 165000 }, banner_mid: { capacity: 5, price: 145000 }, home_featured: { capacity: 6, price: 100000 }, section_top: { capacity: 5, price: 55000 } },
   positionStep: 15, // each lower position is 15% cheaper (floor 50%)
   cityFactors: {}, // { [cityId]: 1.5 } — prices × factor in that city
   maxWeeks: 12,
-  performance: { enabled: false, pct: 5, autoApprove: true, homeMax: 8 },
+  performance: { enabled: false, pct: 7, autoApprove: true, homeMax: 8 },
 };
 
 export const today = () => new Date(Date.now() + config.timezoneOffsetHours * 3600e3).toISOString().slice(0, 10);
 export const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 
+/** Pounds for a dollar price at the reference rate, rounded to an easy number. */
+export const toSdg = (usd, rate, round) => { const r = Math.max(100, Number(round) || 5000); return Math.max(r, Math.round((Number(usd) * Number(rate)) / r) * r); };
 export function adsConfig() {
-  const c = getSetting('ads_config', null) || {};
+  let c = getSetting('ads_config', null) || {};
+  if (c.v !== 2) { // pricing v2: dollar prices + reference rate, middle banner strip, 5 places at the top of each section
+    c = { ...c, v: 2, performance: { ...(c.performance || {}), pct: Number(c.performance?.pct) && Number(c.performance.pct) !== 5 ? Number(c.performance.pct) : 7 }, slots: { ...(c.slots || {}), section_top: { ...(c.slots?.section_top || {}), capacity: Math.max(5, Number(c.slots?.section_top?.capacity) || 0) } } };
+    setSetting('ads_config', c);
+  }
+  const rate = Number(c.rate) || DEFAULTS.rate, round = Number(c.round) || DEFAULTS.round;
+  const usd = { packages: { ...DEFAULTS.usd.packages, ...(c.usd?.packages || {}) }, slots: { ...DEFAULTS.usd.slots, ...(c.usd?.slots || {}) } };
   return {
-    ...DEFAULTS, ...c,
-    packages: { ...DEFAULTS.packages, ...(c.packages || {}) },
-    slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, { ...DEFAULTS.slots[k], ...(c.slots?.[k] || {}) }])),
+    ...DEFAULTS, ...c, rate, round, usd,
+    packages: Object.fromEntries(Object.keys(DEFAULTS.packages).map((k) => [k, toSdg(usd.packages[k], rate, round)])),
+    slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, { capacity: Number(c.slots?.[k]?.capacity) || DEFAULTS.slots[k].capacity, price: toSdg(usd.slots[k], rate, round) }])),
     performance: { ...DEFAULTS.performance, ...(c.performance || {}) },
     cityFactors: { ...(c.cityFactors || {}) },
   };
@@ -66,9 +80,9 @@ export function setAdsConfig(next0) {
   const next = clean(next0);
   const cur = adsConfig();
   const merged = {
-    ...cur, ...next,
-    packages: { ...cur.packages, ...(next.packages || {}) },
-    slots: Object.fromEntries(Object.keys(cur.slots).map((k) => [k, { ...cur.slots[k], ...(next.slots?.[k] || {}) }])),
+    ...cur, ...next, v: 2,
+    usd: { packages: { ...cur.usd.packages, ...(next.usd?.packages || {}) }, slots: { ...cur.usd.slots, ...(next.usd?.slots || {}) } },
+    slots: Object.fromEntries(Object.keys(cur.slots).map((k) => [k, { capacity: next.slots?.[k]?.capacity ?? cur.slots[k].capacity }])),
     performance: { ...cur.performance, ...(next.performance || {}) },
     cityFactors: next.cityFactors ? Object.fromEntries(Object.entries(next.cityFactors).filter(([, f]) => Number(f) > 0 && Number(f) !== 1).map(([k, f]) => [k, Number(f)])) : cur.cityFactors,
   };
@@ -142,7 +156,7 @@ export function quoteCampaign(store, input) {
   if (starts > addDays(today(), 120)) throw bad('الحجز متاح حتى 4 أشهر مقدماً');
   const cmp = { kind: input.kind, package: input.package || null, placement: input.placement || null, position, weeks, starts_at: starts, ends_at: addDays(starts, weeks * 7 - 1) };
   const week = weeklyPrice({ kind: cmp.kind, pkg: cmp.package, placement: cmp.placement, position }, store.city_id, c);
-  return { ...cmp, weekPrice: week, price: week * weeks, needsBanner: cmp.kind === 'package' ? cmp.package === 'platinum' : cmp.placement === 'banner' };
+  return { ...cmp, weekPrice: week, price: week * weeks, needsBanner: cmp.kind === 'package' ? cmp.package === 'platinum' : ['banner', 'banner_mid'].includes(cmp.placement) };
 }
 
 /** Banner text: no links, phone numbers or e-mails (orders must go through the app; also blocks phishing). */
@@ -282,7 +296,7 @@ export function cityPromotions(cityId) {
   const perf = rows.filter((a) => a.kind === 'performance');
   // rotate the performance row fairly: shuffle, then cap
   for (let i = perf.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [perf[i], perf[j]] = [perf[j], perf[i]]; }
-  return { banner: by('banner'), home_featured: by('home_featured'), section_top: by('section_top'), performance: perf.slice(0, c.performance.homeMax), allPerformance: perf };
+  return { banner: by('banner'), banner_mid: by('banner_mid'), home_featured: by('home_featured'), section_top: by('section_top'), performance: perf.slice(0, c.performance.homeMax), allPerformance: perf };
 }
 
 /** Label for a store card. */

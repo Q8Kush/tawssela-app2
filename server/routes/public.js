@@ -76,9 +76,11 @@ export function registerPublic(r) {
     const byId = new Map(stores.map((s) => [s.id, s]));
     const withAd = (a) => { const s = byId.get(a.store_id); return s ? { ...s, ad: a.id, adLabel: adLabel(a) } : null; };
     const badge = new Map(); // every store with a live paid promotion shows its label everywhere
-    for (const a of [...promo.section_top, ...promo.home_featured, ...promo.banner]) if (!badge.has(a.store_id)) badge.set(a.store_id, a);
+    for (const a of [...promo.section_top, ...promo.home_featured, ...promo.banner, ...promo.banner_mid]) if (!badge.has(a.store_id)) badge.set(a.store_id, a);
     for (const s of stores) { const a = badge.get(s.id); if (a) { s.ad = a.id; s.adLabel = adLabel(a); s.featured = true; } }
     // Sponsored banners first (clearly marked), then Tawseela's own banners.
+    const adBanner = (a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) });
+    const midBanners = promo.banner_mid.filter((a) => byId.has(a.store_id)).map(adBanner);
     const banners = [
       ...promo.banner.filter((a) => byId.has(a.store_id)).map((a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) })),
       ...q.all('SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) ORDER BY sort, id', city.id),
@@ -92,6 +94,7 @@ export function registerPublic(r) {
     return {
       city: { id: city.id, name_ar: city.name_ar, active: !!city.active },
       banners,
+      midBanners,
       featuredDishes,
       sections: city.active ? [
         { key: 'featured', title: 'مميز في زول فود ⭐', sponsored: true, stores: featuredRow },
@@ -105,7 +108,7 @@ export function registerPublic(r) {
       ].filter((s) => s.stores.length) : [],
       counts: Object.fromEntries(VERTICALS.map((v) => [v.key, stores.filter((s) => s.vertical === v.key).length])),
       // Free promotion spaces (shown as a tasteful «أعلن هنا» invitation linking stores to «روّج متجرك»).
-      adSpaces: (() => { const c = adsConfig(); return c.enabled && city.active ? { banner: Math.max(0, c.slots.banner.capacity - promo.banner.length), featured: Math.max(0, c.slots.home_featured.capacity - featuredRow.length) } : null; })(),
+      adSpaces: (() => { const c = adsConfig(); return c.enabled && city.active ? { banner: Math.max(0, c.slots.banner.capacity - promo.banner.length), bannerMid: Math.max(0, c.slots.banner_mid.capacity - midBanners.length), featured: Math.max(0, c.slots.home_featured.capacity - featuredRow.length) } : null; })(),
     };
   });
 
