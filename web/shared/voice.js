@@ -110,16 +110,33 @@ function loadVoices() { voices = canSpeak() ? speechSynthesis.getVoices() : []; 
 if (canSpeak()) { loadVoices(); speechSynthesis.addEventListener?.('voiceschanged', loadVoices); }
 export const arabicVoiceAvailable = () => voices.some((v) => /^ar/i.test(v.lang));
 
-// Women on the team speak with a woman's voice, men with a man's.
-const FEMALE_STAFF = new Set(['noura', 'maryam', 'sarah', 'lian', 'hind']);
 const FEMALE_VOICE = /female|woman|hoda|zariyah|salma|amany|iman|aysha|yasmine|amina|laila|layla|mariam|maryam|fatima|sana|rana|mouna|muna|hala|reem|noura|yasmin|samantha|zira|aria|jenny|libby|sonia|karen|moira|tessa|victoria|google (العربية|arabic)|google us english|google uk english female/i;
 const MALE_VOICE = /\bmale\b|naayf|hamed|shakir|rami|jamal|\bali\b|hedi|kareem|laith|saleh|taim|ismael|majed|maged|tarik|tariq|omar|moaz|bassel|hamdan|fahed|david|mark|guy|ryan|daniel|alex|fred|google uk english male/i;
 export const voiceGender = (v) => (!v ? '' : MALE_VOICE.test(v.name) ? 'm' : FEMALE_VOICE.test(v.name) ? 'f' : '');
 
-/** The best voice for this speaker: right language, right gender, and the most natural (cloud/neural) quality. */
-function pickVoice(who = '') {
+// The listener picks the voice they like (woman's voice by default); stored on this device.
+const GKEY = 'tw_voice_gender';
+export const genderLabel = (g) => (EN ? (g === 'm' ? '👨 Male voice' : '👩 Female voice') : (g === 'm' ? '👨 صوت رجالي' : '👩 صوت نسائي'));
+/** Switch between the woman's and the man's voice and play a short sample; returns a note if the device lacks it. */
+export function toggleVoiceGender() {
+  const g = voicePref.get() === 'f' ? 'm' : 'f';
+  voicePref.set(g);
+  primeSpeech(true);
+  speak(EN ? 'Hello, this is my voice now.' : 'أهلاً بيك، دا صوتي هسي.', '');
+  const missing = !hasVoice(g);
+  return { gender: g, note: missing ? (EN ? 'This device has no voice of that kind; using the closest one.' : (g === 'f' ? 'جهازك ما فيه صوت نسائي عربي — بنستخدم الأقرب ليه. على الكمبيوتر جرّب متصفح Edge.' : 'جهازك ما فيه صوت رجالي عربي — بنستخدم الأقرب ليه.')) : '' };
+}
+export const voicePref = {
+  get: () => { try { return localStorage.getItem(GKEY) === 'm' ? 'm' : 'f'; } catch { return 'f'; } },
+  set: (g) => { try { localStorage.setItem(GKEY, g === 'm' ? 'm' : 'f'); } catch { /* ignore */ } },
+};
+/** Does this device have an Arabic (or English) voice of that gender? */
+export const hasVoice = (g) => { loadVoices(); return voices.some((x) => x.lang?.toLowerCase().startsWith(EN ? 'en' : 'ar') && voiceGender(x) === g); };
+
+/** The most natural voice in the right language and the listener's chosen gender (cloud/neural voices first). */
+function pickVoice() {
   const pref = EN ? ['en-us', 'en-gb', 'en'] : ['ar-sd', 'ar-sa', 'ar-eg', 'ar-ae', 'ar'];
-  const want = FEMALE_STAFF.has(who) ? 'f' : who ? 'm' : '';
+  const want = voicePref.get();
   let best = null, bestScore = -1e9;
   for (const v of voices) {
     const lang = (v.lang || '').toLowerCase().replace('_', '-');
@@ -127,15 +144,34 @@ function pickVoice(who = '') {
     if (li < 0) continue;
     const g = voiceGender(v);
     const score = (/natural|neural|online/i.test(v.name) ? 30 : /google|premium|enhanced|siri/i.test(v.name) ? 20 : 0)
-      + (want && g ? (g === want ? 25 : -25) : 0) - li;
+      + (/compact|eloquence/i.test(v.name) ? -15 : 0) + (g ? (g === want ? 40 : -40) : 0) - li;
     if (score > bestScore) { bestScore = score; best = v; }
   }
   return best;
 }
 
-/** Text as it should be heard: no emojis, markdown, codes or bracketed notes; numbers read cleanly. */
+// How our words should sound. Device voices guess the vowels of unvowelled Arabic and often guess Sudanese names,
+// dishes and places wrong; giving the vowels (and spelling out the brand) fixes the common ones.
+const AR_LETTER = '[ء-ي]';
+// word → vowelled form; matched with any prefix (و ب ل ف) but never inside a longer word (الطلب ≠ الطلبات).
+const WORDS = { 'أم درمان': 'أُمْ دُرْمَانْ', 'الخرطوم': 'الخُرْطُومْ', 'بحري': 'بَحْرِي', 'عطبرة': 'عَطْبَرَة', 'ود مدني': 'وَدْ مَدَنِي', 'بورتسودان': 'بُورْتْسُودَانْ',
+  'كسلا': 'كَسَلَا', 'القضارف': 'القَضَارِفْ', 'الأبيض': 'الأُبَيِّضْ', 'شندي': 'شَنْدِي', 'نيالا': 'نْيَالَا', 'دنقلا': 'دُنْقُلَا',
+  'كسرة': 'كِسْرَة', 'عصيدة': 'عَصِيدَة', 'ملاح': 'مُلَاحْ', 'قراصة': 'قُرَّاصَة', 'شية': 'شِيَّة', 'مرارة': 'مَرَارَة', 'طعمية': 'طَعْمِيَّة', 'شاورما': 'شَاوِرْمَا',
+  'بنكك': 'بَنْكَكْ', 'المندوب': 'المَنْدُوبْ', 'مندوب': 'مَنْدُوبْ', 'الطلب': 'الطَّلَبْ', 'طلبك': 'طَلَبَكْ', 'هسي': 'هَسَّعْ', 'شنو': 'شِنُو', 'كدا': 'كِدَا', 'ياخ': 'يَاخْ' };
+const hour = (h) => String(Number(h));
+const SAY_AR = [
+  [/zol\s*food|زول\s*فود/gi, 'زُولْ فُودْ'], [/واتساب|whatsapp/gi, 'واتْسَابْ'], [/(?:رمز\s*)?\bOTP\b/g, 'رَمْز التَّحَقُّق'], [/\bPDF\b/g, 'بي دي إف'],
+  ...Object.entries(WORDS).map(([w, to]) => [new RegExp(`${w.replace(/\s+/g, '\\s*')}(?!${AR_LETTER})`, 'g'), to]),
+  [/(\d+)\s*%/g, '$1 في المِيَّة'], [new RegExp(`(\\d+)\\s*د(?!${AR_LETTER})`, 'g'), '$1 دقيقة'], [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*كم(?!${AR_LETTER})`, 'g'), '$1 كيلو'],
+  [/\b(\d{1,2}):00\b/g, (_, h) => `الساعة ${hour(h)}`], [/\b(\d{1,2}):(\d{2})\b/g, (_, h, m) => `الساعة ${hour(h)} و${Number(m)} دقيقة`],
+];
+const SAY_EN = [[/زول\s*فود/g, 'Zol Food']];
+
+/** Text as it should be heard: no emojis, markdown, codes or bracketed notes; numbers and our own words read cleanly. */
 export function speakable(t) {
-  return String(t)
+  let s = String(t);
+  for (const [re, to] of EN ? SAY_EN : SAY_AR) s = s.replace(re, to);
+  return s
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu, '')
     .replace(/https?:\/\/\S+/g, '')
     .replace(/\(?(تنفيذ آلي بقواعد[^)]*)\)?/g, '')
@@ -167,11 +203,9 @@ export async function speak(text, who = 'ahmed') {
   const sinceMic = Date.now() - lastListenEnd;
   if (sinceMic < 450) await wait(450 - sinceMic);
   const parts = clean.match(/[^.!?؟\n،]{1,220}[.!?؟\n،]?/g) || [clean];
-  const v = pickVoice(who);
-  let [pitch, rate] = IDENTITY[who] || [1, 1];
-  // A voice of the other gender sounds odd when pushed up or down: keep it natural.
-  const g = voiceGender(v), want = FEMALE_STAFF.has(who) ? 'f' : 'm';
-  if (g && g !== want) pitch = 1;
+  const v = pickVoice();
+  // Pitch shifting makes device voices sound robotic: keep the natural pitch, only a touch slower for clarity.
+  const pitch = 1, rate = Math.min(1, (IDENTITY[who] || [1, 0.96])[1]) * 0.96;
   speaking += 1;
   return new Promise((done) => {
     let i = 0, finished = false, started = false;
@@ -225,7 +259,7 @@ export function voiceConversation({ api, title, avatar = '🎧', ask, onClose })
   sheet.className = 'vc-sheet';
   sheet.setAttribute('role', 'dialog');
   sheet.innerHTML = String(html`<div class="vc-card">
-    <div class="vc-head"><span class="vc-av">${avatar}</span><b class="grow">${title}</b><button type="button" class="btn btn-sm btn-ghost" data-vc-end>${T.end} ✕</button></div>
+    <div class="vc-head"><span class="vc-av">${avatar}</span><b class="grow">${title}</b><button type="button" class="btn btn-sm btn-ghost" data-vc-g>${genderLabel(voicePref.get())}</button><button type="button" class="btn btn-sm btn-ghost" data-vc-end>${T.end} ✕</button></div>
     <button type="button" class="vc-orb" data-vc-orb aria-label="${T.idle}"><span class="vc-ring"></span><span class="vc-mic">🎙️</span></button>
     <div class="vc-state" aria-live="polite">${T.idle}</div>
     <div class="vc-you" dir="auto" data-no-tr></div>
@@ -279,6 +313,13 @@ export function voiceConversation({ api, title, avatar = '🎧', ask, onClose })
     if (state === 'idle') turn();
   });
   $('[data-vc-end]').addEventListener('click', close);
+  $('[data-vc-g]').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (state === 'listen') { stopListen?.(); stopListen = null; }
+    const r = toggleVoiceGender();
+    $('[data-vc-g]').textContent = genderLabel(r.gender);
+    set('idle', r.note || T.idle);
+  });
   $('[data-vc-hear]').addEventListener('click', async () => {
     if (!lastReply) return;
     primeSpeech(true);

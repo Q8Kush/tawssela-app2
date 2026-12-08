@@ -1,7 +1,7 @@
 // «تواصل مع الموظفين»: the in-app support chat (customer, store, courier). Live through the 'chat' event, with a
 // light polling fallback; the composer stays usable while the employee is typing.
 import { html, mount, esc, toast, errorToast, timeAgo } from './ui.js';
-import { canListen, canSpeak, listen, speak, stopSpeaking, primeSpeech, voiceConversation, waitForReply } from './voice.js';
+import { canListen, canSpeak, listen, speak, stopSpeaking, primeSpeech, voiceConversation, waitForReply, voicePref, genderLabel, toggleVoiceGender } from './voice.js';
 
 const linkify = (s) => esc(s).replace(/\n/g, '<br>');
 
@@ -14,7 +14,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     <div class="chat-head" id="ch-head"></div>
     <div class="chat-list" id="ch-list" aria-live="polite"><div class="chat-loading">⏳ جاري فتح المحادثة…</div></div>
     <div class="chat-choices" id="ch-choices"></div>
-    ${canListen() || canSpeak() ? html`<div class="chat-voicebar">${canListen() ? html`<button class="btn btn-sm btn-primary" type="button" data-voice>🎙️ محادثة صوتية</button>` : ''}${canSpeak() ? html`<button class="btn btn-sm btn-ghost" type="button" id="ch-read" aria-pressed="false">🔈 الردود بالصوت</button>` : ''}</div>` : ''}
+    ${canListen() || canSpeak() ? html`<div class="chat-voicebar">${canListen() ? html`<button class="btn btn-sm btn-primary" type="button" data-voice>🎙️ محادثة صوتية</button>` : ''}${canSpeak() ? html`<button class="btn btn-sm btn-ghost" type="button" id="ch-read" aria-pressed="false">🔈 الردود بالصوت</button><button class="btn btn-sm btn-ghost" type="button" id="ch-vg">${genderLabel(voicePref.get())}</button>` : ''}</div>` : ''}
     <form class="chat-compose" id="ch-form" autocomplete="off">
       ${canListen() ? html`<button class="btn btn-ghost chat-mic" type="button" id="ch-mic" aria-label="تكلم بدل الكتابة" title="تكلم بدل الكتابة">🎤</button>` : ''}
       <textarea id="ch-text" rows="1" maxlength="1500" placeholder="اكتب رسالتك هنا…" aria-label="رسالتك"></textarea>
@@ -142,6 +142,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
     });
   });
   paintRead();
+  $('#ch-vg')?.addEventListener('click', () => { const r = toggleVoiceGender(); $('#ch-vg').textContent = genderLabel(r.gender); if (r.note) toast(r.note, 'info'); });
   $('#ch-read')?.addEventListener('click', () => { primeSpeech(true); setRead(!readOn); if (!readOn) stopSpeaking(); });
   el.addEventListener('click', (e) => {
     const sb = e.target.closest('[data-say]');
