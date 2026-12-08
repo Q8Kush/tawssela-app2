@@ -266,7 +266,7 @@ export function registerAdmin(r) {
     const where = status === 'all' ? '1=1' : status === 'live' ? "a.status IN ('active','scheduled','paused')" : 'a.status = ?';
     const rows = q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
       ...(['all', 'live'].includes(status) ? [] : [status]), ...cs.params);
-    return { config: ads.adsConfig(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id) })),
+    return { config: ads.adsConfig(), launch: ads.launchOffer(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id) })),
       packages: ads.PACKAGES, placements: ads.PLACEMENTS, statusAr: ads.STATUS_AR };
   });
   const cityName0 = (id) => q.get('SELECT name_ar FROM cities WHERE id = ?', id)?.name_ar || '';
@@ -275,6 +275,7 @@ export function registerAdmin(r) {
     const cap = (max) => v.obj({ capacity: v.int({ min: 1, max, optional: true }) }, { optional: true });
     const b = parse({
       enabled: v.bool({ optional: true }), maxWeeks: v.int({ min: 1, max: 52, optional: true }), positionStep: v.int({ min: 0, max: 30, optional: true }),
+      launch: v.obj({ pct: v.int({ min: 0, max: 90, optional: true }), days: v.int({ min: 1, max: 120, optional: true }), restart: v.bool({ optional: true }) }, { optional: true }),
       rate: v.int({ min: 100, max: 1_000_000, optional: true }), round: v.int({ min: 100, max: 100_000, optional: true }),
       usd: v.obj({
         packages: v.obj({ silver: usd0, gold: usd0, platinum: usd0 }, { optional: true }),

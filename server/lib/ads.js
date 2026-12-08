@@ -47,6 +47,7 @@ const DEFAULTS = {
   usd: { packages: { silver: 5, gold: 12, platinum: 25 }, slots: { banner: 15, banner_mid: 13, home_featured: 9, section_top: 5 } }, // per week
   packages: { silver: 55000, gold: 130000, platinum: 275000 }, // derived from usd × rate
   slots: { banner: { capacity: 5, price: 165000 }, banner_mid: { capacity: 5, price: 145000 }, home_featured: { capacity: 6, price: 100000 }, section_top: { capacity: 5, price: 55000 } },
+  launch: { pct: 50, days: 30, from: null }, // launch discount: starts the day paid promotions are first switched on
   positionStep: 15, // each lower position is 15% cheaper (floor 50%)
   cityFactors: {}, // { [cityId]: 1.5 } — prices × factor in that city
   maxWeeks: 12,
@@ -72,7 +73,15 @@ export function adsConfig() {
     slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, { capacity: Number(c.slots?.[k]?.capacity) || DEFAULTS.slots[k].capacity, price: toSdg(usd.slots[k], rate, round) }])),
     performance: { ...DEFAULTS.performance, ...(c.performance || {}) },
     cityFactors: { ...(c.cityFactors || {}) },
+    launch: { ...DEFAULTS.launch, ...(c.launch || {}) },
   };
+}
+/** The launch discount, if it applies today: { pct, until } (until = last discounted day). */
+export function launchOffer(c = adsConfig()) {
+  const l = c.launch;
+  if (!c.enabled || !l?.from || !(Number(l.pct) > 0) || !(Number(l.days) > 0)) return null;
+  const until = addDays(l.from, Number(l.days) - 1);
+  return today() <= until ? { pct: Number(l.pct), until } : null;
 }
 /** Drop null/undefined (fields the owner did not send) so they never overwrite saved values. */
 const clean = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, x]) => x !== null && x !== undefined).map(([k, x]) => [k, clean(x)])) : o);
@@ -84,8 +93,12 @@ export function setAdsConfig(next0) {
     usd: { packages: { ...cur.usd.packages, ...(next.usd?.packages || {}) }, slots: { ...cur.usd.slots, ...(next.usd?.slots || {}) } },
     slots: Object.fromEntries(Object.keys(cur.slots).map((k) => [k, { capacity: next.slots?.[k]?.capacity ?? cur.slots[k].capacity }])),
     performance: { ...cur.performance, ...(next.performance || {}) },
+    launch: { ...cur.launch, ...(next.launch || {}) },
     cityFactors: next.cityFactors ? Object.fromEntries(Object.entries(next.cityFactors).filter(([, f]) => Number(f) > 0 && Number(f) !== 1).map(([k, f]) => [k, Number(f)])) : cur.cityFactors,
   };
+  if (merged.enabled && !merged.launch.from) merged.launch.from = today(); // the launch month starts when promotions open
+  if (next.launch?.restart) merged.launch.from = merged.enabled ? today() : null;
+  delete merged.launch.restart;
   setSetting('ads_config', merged);
   return adsConfig();
 }
@@ -96,9 +109,12 @@ const cityFactor = (c, cityId) => Number(c.cityFactors[cityId] || 1);
 const posFactor = (c, position) => Math.max(0.5, 1 - (Math.max(1, position) - 1) * (c.positionStep / 100));
 const round100 = (n) => Math.round(n / 100) * 100;
 
-export function weeklyPrice({ kind, pkg, placement, position = 1 }, cityId, c = adsConfig()) {
-  if (kind === 'package') return round100(c.packages[pkg] * cityFactor(c, cityId));
-  if (kind === 'slot') return round100(c.slots[placement].price * posFactor(c, position) * cityFactor(c, cityId));
+/** Weekly price after city factor and position; the launch discount applies unless full = true. */
+export function weeklyPrice({ kind, pkg, placement, position = 1 }, cityId, c = adsConfig(), full = false) {
+  const off = full ? null : launchOffer(c);
+  const k = off ? 1 - off.pct / 100 : 1;
+  if (kind === 'package') return round100(c.packages[pkg] * cityFactor(c, cityId) * k);
+  if (kind === 'slot') return round100(c.slots[placement].price * posFactor(c, position) * cityFactor(c, cityId) * k);
   return 0;
 }
 

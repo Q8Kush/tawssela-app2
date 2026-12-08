@@ -66,7 +66,7 @@ test('owner configures promotions (off by default; needs Tawseela bank account)'
   assert.equal(p0.enabled, false);
   assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'silver', weeks: 1, ...payObj() } })).status, 400);
   const c = (await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: {
-    enabled: true, rate: 10000, round: 100, usd: { packages: { silver: 1, gold: 2, platinum: 4 }, slots: { banner: 3 } }, slots: { banner: { capacity: 2 }, section_top: { capacity: 2 } },
+    enabled: true, launch: { pct: 0 }, rate: 10000, round: 100, usd: { packages: { silver: 1, gold: 2, platinum: 4 }, slots: { banner: 3 } }, slots: { banner: { capacity: 2 }, section_top: { capacity: 2 } },
     performance: { enabled: true, pct: 5 }, cityFactors: { [city]: 1.5 },
   } }))).config;
   assert.equal(c.slots.banner.capacity, 2);
@@ -149,6 +149,23 @@ test('middle banner strip: priced in dollars below the top banner, needs banner 
   assert.equal(home.adSpaces.bannerMid, 4);
   q.run("UPDATE ad_campaigns SET status = 'cancelled' WHERE id = ?", a.id);
   await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { usd: { slots: { banner: 3 } } } }));
+});
+
+test('launch discount: starts when promotions open, halves prices for its days, then ends', async () => {
+  const silver = async () => (await ok(api('GET', '/api/merchant/promote', { token: mPizza })));
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { launch: { pct: 50, days: 30, restart: true } } }));
+  let p = await silver();
+  const s = p.packages.find((x) => x.key === 'silver');
+  assert.equal(s.weekPrice, s.fullPrice / 2);
+  assert.equal(p.launch.until, ads.addDays(ads.today(), 29));
+  const qt = await ok(api('POST', '/api/merchant/promote/quote', { token: mPizza, body: { kind: 'package', package: 'silver', weeks: 2 } }));
+  assert.equal(qt.price, s.fullPrice);
+  const c = q.get("SELECT value FROM settings WHERE key = 'ads_config'"); const cfg = JSON.parse(c.value);
+  cfg.launch.from = ads.addDays(ads.today(), -30); q.run("UPDATE settings SET value = ? WHERE key = 'ads_config'", JSON.stringify(cfg));
+  p = await silver();
+  assert.equal(p.launch, null, 'ended after 30 days');
+  assert.equal(p.packages.find((x) => x.key === 'silver').weekPrice, s.fullPrice);
+  await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { launch: { pct: 0 } } }));
 });
 
 test('scheduled campaign starts on its date and expires after its last day', async () => {

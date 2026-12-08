@@ -150,9 +150,11 @@ export function registerMerchant(r) {
     const s = myStore(user);
     const c = ads.adsConfig();
     const price = (x) => ads.weeklyPrice(x, s.city_id, c);
+    const full = (x) => ads.weeklyPrice(x, s.city_id, c, true);
     return {
+      launch: ads.launchOffer(c),
       enabled: c.enabled, maxWeeks: c.maxWeeks, today: ads.today(), bank: ads.adsBank(), approved: s.approval_status === 'approved', cover: s.cover || '', logo: s.logo, storeName: s.name,
-      packages: Object.entries(ads.PACKAGES).map(([k, p]) => ({ key: k, ...p, weekPrice: price({ kind: 'package', pkg: k }) })),
+      packages: Object.entries(ads.PACKAGES).map(([k, p]) => ({ key: k, ...p, weekPrice: price({ kind: 'package', pkg: k }), fullPrice: full({ kind: 'package', pkg: k }) })),
       placements: Object.entries(ads.PLACEMENTS).map(([k, p]) => ({ key: k, ...p, capacity: c.slots[k].capacity, fromPrice: price({ kind: 'slot', placement: k, position: c.slots[k].capacity }), topPrice: price({ kind: 'slot', placement: k, position: 1 }) })),
       performance: { enabled: c.performance.enabled, pct: c.performance.pct, active: ads.storeCampaigns(s.id).find((a) => a.kind === 'performance' && ['active', 'submitted', 'paused'].includes(a.status)) || null },
       themes: ads.THEMES, campaigns: ads.storeCampaigns(s.id),

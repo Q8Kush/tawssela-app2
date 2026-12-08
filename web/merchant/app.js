@@ -608,15 +608,16 @@ async function pagePromote({ query }) {
   const live = d.campaigns.filter((a) => ['active', 'scheduled', 'submitted', 'paused'].includes(a.status));
   const tot = d.campaigns.reduce((a, x) => ({ v: a.v + x.impressions, k: a.k + x.clicks, o: a.o + x.orders, val: a.val + x.ordersValue }), { v: 0, k: 0, o: 0, val: 0 });
   const tabs = [['packages', '🎁 الباقات'], ['slots', '📅 احجز مساحة'], ['performance', '🎯 ادفع على النتيجة'], ['mine', `📊 حملاتي${live.length ? ` (${live.length})` : ''}`]];
+  const launchNote = d.enabled && d.launch ? html`<div class="alert ok" style="margin-bottom:.8rem">🎉 <b>خصم الإطلاق ${d.launch.pct}%</b> على كل الباقات والمساحات — احجز قبل نهاية يوم <b class="num">${d.launch.until}</b> واحتفظ بالسعر المخفّض لكامل مدة حملتك.</div>` : '';
   const body = {
-    packages: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">سعر أسبوعي ثابت. اختر الباقة والمدة، حوّل القيمة لحساب زول فود، وتبدأ حملتك فور تأكيد الدفع.</p>
+    packages: () => d.enabled ? html`${launchNote}<p class="muted small" style="margin-bottom:.8rem">سعر أسبوعي ثابت. اختر الباقة والمدة، حوّل القيمة لحساب زول فود، وتبدأ حملتك فور تأكيد الدفع.</p>
       <div class="grid grid-3 stack-sm">${d.packages.map((p) => html`<div class="card pkg pkg-${p.key}">
         <div class="pkg-head"><span class="pkg-ico">${p.icon}</span><h3>${p.ar}</h3>${p.key === 'gold' ? html`<span class="badge orange">الأكثر طلباً</span>` : ''}</div>
-        <div class="pkg-price">${money(p.weekPrice)} <span class="tiny muted">/ أسبوع</span></div>
+        <div class="pkg-price">${money(p.weekPrice)} <span class="tiny muted">/ أسبوع</span>${p.fullPrice > p.weekPrice ? html`<div class="tiny muted">بدل <s>${money(p.fullPrice)}</s></div>` : ''}</div>
         <ul class="pkg-perks">${p.perks.map((x) => html`<li>✓ ${x}</li>`)}</ul>
         <button class="btn ${p.key === 'gold' ? 'btn-primary' : 'btn-dark'} btn-block" data-act="buy" data-kind="package" data-pkg="${p.key}" ${d.approved ? '' : 'disabled'}>اختيار ${p.ar.replace('الباقة ', '')}</button></div>`)}</div>`
       : html`<div class="alert info">الباقات وحجز المساحات ستكون متاحة قريباً. جرّب الآن «ادفع على النتيجة» إن كانت مفعّلة.</div>`,
-    slots: () => d.enabled ? html`<p class="muted small" style="margin-bottom:.8rem">مساحات محدودة في مدينتك. المركز الأول أغلى والأكثر ظهوراً. اضغط على خانة متاحة لحجزها.</p>
+    slots: () => d.enabled ? html`${launchNote}<p class="muted small" style="margin-bottom:.8rem">مساحات محدودة في مدينتك. المركز الأول أغلى والأكثر ظهوراً. اضغط على خانة متاحة لحجزها.</p>
       <div class="row wrap" style="margin-bottom:.8rem">${d.placements.map((p) => html`<button class="btn btn-sm ${query.placement === p.key || (!query.placement && p.key === 'banner') ? 'btn-primary' : 'btn-outline'}" data-act="place" data-p="${p.key}">${p.icon} ${p.ar} <span class="tiny">(${p.capacity} أماكن)</span></button>`)}</div>
       <div id="avail"><div class="center"><div class="spinner"></div></div></div>`
       : html`<div class="alert info">حجز المساحات سيكون متاحاً قريباً.</div>`,

@@ -1227,6 +1227,13 @@ async function pageAds({ query }) {
     <form id="adf" class="card" style="max-width:900px">
       ${!d.bank ? html`<div class="alert warn small">أضف حساب زول فود البنكي من <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a> قبل تفعيل الباقات — المتاجر بتحوّل له.</div>` : ''}
       <label class="check"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} ${dis}> <b>تفعيل الباقات وحجز المساحات</b></label>
+      <h4 style="margin:.8rem 0 .4rem">🎉 خصم الإطلاق</h4>
+      <div class="grid grid-3 stack-sm">
+        <div class="field"><label>نسبة الخصم %</label><input class="input" type="number" min="0" max="90" name="launch_pct" value="${cfg.launch.pct}" ${dis}><span class="hint">0 = بدون خصم</span></div>
+        <div class="field"><label>مدة العرض (أيام)</label><input class="input" type="number" min="1" max="120" name="launch_days" value="${cfg.launch.days}" ${dis}></div>
+        <div class="field"><label>الحالة</label><div class="small" style="padding-top:.5rem">${d.launch ? html`✅ ساري حتى نهاية <b class="num">${d.launch.until}</b>` : cfg.launch.from ? html`انتهى العرض` : html`يبدأ تلقائياً يوم تفعيل الإعلانات`}</div>
+          ${cfg.launch.from ? html`<label class="check tiny"><input type="checkbox" name="launch_restart" ${dis}> ابدأ العرض من جديد اليوم</label>` : ''}</div></div>
+      <p class="hint">الخصم يُحسب على أي حجز يتم خلال فترة العرض، والمتجر يحتفظ بالسعر المخفّض لكامل مدة الحملة.</p>
       <h4 style="margin:.8rem 0 .4rem">💱 سعر الصرف المرجعي</h4>
       <div class="grid grid-2 stack-sm">
         <div class="field"><label>جنيه سوداني مقابل 1 دولار</label><input class="input" type="number" min="100" name="rate" value="${cfg.rate}" ${dis}><span class="hint">الأسعار محددة بالدولار وتظهر للمتاجر بالجنيه. حدّث الرقم مع تغيّر السوق وكل الأسعار تتعدّل تلقائياً (الحملات المحجوزة تحتفظ بسعرها).</span></div>
@@ -1276,6 +1283,7 @@ async function pageAds({ query }) {
       const f = $('#adf'); const g = (n) => f.querySelector(`[name="${n}"]`);
       const num = (n) => Number(g(n).value);
       const body = {
+        launch: { pct: num('launch_pct'), days: num('launch_days') || 30, restart: !!g('launch_restart')?.checked },
         enabled: g('enabled').checked, positionStep: num('positionStep'), maxWeeks: num('maxWeeks'), rate: num('rate'), round: num('round'),
         usd: { packages: Object.fromEntries(Object.keys(d.packages).map((k) => [k, num(`pkg_${k}`)])), slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, num(`price_${k}`)])) },
         slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, { capacity: num(`cap_${k}`) }])),
