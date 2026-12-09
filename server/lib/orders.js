@@ -8,6 +8,7 @@ import { publishOrder, notify } from './events.js';
 import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
 import { dispatchOrder, withdrawOffers } from './dispatch.js';
 import { postErrandDelivered } from './errands.js';
+import { redeemFor, onDelivered } from './loyalty.js';
 
 export const STATUS = {
   PLACED: 'PLACED',
@@ -130,11 +131,13 @@ export function quote(input) {
       promoError = e.message;
     }
   }
+  const pts = redeemFor(input.userId, input.usePoints, Math.max(0, fee - discount)); // «زول» points → discount paid by ZOL FOOD, at most the delivery fee
+  discount += pts.amount;
   const commissionPct = store.commission_pct ?? city.commission_pct;
   const commission = Math.round((subtotal * commissionPct) / 100);
   const total = subtotal + fee + serviceFee + tip - discount;
   return {
-    store, city, lines, requiresRx, subtotal, deliveryFee: fee, courierFee, serviceFee, tip, discount, promoCode, promoError,
+    store, city, lines, requiresRx, subtotal, deliveryFee: fee, courierFee, serviceFee, tip, discount, promoCode, promoError, pointsUsed: pts.points, pointsDiscount: pts.amount,
     surge, abroad, abroadFee: abroadServiceFee, fx: sender ? abroadCurrency(sender.phone, total) : null, commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
   };
 }
@@ -174,6 +177,7 @@ export function placeOrder({ user, input, address, rxFile }) {
     const orderId = Number(r.lastInsertRowid);
     const rc = input.recipient;
     if (qt.surge) q.run('UPDATE orders SET surge_pct = ?, surge_reason = ? WHERE id = ?', qt.surge.pct, qt.surge.reason, orderId);
+    if (qt.pointsUsed) q.run('UPDATE orders SET points_used = ? WHERE id = ?', qt.pointsUsed, orderId);
     q.run('UPDATE orders SET track_token = ?, recipient_name = ?, recipient_phone = ?, gift_note = ?, abroad = ?, abroad_fee = ? WHERE id = ?',
       crypto.randomBytes(12).toString('base64url'), rc?.name || null, rc?.phone || null, rc?.note || null, qt.abroad ? 1 : 0, qt.abroadFee, orderId);
     // Keep the account the customer was shown, even if the store changes its bank details later.
@@ -347,6 +351,7 @@ export function courierDeliver(order, courier, proofPhoto = null) {
       set: { delivered_at: new Date().toISOString(), ...(direct ? { courier_share: split.courier, platform_delivery_share: split.platform } : {}) },
     });
     if (o.kind === 'errand') postErrandDelivered(o); else if (direct) postOrderDeliveredDirect(o); else postOrderDelivered(o);
+    onDelivered(o);
     notify(o.customer_id, o.recipient_name ? `تم تسليم طلبك لـ ${o.recipient_name} 🎁` : 'تم توصيل طلبك 🎉', o.recipient_name ? (o.proof_photo || proofPhoto ? 'صورة التسليم وصلت — شوفها في تفاصيل الطلب' : 'بالهناء والشفاء لأهلك!') : 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
     return o;
   });

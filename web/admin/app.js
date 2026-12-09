@@ -1296,6 +1296,33 @@ async function pageAds({ query }) {
 }
 
 // ---------------- Settings ----------------
+/** ⭐ «زول» points and invite-a-friend (discounts paid by ZOL FOOD, capped at the delivery fee). */
+async function loyaltyCard(c, dis) {
+  const box = document.createElement('div'); c.appendChild(box);
+  const { config: g, stats } = await api.get('/api/admin/loyalty');
+  const num = (n, label, hint = '') => html`<div class="field"><label>${label}</label><input class="input" type="number" min="0" name="${n}" value="${g[n]}" ${dis}>${hint ? html`<span class="hint">${hint}</span>` : ''}</div>`;
+  mount(box, html`<form id="loyf" class="card" style="max-width:640px;margin-top:1rem">
+    <h3>⭐ نقاط زول ودعوة الأصدقاء</h3>
+    <p class="hint" style="margin:.3rem 0 .8rem">العميل يكسب نقاط على كل طلب يتوصّل، ويستخدمها خصم على رسوم التوصيل (الخصم على حساب زول فود، وما بيزيد عن رسوم التوصيل). النقاط في الطلبات الملغية بترجع تلقائياً.</p>
+    <label class="check"><input type="checkbox" name="enabled" ${g.enabled ? 'checked' : ''} ${dis}> <b>تفعيل النقاط</b></label>
+    <div class="grid grid-3 stack-sm" style="margin-top:.5rem">${num('earnPer1000', 'نقاط لكل 1,000 ج.س')}${num('pointValue', 'قيمة النقطة (ج.س)')}${num('minRedeem', 'أقل رصيد للاستخدام')}</div>
+    <p class="tiny muted" id="loyex"></p>
+    <hr><label class="check"><input type="checkbox" name="referralEnabled" ${g.referralEnabled ? 'checked' : ''} ${dis}> <b>تفعيل «ادعُ صديق»</b></label>
+    <div class="grid grid-2 stack-sm" style="margin-top:.5rem">${num('welcomePoints', 'هدية الصديق الجديد (نقطة)')}${num('inviterPoints', 'مكافأة الداعي بعد أول طلب (نقطة)')}</div>
+    <div class="row wrap small muted" style="gap:1rem;margin-top:.5rem"><span>نقاط اتكسبت: <b class="num">${stats.earned}</b></span><span>نقاط اتصرفت: <b class="num">${stats.spent}</b></span><span>عملاء بدعوة: <b class="num">${stats.invited}</b></span><span>متاجر في المفضلة: <b class="num">${stats.favorites}</b></span></div>
+    ${dis ? '' : html`<button class="btn btn-primary" style="margin-top:.7rem" id="loyok">حفظ</button>`}</form>`);
+  const f = $('#loyf'), n = (k) => Number(f.querySelector(`[name="${k}"]`).value) || 0;
+  const ex = () => { const per = n('earnPer1000') * n('pointValue'); $('#loyex').textContent = `مثال: طلب بـ 20,000 ج.س يكسب ${20 * n('earnPer1000')} نقطة = ${(20 * per).toLocaleString('en-US')} ج.س خصم (يعني ${((per / 1000) * 100).toFixed(1)}% من قيمة الطلبات ترجع للعميل).`; };
+  ex(); f.addEventListener('input', ex);
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy($('#loyok'), async () => {
+      await api.put('/api/admin/loyalty', { enabled: f.enabled.checked, referralEnabled: f.referralEnabled.checked, earnPer1000: n('earnPer1000'), pointValue: Math.max(1, n('pointValue')), minRedeem: n('minRedeem'), welcomePoints: n('welcomePoints'), inviterPoints: n('inviterPoints') });
+      toast('تم حفظ إعدادات النقاط', 'success');
+    });
+  });
+}
+
 /** ⚡ Busy-time delivery pricing: night, lunch/dinner peaks, and a temporary surge per city. */
 async function surgeCard(c, dis) {
   const box = document.createElement('div');
@@ -1390,7 +1417,7 @@ async function pageSettings() {
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
-  surgeCard(c, dis);
+  surgeCard(c, dis).then(() => loyaltyCard(c, dis));
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
 

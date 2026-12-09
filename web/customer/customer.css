@@ -65,6 +65,7 @@
 /* Store page */
 .st-cover { height: 190px; margin: 0 -1rem; position: relative; }
 .st-cover .media { height: 100%; } .st-cover .emoji { font-size: 4.5rem; }
+.st-fav { position: absolute; top: .8rem; inset-inline-end: .8rem; z-index: 2; background: var(--surface); font-size: 1.1rem; }
 .st-back { position: absolute; top: .8rem; inset-inline-start: .8rem; z-index: 2; background: var(--surface); }
 .st-head { margin-top: -2.2rem; position: relative; z-index: 2; }
 .st-head .logo { width: 64px; height: 64px; border-radius: 18px; border: 4px solid #fff; box-shadow: var(--shadow); background: var(--surface); }

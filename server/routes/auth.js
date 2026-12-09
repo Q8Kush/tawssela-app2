@@ -1,4 +1,5 @@
 // Authentication, registration (customer / merchant / courier), profile, notifications, uploads, real-time stream.
+import { applyReferral } from '../lib/loyalty.js';
 import fs from 'node:fs';
 import { q, tx } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
@@ -105,7 +106,7 @@ export function registerAuth(r) {
   });
 
   r.post('/api/auth/register', ({ body }) => {
-    const b = parse({ name: v.str({ min: 2, max: 80 }), phone, password, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }), cityId: v.int({ min: 1 }), phoneVerification: v.str({ max: 100, optional: true }) }, body);
+    const b = parse({ name: v.str({ min: 2, max: 80 }), phone, password, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }), cityId: v.int({ min: 1 }), phoneVerification: v.str({ max: 100, optional: true }), refCode: v.str({ max: 20, optional: true }) }, body);
     requireTerms(body);
     assertPhoneFree(b.phone);
     activeCity(b.cityId);
@@ -114,6 +115,7 @@ export function registerAuth(r) {
       consumePhoneTicket(b.phone, 'customer', b.phoneVerification);
       const res = q.run("INSERT INTO users(role, name, phone, email, password_hash, city_id, phone_verified_at) VALUES ('customer',?,?,?,?,?, datetime('now'))", b.name, b.phone, b.email || null, hashPassword(b.password), b.cityId);
       markTerms(Number(res.lastInsertRowid));
+      if (b.refCode) applyReferral(Number(res.lastInsertRowid), b.refCode);
       const u = q.get('SELECT * FROM users WHERE id = ?', Number(res.lastInsertRowid));
       return { token: signToken(u), user: publicUser(u) };
     });

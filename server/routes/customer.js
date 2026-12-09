@@ -5,6 +5,8 @@ import { v, parse, phone } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { limit } from '../lib/security.js';
+import * as loyalty from '../lib/loyalty.js';
+import { storeCard } from './public.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
@@ -19,7 +21,7 @@ const cartShape = {
   storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
   paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
-  forOther: v.bool({ optional: true }),
+  forOther: v.bool({ optional: true }), usePoints: v.bool({ optional: true }),
   recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone, note: v.str({ max: 200, optional: true }) }, { optional: true }),
   adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
@@ -41,7 +43,7 @@ function ownOrder(user, id) {
 const publicQuote = (qt) => ({
   lines: qt.lines, subtotal: qt.subtotal, deliveryFee: qt.deliveryFee, serviceFee: qt.serviceFee, tip: qt.tip, discount: qt.discount,
   promoCode: qt.promoCode, promoError: qt.promoError, total: qt.total, distanceKm: qt.distanceKm, etaMinutes: qt.etaMinutes,
-  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery, abroad: qt.abroad, abroadFee: qt.abroadFee, fx: qt.fx, surge: qt.surge,
+  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery, abroad: qt.abroad, abroadFee: qt.abroadFee, fx: qt.fx, surge: qt.surge, pointsUsed: qt.pointsUsed, pointsDiscount: qt.pointsDiscount,
 });
 
 export function registerCustomer(r) {
@@ -75,6 +77,25 @@ export function registerCustomer(r) {
     const f = saveDataUrl(b.dataUrl, { visibility: 'private', field: 'prescription' });
     audit(user, 'rx.uploaded', 'file', null, { file: f.fileName });
     return { fileName: f.fileName };
+  });
+
+  // ⭐ points, invite code, favourites
+  r.get('/api/customer/loyalty', guard, ({ user }) => {
+    const c = loyalty.loyaltyConfig();
+    return { enabled: c.enabled, referralEnabled: c.referralEnabled, balance: loyalty.pointsBalance(user.id), pointValue: c.pointValue, minRedeem: c.minRedeem, earnPer1000: c.earnPer1000,
+      welcomePoints: c.welcomePoints, inviterPoints: c.inviterPoints, history: loyalty.pointsHistory(user.id), refCode: c.referralEnabled ? loyalty.refCode(user.id) : null,
+      invited: q.get('SELECT COUNT(*) AS n FROM users WHERE referred_by = ?', user.id).n };
+  });
+  r.get('/api/customer/favorites', guard, ({ user, query }) => {
+    const ids = loyalty.favIds(user.id);
+    const city = q.get('SELECT * FROM cities WHERE id = ?', Number(query.cityId) || user.city_id);
+    const stores = ids.length && city ? q.all(`SELECT * FROM stores WHERE id IN (${ids.map(() => '?').join(',')}) AND approval_status = 'approved'`, ...ids).map((s) => storeCard(s, s.city_id === city.id ? city : q.get('SELECT * FROM cities WHERE id = ?', s.city_id))) : [];
+    return { ids, stores };
+  });
+  r.post('/api/customer/favorites/:storeId', guard, ({ user, params, body }) => {
+    const id = Number(params.storeId);
+    if (!q.get("SELECT 1 FROM stores WHERE id = ? AND approval_status = 'approved'", id)) throw notFound('المتجر غير موجود');
+    return { ids: loyalty.toggleFav(user.id, id, !!body?.on) };
   });
 
   // «وصّل لي»: a trip between two of the customer's saved places, paid to ZOL FOOD's account.

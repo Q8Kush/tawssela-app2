@@ -1101,6 +1101,10 @@ const MIGRATIONS = [
   ['orders', 'pickup_label', 'TEXT'], ['orders', 'pickup_details', 'TEXT'], ['orders', 'pickup_lat', 'REAL'], ['orders', 'pickup_lng', 'REAL'],
   ['orders', 'pickup_name', 'TEXT'], ['orders', 'pickup_phone', 'TEXT'], ['orders', 'errand_item', 'TEXT'], ['orders', 'errand_size', 'TEXT'],
   ['stores', 'is_system', 'INTEGER NOT NULL DEFAULT 0'],
+  // Points spent on an order (discount paid by ZOL FOOD), the customer's invite code and who invited them.
+  ['orders', 'points_used', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'ref_code', 'TEXT'],
+  ['users', 'referred_by', 'INTEGER'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -1132,6 +1136,10 @@ export function openDb(file = config.dbFile) {
   allowMidBanner(db);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_track ON orders(track_token)');
   canonicalPhones(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS loyalty_points (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, points INTEGER NOT NULL, reason TEXT NOT NULL, order_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_loyalty_user ON loyalty_points(user_id);
+    CREATE TABLE IF NOT EXISTS favorites (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, store_id));
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref ON users(ref_code);`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

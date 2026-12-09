@@ -28,6 +28,7 @@ import * as ads from '../lib/ads.js';
 import { statsReport } from '../lib/stats.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
+import { loyaltyConfig } from '../lib/loyalty.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
 const staff = requireRole('staff', 'super_admin');
@@ -206,6 +207,24 @@ export function registerAdmin(r) {
     audit(user, 'store.reinstated', 'store', s.id, {});
     return { discipline: d };
   });
+  // ⭐ points and invites: owner settings + what the programme costs.
+  r.get('/api/admin/loyalty', P('content.view'), () => ({
+    config: loyaltyConfig(),
+    stats: {
+      earned: q.get('SELECT COALESCE(SUM(points),0) AS n FROM loyalty_points').n,
+      spent: q.get("SELECT COALESCE(SUM(points_used),0) AS n FROM orders WHERE status NOT IN ('CANCELLED','REJECTED','DELIVERY_FAILED')").n,
+      invited: q.get('SELECT COUNT(*) AS n FROM users WHERE referred_by IS NOT NULL').n,
+      favorites: q.get('SELECT COUNT(*) AS n FROM favorites').n,
+    },
+  }));
+  r.put('/api/admin/loyalty', P('content.manage'), requireFreshAuth, ({ user, body }) => {
+    const b = parse({ enabled: v.bool(), earnPer1000: v.int({ min: 0, max: 100 }), pointValue: v.int({ min: 1, max: 10000 }), minRedeem: v.int({ min: 0, max: 100000 }),
+      referralEnabled: v.bool(), welcomePoints: v.int({ min: 0, max: 100000 }), inviterPoints: v.int({ min: 0, max: 100000 }) }, body);
+    setSetting('loyalty_config', b);
+    audit(user, 'loyalty.config', 'settings', null, b);
+    return { config: loyaltyConfig() };
+  });
+
   // «وصّل لي»: trips waiting for finance to match the customer's transfer with ZOL FOOD's account.
   r.get('/api/admin/errands', P('finance.view'), ({ user }) => {
     const cs = citySql(user, 'o.city_id');
