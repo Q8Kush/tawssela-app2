@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-app="customer">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FF5A00">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <title>تتبع الطلب — زول فود</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Lalezar&family=Lexend:wght@800&display=swap" rel="stylesheet" media="print" id="gfonts">
+  <script src="/shared/theme-boot.js"></script>
+  <link rel="stylesheet" href="/shared/styles.css">
+  <style>
+    body { background: var(--canvas, #F5F2EC); }
+    main { max-width: 520px; margin: 0 auto; padding: 1.2rem 1rem 3rem; }
+    .card { margin-top: .9rem; }
+    .gift { background: linear-gradient(135deg, #FF5A00, #E04E00); color: #fff; border-radius: 18px; padding: 1.1rem 1.2rem; margin-top: 1rem; }
+    .gift h1 { font-size: 1.25rem; margin: 0 0 .25rem; color: #fff; }
+    .gift .note { background: rgba(255,255,255,.16); border-radius: 12px; padding: .6rem .8rem; margin-top: .7rem; font-size: .95rem; }
+    .st { font-size: 1.3rem; font-weight: 700; margin: .2rem 0; }
+    .proof img { width: 100%; border-radius: 14px; margin-top: .5rem; }
+    #map { height: 240px; border-radius: 14px; margin-top: .9rem; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><svg class="zol-mark" viewBox="0 0 108 66" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="zm-l" d="M3 15.5h9M1 23.5h9"/><rect class="zm-b" x="17" y="5" width="30" height="26" rx="6"/><path class="zm-z" d="M26 12H38L26 24H38"/><path class="zm-i" d="M30 51H75Q83 51 87.2 39M81 9.5L93 51M81 9.5H90"/><circle class="zm-i" cx="30" cy="51" r="9"/><circle class="zm-i" cx="93" cy="51" r="10"/></g></svg><span class="zol-text" aria-hidden="true"><span class="zol-en">ZOL FOOD</span><span class="zol-ar">زول فود</span></span></div>
+    <div id="box"><div class="center"><div class="spinner"></div></div></div>
+  </main>
+  <script type="module" src="/t/track.js"></script>
+</body>
+</html>

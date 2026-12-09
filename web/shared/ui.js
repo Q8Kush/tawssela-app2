@@ -56,6 +56,8 @@ export function orderStageAr(o) {
 export const STATEMENT_AR = { pending_review: ['قيد المراجعة', 'amber'], awaiting_confirmation: ['بانتظار تأكيد المتجر', 'blue'], approved: ['معتمد', 'orange'], partially_settled: ['مسدّد جزئياً', 'amber'], settled: ['مسدّد', 'green'], disputed: ['معترض عليه', 'red'], cancelled: ['ملغي / معدّل', 'dark'] };
 export const statementBadge = (s) => html`<span class="badge ${(STATEMENT_AR[s] || ['', ''])[1]}">${(STATEMENT_AR[s] || [s])[0]}</span>`;
 export const CANCEL_STAGE_AR = { before_acceptance: 'قبل قبول المتجر', after_acceptance: 'بعد قبول المتجر', waiting_courier: 'جاهز وبانتظار مندوب', after_courier_assignment: 'بعد تعيين المندوب', after_pickup: 'بعد الاستلام' };
+/** A Sudanese mobile number (09…/01…, +249…); anything else is a customer abroad. */
+export const isSudanPhone = (p) => { const d = String(p || '').replace(/[\s-]/g, ''); return /^0[19]\d{8}$/.test(d) || /^(\+|00)?249\d{9}$/.test(d); };
 export const VEHICLE_AR = { motorcycle: 'دراجة نارية', car: 'سيارة', bicycle: 'دراجة هوائية' };
 export const DOC_AR = { commercial_registration: 'السجل التجاري', health_license: 'الترخيص الصحي / البلدي', pharmacy_permit: 'ترخيص الصيدلة', tax_id: 'الرقم الضريبي' };
 
@@ -141,7 +143,7 @@ export const sheet = (opts) => overlay('sheet', opts);
 export const drawer = (opts) => overlay('drawer', opts);
 
 /** Confirmation dialog, optionally collecting a (required) text reason. Resolves to true / string / false. */
-export function confirmDialog({ title = 'تأكيد', message = '', confirmText = 'تأكيد', danger = false, input = null, choices = null }) {
+export function confirmDialog({ title = 'تأكيد', message = '', confirmText = 'تأكيد', cancelText = 'إلغاء', danger = false, input = null, choices = null }) {
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
@@ -149,7 +151,7 @@ export function confirmDialog({ title = 'تأكيد', message = '', confirmText 
       body: html`<p class="muted" style="margin-bottom:.8rem">${message}</p>
         ${choices ? html`<div class="chips wrap" style="flex-wrap:wrap;margin-bottom:.6rem">${choices.map((c) => html`<button type="button" class="chip" data-choice="${c}">${c}</button>`)}</div>` : ''}
         ${input ? html`<div class="field"><label>${input.label}</label><textarea class="input" id="cd-input" placeholder="${input.placeholder || ''}" maxlength="300"></textarea><span class="error-text hidden" id="cd-err">هذا الحقل مطلوب</span></div>` : ''}`,
-      foot: html`<button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cd-ok">${confirmText}</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+      foot: html`<button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cd-ok">${confirmText}</button><button class="btn btn-ghost" data-close>${cancelText}</button>`,
       onClose: () => { if (!done) resolve(false); },
     });
     m.el.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {

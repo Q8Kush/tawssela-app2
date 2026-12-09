@@ -1085,6 +1085,14 @@ const MIGRATIONS = [
   ['statement_payments', 'reject_note', 'TEXT'],
   ['store_fines', 'receipt', 'TEXT'],
   ['store_fines', 'invoice', 'TEXT'],
+  // «اطلب لأهلك»: an order placed for someone else (often from abroad), its share link and the handover photo.
+  ['orders', 'recipient_name', 'TEXT'],
+  ['orders', 'recipient_phone', 'TEXT'],
+  ['orders', 'gift_note', 'TEXT'],
+  ['orders', 'abroad', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'abroad_fee', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'track_token', 'TEXT'],
+  ['orders', 'proof_photo', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -1114,6 +1122,7 @@ export function openDb(file = config.dbFile) {
   applyDuesPolicyV2();
   replaceNewEmoji(db);
   allowMidBanner(db);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_track ON orders(track_token)');
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

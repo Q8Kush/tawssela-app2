@@ -132,8 +132,8 @@ async function pageActive() {
     ${stage <= 2 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏪</span><div class="grow"><b>${o.store.name}</b><div class="small muted">${o.store.address}</div></div></div>
       <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.store.lat, o.store.lng)}">🧭 الاتجاهات</a>${o.store.owner_contact ? html`<a class="btn btn-outline grow" href="tel:${o.store.owner_contact}">📞 المتجر</a>` : ''}</div>
       <div class="items" style="margin-top:.7rem;border-top:1px dashed var(--gray-200);padding-top:.6rem">${o.items.map((i) => html`<div class="small"><b class="num">${i.qty}×</b> ${i.name}</div>`)}</div></div>` : ''}
-    ${stage >= 3 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏠</span><div class="grow"><b>${o.customer.name}</b><div class="small muted">${o.address_label} — ${o.address_details}</div>${o.notes ? html`<div class="small">💬 ${o.notes}</div>` : ''}</div></div>
-      <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.lat, o.lng)}">🧭 الاتجاهات</a><a class="btn btn-outline grow" href="tel:${o.customer.phone}">📞 العميل</a></div></div>` : ''}
+    ${stage >= 3 ? html`<div class="card" style="margin-top:.8rem"><div class="row"><span style="font-size:1.6rem">🏠</span><div class="grow">${o.recipient_name ? html`<span class="badge orange">🎁 طلب لشخص تاني</span><br><b>المستلم: ${o.recipient_name}</b><div class="tiny muted">طلبه ${o.customer.name}${o.abroad ? ' من خارج السودان' : ''}</div>` : html`<b>${o.customer.name}</b>`}<div class="small muted">${o.address_label} — ${o.address_details}</div>${o.notes ? html`<div class="small">💬 ${o.notes}</div>` : ''}</div></div>
+      <div class="row" style="margin-top:.7rem"><a class="btn btn-outline grow" target="_blank" rel="noopener" href="${directionsUrl(o.lat, o.lng)}">🧭 الاتجاهات</a><a class="btn btn-outline grow" href="tel:${o.recipient_phone || o.customer.phone}">📞 ${o.recipient_name ? 'المستلم' : 'العميل'}</a></div></div>` : ''}
     <a class="btn btn-ghost btn-block" style="margin-top:.6rem" href="#/support?order=${o.id}">💬 مشكلة في المهمة؟ تواصل مع الموظفين</a>
     <div class="card ${legacyCod ? 'card-dark' : ''}" style="margin-top:.8rem">${legacyCod ? html`<div class="row between"><span>💵 حصّل من العميل نقداً (طلب بنظام قديم)</span><b style="font-size:1.3rem" class="orange">${money(o.cashToCollect)}</b></div>`
       : html`<div class="row between"><span>💳 العميل يدفع للمتجر مباشرة</span><b class="green">لا تحصّل أي مبلغ</b></div>`}</div>
@@ -155,7 +155,21 @@ async function pageActive() {
     depart: step('depart', 'تم إبلاغ العميل أنك في الطريق'),
     deliver: async (el) => {
       const ok = await confirmDialog({ title: 'تأكيد التسليم', message: legacyCod ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل. لا تستلم أي مبلغ — العميل يدفع للمتجر.', confirmText: 'تم التسليم' });
-      if (ok) busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/deliver`); toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/'; });
+      if (!ok) return;
+      // Orders sent to someone else: a photo at the door is the sender's proof (optional, but asked for).
+      let photo = null;
+      if (o.recipient_name) {
+        const want = await confirmDialog({ title: '📸 صورة التسليم', message: `الطلب مرسَل لـ ${o.recipient_name}. صوّر الطلب عند التسليم (من غير وجه المستلم إلا بإذنه) — الصورة بتوصل للي طلب.`, confirmText: 'التقط صورة', cancelText: 'تخطي' });
+        if (want) {
+          photo = await new Promise((done) => {
+            const inp = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', capture: 'environment' });
+            inp.onchange = async () => { try { done(inp.files[0] ? await fileToDataUrl(inp.files[0], { maxDim: 1280, quality: 0.7 }) : null); } catch { done(null); } };
+            inp.oncancel = () => done(null);
+            inp.click();
+          });
+        }
+      }
+      busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/deliver`, photo ? { photo } : {}); toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/'; });
     },
     fail: async () => {
       const reason = await confirmDialog({ title: 'تعذّر التسليم', message: 'سيتم إبلاغ العميل والمتجر والإدارة. أعد الطلب للمتجر حسب تعليمات الإدارة.', confirmText: 'تأكيد', danger: true,

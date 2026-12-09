@@ -5,7 +5,7 @@ import { v, parse } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { limit } from '../lib/security.js';
-import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR } from '../lib/orders.js';
+import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
 const guard = requireRole('customer');
 
@@ -18,6 +18,8 @@ const cartShape = {
   storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
   paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
+  forOther: v.bool({ optional: true }),
+  recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone: v.str({ min: 9, max: 15, pattern: /^\+?[0-9]{9,14}$/ }), note: v.str({ max: 200, optional: true }) }, { optional: true }),
   adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
 const addressShape = {
@@ -38,7 +40,7 @@ function ownOrder(user, id) {
 const publicQuote = (qt) => ({
   lines: qt.lines, subtotal: qt.subtotal, deliveryFee: qt.deliveryFee, serviceFee: qt.serviceFee, tip: qt.tip, discount: qt.discount,
   promoCode: qt.promoCode, promoError: qt.promoError, total: qt.total, distanceKm: qt.distanceKm, etaMinutes: qt.etaMinutes,
-  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery,
+  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery, abroad: qt.abroad, abroadFee: qt.abroadFee, fx: qt.fx,
 });
 
 export function registerCustomer(r) {
@@ -85,6 +87,8 @@ export function registerCustomer(r) {
     const ref = String(b.paymentRef || '').trim();
     if (ref.length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
     if (!b.receiptDataUrl) throw bad('أرفق صورة إيصال التحويل');
+    if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني (يبدأ بـ 09 أو 01 أو ‎+249)');
+    if (!b.recipient && !isSudanPhone(user.phone)) throw bad('رقمك من خارج السودان: اكتب اسم ورقم الشخص اللي بيستلم الطلب');
     const store = q.get('SELECT bank_account_no FROM stores WHERE id = ?', b.storeId);
     if (!store?.bank_account_no) throw bad('هذا المتجر لم يضف حسابه البنكي بعد، فلا يمكن الدفع له حالياً');
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
@@ -106,6 +110,7 @@ export function registerCustomer(r) {
     const o = ownOrder(user, params.id);
     const d = orderDetail(o.id);
     if (d.courier) { delete d.courier.photo; }
+    d.fx = abroadCurrency(user.phone, d.total);
     // While the store checks a transfer, tell the customer how long it may take at most (then it auto-cancels).
     if (d.status === 'PLACED' && d.payment_method === 'direct_store' && d.payment_status !== 'confirmed' && d.payment_receipt) {
       const mins = Number(getSetting('merchant_accept_timeout_paid_min', 20)) || Number(getSetting('merchant_accept_timeout_min', 8));

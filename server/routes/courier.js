@@ -118,7 +118,16 @@ export function registerCourier(r) {
   r.post('/api/courier/orders/:id/arrived', guard, step(courierArrived));
   r.post('/api/courier/orders/:id/pickup', guard, step(courierPickup));
   r.post('/api/courier/orders/:id/depart', guard, step(courierDepart));
-  r.post('/api/courier/orders/:id/deliver', guard, step(courierDeliver));
+  // Handing over: a photo at the door (asked for on orders sent to someone else) goes to the sender as proof.
+  r.post('/api/courier/orders/:id/deliver', guard, ({ user, params, body }) => {
+    approved(user);
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    const b = parse({ photo: v.str({ max: 8_000_000, optional: true }) }, body || {});
+    const photo = b.photo ? saveDataUrl(b.photo, { visibility: 'public', field: 'proof' }).url : null;
+    courierDeliver(o, user, photo);
+    return { order: orderDetail(o.id) };
+  });
   r.post('/api/courier/orders/:id/fail', guard, ({ user, params, body }) => {
     approved(user);
     const b = parse({ reason: v.str({ min: 3, max: 300 }) }, body);

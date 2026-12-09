@@ -644,6 +644,7 @@ export function registerAdmin(r) {
       service_fee: getSetting('service_fee', 0), max_delivery_km: getSetting('max_delivery_km', 25), support_phone: supportPhone(),
       merchant_accept_timeout_min: getSetting('merchant_accept_timeout_min', 8), dispatch_alert_min: getSetting('dispatch_alert_min', 10),
       offer_timeout_sec: getSetting('offer_timeout_sec', 60), gps_max_age_sec: getSetting('gps_max_age_sec', 180), courier_delivery_share_pct: getSetting('courier_delivery_share_pct', 40),
+      abroad_fee_pct: getSetting('abroad_fee_pct', 5), fx_usd_sdg: getSetting('fx_usd_sdg', 11000),
     },
   }));
   r.put('/api/admin/settings', P('content.manage'), requireFreshAuth, ({ user, body }) => {
@@ -652,7 +653,9 @@ export function registerAdmin(r) {
       service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ max: 20, optional: true }),
       merchant_accept_timeout_min: v.int({ min: 0, max: 120 }), dispatch_alert_min: v.int({ min: 0, max: 240 }),
       offer_timeout_sec: v.int({ min: 15, max: 600 }), gps_max_age_sec: v.int({ min: 30, max: 3600 }), courier_delivery_share_pct: v.int({ min: 0, max: 100 }),
+      abroad_fee_pct: v.int({ min: 0, max: 30, optional: true }), fx_usd_sdg: v.int({ min: 100, max: 10_000_000, optional: true }),
     }, body);
+    for (const k of ['abroad_fee_pct', 'fx_usd_sdg']) if (b[k] === undefined) delete b[k];
     if (b.support_phone && !/^\+?[0-9 ]{6,20}$/.test(b.support_phone)) throw bad('رقم الدعم غير صحيح — أرقام فقط');
     b.support_phone = b.support_phone || '';
     for (const [k, val] of Object.entries(b)) setSetting(k, val);

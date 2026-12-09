@@ -1,5 +1,5 @@
 // Customer app — discovery, storefronts, cart, checkout, live tracking, history, account.
-import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
+import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, isSudanPhone, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { prefButtons } from '/shared/prefs.js';
@@ -489,6 +489,10 @@ async function pageCheckout() {
   if (!cart.data.items.length) { location.hash = '#/cart'; return; }
   await loadAddresses();
   const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null, receipt: null };
+  // «اطلب لأهلك»: a customer with a number outside Sudan always orders for someone in Sudan.
+  const abroad = !isSudanPhone(api.user?.phone);
+  let lastRc = {}; try { lastRc = JSON.parse(localStorage.getItem('tw_recipient') || '{}'); } catch { /* none */ }
+  st.forOther = abroad || !!lastRc.on;
   const items = () => cart.data.items.map((i) => ({ productId: i.productId, qty: i.qty, optionIds: i.optionIds, exclusions: i.exclusions, note: i.note }));
   const vertical = cart.data.vertical;
   const storeInfo = await api.get(`/api/stores/${cart.data.storeId}`).then((d) => d.store).catch(() => ({ cityId: state.cityId, paymentInfo: '' }));
@@ -498,6 +502,14 @@ async function pageCheckout() {
 
   mount(view, html`
     <div class="section"><div class="section-head"><h3>📍 عنوان التوصيل</h3><button class="btn btn-sm btn-outline" data-act="addaddr">+ عنوان جديد</button></div><div id="addr"></div></div>
+    <div class="section"><h3 style="margin-bottom:.5rem">🎁 ${abroad ? 'الطلب لأهلك في السودان' : 'الطلب لشخص تاني؟'}</h3><div class="card flat col">
+      ${abroad ? html`<p class="small muted">رقمك من خارج السودان، فاكتب بيانات الشخص اللي بيستلم الطلب. المندوب بيتصل بيه عند الوصول، وإنت بتتابع الطلب لحظة بلحظة وتشوف صورة التسليم.</p>`
+        : html`<label class="check"><input type="checkbox" id="forother" ${st.forOther ? 'checked' : ''}> الطلب هدية أو لشخص تاني (أهلك، صاحبك…)</label>`}
+      <div id="rcbox" class="col" ${st.forOther ? '' : 'hidden'}>
+        <div class="grid grid-2 stack-sm"><div class="field"><label>اسم المستلم</label><input class="input" id="rcname" maxlength="60" value="${lastRc.name || ''}" placeholder="مثلاً: الحاجة آمنة"></div>
+        <div class="field"><label>رقم جوال المستلم (سوداني)</label><input class="input num" id="rcphone" dir="ltr" inputmode="tel" maxlength="15" value="${lastRc.phone || ''}" placeholder="09xxxxxxxx"></div></div>
+        <div class="field"><label>رسالة مع الطلب (اختياري)</label><input class="input" id="rcnote" maxlength="200" placeholder="مثلاً: كل سنة وإنتي طيبة يا أمي 🧡"></div>
+        <p class="tiny muted">العنوان فوق لازم يكون عنوان المستلم — ضيف «عنوان جديد» وحدّد بيته على الخريطة.</p></div></div></div>
     <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع — تحويل بنكي للمتجر</h3>
       ${storeInfo.bank ? html`<div class="card flat" style="border-color:var(--orange)">
         <p class="small" style="margin-bottom:.6rem"><b>1.</b> حوّل <b class="orange" id="payamt">المبلغ الإجمالي</b> للحساب ده:</p>
@@ -536,10 +548,12 @@ async function pageCheckout() {
       ${q.lines.map((l) => html`<div class="sum-row small"><span><span class="num">${l.qty}</span>× ${l.name}${l.modifiers.length ? html` <span class="muted">(${l.modifiers.map((m) => m.name).join('، ')})</span>` : ''}</span><span>${money(l.lineTotal)}</span></div>`)}
       <hr><div class="sum-row"><span>المجموع الفرعي</span><span>${money(q.subtotal)}</span></div>
       <div class="sum-row"><span>رسوم التوصيل <span class="tiny muted">(<span class="num">${q.distanceKm}</span> كم)</span></span><span>${q.deliveryFee ? money(q.deliveryFee) : html`<b class="green">مجاني</b>`}</span></div>
-      <div class="sum-row"><span>رسوم الخدمة</span><span>${money(q.serviceFee)}</span></div>
+      ${q.serviceFee - (q.abroadFee || 0) ? html`<div class="sum-row"><span>رسوم الخدمة</span><span>${money(q.serviceFee - (q.abroadFee || 0))}</span></div>` : ''}
+      ${q.abroadFee ? html`<div class="sum-row"><span>🎁 رسوم خدمة طلبات المغتربين</span><span>${money(q.abroadFee)}</span></div>` : ''}
       ${q.tip ? html`<div class="sum-row"><span>إكرامية المندوب</span><span>${money(q.tip)}</span></div>` : ''}
       ${q.discount ? html`<div class="sum-row green"><span>الخصم (${q.promoCode})</span><span>−${money(q.discount)}</span></div>` : ''}
       <div class="sum-row total"><span>الإجمالي (يُدفع للمتجر)</span><span class="orange">${money(q.total)}</span></div>
+      ${q.fx ? html`<div class="sum-row small"><span class="muted">تقريباً بعملتك</span><b>≈ <span class="num">${q.fx.amount.toLocaleString('en-US')}</span> ${q.fx.label}</b></div><p class="tiny muted">السعر التقريبي حسب سعر الصرف المرجعي — التحويل للمتجر بالجنيه السوداني.</p>` : ''}
       <p class="tiny muted" style="margin-top:.4rem">⏱️ الوصول المتوقع خلال <span class="num">${q.etaMinutes}</span> دقيقة${q.busy ? ' — المتجر مزدحم حالياً' : ''}</p>`);
     const pm = $('#promo-msg');
     if (st.promo) mount(pm, q.promoError ? html`<span class="red">✗ ${q.promoError}</span>` : q.promoCode ? html`<span class="green">✓ تم تطبيق الكود — وفّرت ${moneyText(q.discount)}</span>` : '');
@@ -552,7 +566,7 @@ async function pageCheckout() {
     st.quote = null; st.error = null; renderSummary();
     if (!state.addressId) { st.error = 'يرجى اختيار عنوان التوصيل'; renderSummary(); return; }
     try {
-      st.quote = (await api.post('/api/customer/quote', { storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.promo || null, tip: st.tip, paymentMethod: st.pay })).quote;
+      st.quote = (await api.post('/api/customer/quote', { storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.promo || null, tip: st.tip, paymentMethod: st.pay, forOther: st.forOther })).quote;
     } catch (e) {
       st.error = e.message;
       if (e.details?.issues) st.error += ' — يرجى تعديل السلة';
@@ -561,6 +575,7 @@ async function pageCheckout() {
   }, 200);
   renderAddr(); refresh();
 
+  $('#forother')?.addEventListener('change', (e) => { st.forOther = e.target.checked; $('#rcbox').hidden = !st.forOther; refresh(); });
   $('#rcptfile')?.addEventListener('change', async (e) => {
     try {
       const f = e.target.files[0]; if (!f) return;
@@ -588,7 +603,15 @@ async function pageCheckout() {
     const ref = $('#payref')?.value.trim() || '';
     if (ref.length < 4) { $('#payref')?.focus(); throw new Error('اكتب رقم عملية التحويل من الإيصال'); }
     if (!st.receipt) throw new Error('أرفق صورة إيصال التحويل');
+    let recipient;
+    if (st.forOther) {
+      recipient = { name: $('#rcname').value.trim(), phone: $('#rcphone').value.replace(/[\s-]/g, ''), note: $('#rcnote').value.trim() || undefined };
+      if (recipient.name.length < 2) { $('#rcname').focus(); throw new Error('اكتب اسم المستلم'); }
+      if (!isSudanPhone(recipient.phone)) { $('#rcphone').focus(); throw new Error('اكتب رقم جوال سوداني للمستلم (09… أو 01…)'); }
+    }
+    try { localStorage.setItem('tw_recipient', JSON.stringify(st.forOther ? { on: !abroad, name: recipient.name, phone: recipient.phone } : {})); } catch { /* ignore */ }
     const d = await api.post('/api/customer/orders', {
+      ...(recipient ? { recipient } : {}),
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay,
       paymentRef: ref, receiptDataUrl: st.receipt, ...(adCampaignFor(cart.data.storeId) ? { adCampaignId: adCampaignFor(cart.data.storeId) } : {}), notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
     });
@@ -646,6 +669,11 @@ async function pageOrder({ params }) {
       ${o.courier && !failed && o.status !== 'DELIVERED' ? html`<div class="card row" style="margin-top:.8rem"><div class="media" style="width:48px;height:48px;border-radius:50%"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
         <div class="grow"><b>${o.courier.name}</b><div class="tiny muted">${VEHICLE_AR[o.courier.vehicle_type]} · ${o.courier.plate || ''} ${o.courier.rating ? html`· ⭐ <span class="num">${o.courier.rating}</span>` : ''}</div></div>
         <a class="btn btn-primary btn-sm" href="tel:${o.courier.phone}">📞 اتصال</a></div>` : ''}
+      ${o.recipient_name ? html`<div class="card" style="margin-top:.8rem;border:1.5px solid var(--orange)">
+        <div class="row between" style="gap:.5rem"><div><b>🎁 الطلب لـ ${o.recipient_name}</b><div class="tiny muted" style="margin-top:.15rem">📞 <span class="num" dir="ltr">${o.recipient_phone}</span></div></div>
+        ${o.track_token ? html`<button class="btn btn-primary btn-sm" data-act="sharetrack">📤 أرسل رابط التتبع</button>` : ''}</div>
+        ${o.gift_note ? html`<p class="small" style="margin-top:.4rem">💌 ${o.gift_note}</p>` : ''}
+        ${o.proof_photo ? html`<p class="small bold" style="margin-top:.6rem">📸 صورة التسليم</p><img src="${o.proof_photo}" alt="صورة التسليم" style="width:100%;border-radius:12px;margin-top:.3rem" loading="lazy">` : o.status === 'DELIVERED' ? '' : html`<p class="tiny muted" style="margin-top:.4rem">أرسل الرابط لـ ${o.recipient_name} عشان يتابع الطلب. المندوب بيتصل بيه عند الوصول، وبيصوّر التسليم ليك.</p>`}</div>` : ''}
       ${o.payment_wait ? html`<div class="card pay-wait" style="margin-top:.8rem;border:1.5px solid var(--amber)">
         <div class="row between" style="gap:.6rem;align-items:center"><b>⏳ المتجر بيتحقق من وصول تحويلك</b><span class="num" data-elapsed="${o.payment_wait.since}" data-skew="${Date.now() - Date.parse(o.payment_wait.serverNow)}"></span></div>
         <p class="small muted" style="margin:.35rem 0 0">عادة خلال 3 إلى 5 دقائق. لو المتجر اتأخر، فريق زول فود بيتصل بيه فوراً. لو ما أكّد خلال ${o.payment_wait.minutes} دقيقة، الطلب بيتلغى تلقائياً والمتجر ملزم يرجّع لك المبلغ.</p></div>` : ''}
@@ -653,7 +681,7 @@ async function pageOrder({ params }) {
       <div class="section card"><ul class="timeline">${TRACK_STEPS.map(([s, t, sub], i) => {
         const ev = o.events.find((e) => e.to_status === s);
         const cls = failed ? (ev ? 'done' : '') : i < idx ? 'done' : i === idx ? (s === 'DELIVERED' ? 'done' : 'current') : '';
-        return html`<li class="${cls}"><span class="dot">${cls === 'done' ? '✓' : ''}</span><b>${t}</b>${ev ? html` <span class="tiny muted">${fmtDateTime(ev.created_at)}</span>` : ''}${sub && i === idx ? html`<div class="tiny muted">${sub}</div>` : ''}</li>`;
+        return html`<li class="${cls}"><span class="dot">${cls === 'done' ? '✓' : ''}</span><b>${s === 'ON_THE_WAY' && o.recipient_name ? `في الطريق لـ ${o.recipient_name}` : t}</b>${ev ? html` <span class="tiny muted">${fmtDateTime(ev.created_at)}</span>` : ''}${sub && i === idx ? html`<div class="tiny muted">${sub}</div>` : ''}</li>`;
       })}${failed ? html`<li class="failed"><span class="dot">✕</span><b>${{ REJECTED: 'رفض المتجر الطلب', DELIVERY_FAILED: 'تعذّر التوصيل' }[o.status] || 'تم الإلغاء'}</b><div class="tiny muted">${o.reject_reason || o.cancel_reason || o.failure_reason}</div></li>` : ''}</ul></div>
       ${o.status === 'DELIVERED' && !rated ? html`<div class="section card" id="rate"><h3>كيف كانت تجربتك؟</h3>
         <p class="small muted" style="margin:.3rem 0">قيّم ${o.store.name}</p><div class="rate-stars" data-k="store">${[5, 4, 3, 2, 1].map((n) => html`<button data-n="${n}" aria-label="${n}">★</button>`)}</div>
@@ -668,6 +696,7 @@ async function pageOrder({ params }) {
         <hr><div class="sum-row small"><span>التوصيل</span><span>${money(o.delivery_fee)}</span></div><div class="sum-row small"><span>الخدمة</span><span>${money(o.service_fee)}</span></div>
         ${o.tip ? html`<div class="sum-row small"><span>الإكرامية</span><span>${money(o.tip)}</span></div>` : ''}${o.discount ? html`<div class="sum-row small green"><span>الخصم</span><span>−${money(o.discount)}</span></div>` : ''}
         <div class="sum-row total"><span>الإجمالي</span><span>${money(o.total)}</span></div>
+        ${o.fx ? html`<div class="sum-row small"><span class="muted">تقريباً بعملتك</span><span>≈ <span class="num">${o.fx.amount.toLocaleString('en-US')}</span> ${o.fx.label}</span></div>` : ''}
         <p class="tiny muted">📍 ${o.address_label} — ${o.address_details}</p></div>
       <div class="row wrap" style="margin-bottom:1rem">
         ${o.status === 'PLACED' ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>` : ''}
@@ -706,6 +735,13 @@ async function pageOrder({ params }) {
         toast('شكراً على تقييمك 🧡', 'success'); load();
       }),
       receipt: () => receipt(o),
+      sharetrack: async () => {
+        const url = `${location.origin}/t/#${o.track_token}`;
+        const text = `${o.recipient_name}، طلبت ليك من ${o.store.name} عن طريق زول فود 🎁 تابع الطلب من هنا:`;
+        try { if (navigator.share) { await navigator.share({ title: 'زول فود', text, url }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+        const wa = `https://wa.me/${String(o.recipient_phone).replace(/^0/, '249').replace(/^\+|^00/, '')}?text=${encodeURIComponent(`${text}\n${url}`)}`;
+        window.open(wa, '_blank', 'noopener');
+      },
       complain: () => complaintForm(o, load),
       reorder: async () => {
         try {

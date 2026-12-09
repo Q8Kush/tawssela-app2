@@ -85,7 +85,7 @@ function orderCard(o) {
   const prepLeft = o.status === 'PREPARING' && o.accepted_at ? Math.round((new Date(o.accepted_at).getTime() + o.prep_minutes * 60e3 - Date.now()) / 60e3) : null;
   return html`<div class="ocard ${cls}" id="o-${o.id}">
     <div class="row between"><b class="num">#${o.code}</b><span class="tiny muted">${timeAgo(o.created_at)}</span></div>
-    <div class="small muted">${o.customer_name} · ${PAYMENT_AR[o.payment_method]}</div>
+    <div class="small muted">${o.customer_name}${o.recipient_name ? html` · <b class="orange">🎁 لـ ${o.recipient_name}${o.abroad ? ' (مغترب)' : ''}</b>` : ''} · ${PAYMENT_AR[o.payment_method]}</div>${o.gift_note ? html`<div class="tiny">💌 ${o.gift_note}</div>` : ''}
     ${itemsHtml(o)}
     ${o.notes ? html`<div class="small" style="margin-bottom:.4rem">💬 ${o.notes}</div>` : ''}
     ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="rx" data-file="${o.rx_file}" style="margin-bottom:.4rem">℞ عرض الوصفة الطبية</button>` : ''}

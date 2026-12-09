@@ -112,7 +112,10 @@ export function quote(input) {
   if (distanceKm > maxKm) throw bad(`العنوان خارج نطاق التوصيل (${distanceKm} كم، الحد ${maxKm} كم)`);
   const courierFee = deliveryFee(city, distanceKm);
   const fee = store.free_delivery ? 0 : courierFee;
-  const serviceFee = getSetting('service_fee', 0);
+  const sender = input.userId ? q.get('SELECT phone FROM users WHERE id = ?', input.userId) : null;
+  const abroad = !!((input.recipient || input.forOther) && sender && !isSudanPhone(sender.phone));
+  const abroadServiceFee = abroad ? abroadFee(subtotal) : 0;
+  const serviceFee = getSetting('service_fee', 0) + abroadServiceFee;
   const tip = Math.max(0, Math.floor(input.tip || 0));
 
   let discount = 0, promoCode = null, promoError = null;
@@ -130,11 +133,28 @@ export function quote(input) {
   const total = subtotal + fee + serviceFee + tip - discount;
   return {
     store, city, lines, requiresRx, subtotal, deliveryFee: fee, courierFee, serviceFee, tip, discount, promoCode, promoError,
-    commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
+    abroad, abroadFee: abroadServiceFee, fx: sender ? abroadCurrency(sender.phone, total) : null, commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
   };
 }
 
 const newCode = () => 'TW' + crypto.randomInt(100000, 999999);
+
+/** A Sudanese number (09…/01…, +249/00249/249…) — anything else is a customer ordering from abroad. */
+export const isSudanPhone = (p) => { const d = String(p || '').replace(/[\s-]/g, ''); return /^0[19]\d{8}$/.test(d) || /^(\+|00)?249\d{9}$/.test(d); };
+// Approximate price in the currency of a customer abroad, from the owner's reference dollar rate (Gulf currencies are
+// pegged to the dollar; other countries see dollars).
+const FX = [['966', 'SAR', 'ر.س', 3.75], ['971', 'AED', 'د.إ', 3.6725], ['974', 'QAR', 'ر.ق', 3.64], ['965', 'KWD', 'د.ك', 0.307], ['968', 'OMR', 'ر.ع', 0.3845], ['973', 'BHD', 'د.ب', 0.376]];
+export function abroadCurrency(phone, sdg) {
+  if (isSudanPhone(phone)) return null;
+  const usd = Number(getSetting('fx_usd_sdg', 11000)) || 0;
+  if (!(usd > 0)) return null;
+  const d = String(phone || '').replace(/[\s-]/g, '').replace(/^(\+|00)/, '');
+  const [, code, label, perUsd] = FX.find(([cc]) => d.startsWith(cc)) || [null, 'USD', '$', 1];
+  const v = (Number(sdg) / usd) * perUsd;
+  return { code, label, amount: v >= 100 ? Math.round(v) : Math.round(v * 10) / 10 };
+}
+/** Service fee on orders sent by a customer abroad to someone in Sudan (owner setting, default 5% of the items). */
+export const abroadFee = (subtotal) => { const pct = Number(getSetting('abroad_fee_pct', 5)) || 0; return pct > 0 ? Math.round((subtotal * pct) / 100 / 100) * 100 : 0; };
 
 export function placeOrder({ user, input, address, rxFile }) {
   return tx(() => {
@@ -150,6 +170,9 @@ export function placeOrder({ user, input, address, rxFile }) {
     qt.subtotal, qt.deliveryFee, qt.courierFee, qt.serviceFee, qt.discount, qt.tip, qt.total, qt.commissionPct, qt.commission, qt.promoCode, qt.distanceKm,
     input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
     const orderId = Number(r.lastInsertRowid);
+    const rc = input.recipient;
+    q.run('UPDATE orders SET track_token = ?, recipient_name = ?, recipient_phone = ?, gift_note = ?, abroad = ?, abroad_fee = ? WHERE id = ?',
+      crypto.randomBytes(12).toString('base64url'), rc?.name || null, rc?.phone || null, rc?.note || null, qt.abroad ? 1 : 0, qt.abroadFee, orderId);
     // Keep the account the customer was shown, even if the store changes its bank details later.
     q.run('UPDATE orders SET pay_bank_name = ?, pay_account_no = ?, pay_account_name = ? WHERE id = ?', qt.store.bank_name || null, qt.store.bank_account_no || null, qt.store.bank_account_name || null, orderId);
     // Order that came from a promotion (the customer tapped the ad): pay-on-results fee owed by the store on delivery.
@@ -304,13 +327,14 @@ export function courierPickup(order, courier) {
 export function courierDepart(order, courier) {
   assertCourierOwns(order, courier);
   const o = transition({ orderId: order.id, from: [STATUS.PICKED_UP], to: STATUS.ON_THE_WAY, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id] });
-  notify(o.customer_id, 'طلبك في الطريق', `المندوب في طريقه إليك بالطلب ${o.code}`, `#/order/${o.id}`);
+  notify(o.customer_id, 'طلبك في الطريق', o.recipient_name ? `المندوب في طريقه لـ ${o.recipient_name} بالطلب ${o.code}` : `المندوب في طريقه إليك بالطلب ${o.code}`, `#/order/${o.id}`);
   return o;
 }
 
-export function courierDeliver(order, courier) {
+export function courierDeliver(order, courier, proofPhoto = null) {
   assertCourierOwns(order, courier);
   return tx(() => {
+    if (proofPhoto) q.run('UPDATE orders SET proof_photo = ? WHERE id = ?', proofPhoto, order.id);
     const direct = order.payment_method === 'direct_store';
     const split = splitDelivery(order.courier_fee, Number(getSetting('courier_delivery_share_pct', 40)));
     const o = transition({
@@ -318,7 +342,7 @@ export function courierDeliver(order, courier) {
       set: { delivered_at: new Date().toISOString(), ...(direct ? { courier_share: split.courier, platform_delivery_share: split.platform } : {}) },
     });
     if (direct) postOrderDeliveredDirect(o); else postOrderDelivered(o);
-    notify(o.customer_id, 'تم توصيل طلبك 🎉', 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
+    notify(o.customer_id, o.recipient_name ? `تم تسليم طلبك لـ ${o.recipient_name} 🎁` : 'تم توصيل طلبك 🎉', o.recipient_name ? (o.proof_photo || proofPhoto ? 'صورة التسليم وصلت — شوفها في تفاصيل الطلب' : 'بالهناء والشفاء لأهلك!') : 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
     return o;
   });
 }

@@ -6,6 +6,7 @@ import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
 import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { recordVisit } from '../lib/stats.js';
 import { limit } from '../lib/security.js';
+import { STATUS_AR } from '../lib/orders.js';
 
 export const VERTICALS = [
   { key: 'restaurant', name: 'المطاعم', emoji: '🍽️' },
@@ -39,6 +40,29 @@ const pointFrom = (query) => (query.lat && query.lng ? { lat: Number(query.lat),
 export const supportPhone = () => { const v = String(getSetting('support_phone', '') || '').trim(); return v === '0912345678' ? '' : v; };
 
 export function registerPublic(r) {
+  // Shareable order tracking (the link a customer abroad sends to the family): no login, no prices, no phone numbers.
+  r.get('/api/track/:token', ({ params, ip }) => {
+    limit(`track:${ip}`, 120, 60e3);
+    const t = String(params.token || '');
+    if (!/^[A-Za-z0-9_-]{12,40}$/.test(t)) throw notFound('الرابط غير صالح');
+    const o = q.get('SELECT * FROM orders WHERE track_token = ?', t);
+    if (!o) throw notFound('الرابط غير صالح');
+    const store = q.get('SELECT name, logo, vertical, lat, lng FROM stores WHERE id = ?', o.store_id);
+    const courier = o.courier_id ? q.get('SELECT u.name, c.vehicle_type, c.lat, c.lng, c.location_at FROM users u JOIN courier_profiles c ON c.user_id = u.id WHERE u.id = ?', o.courier_id) : null;
+    const sender = q.get('SELECT name FROM users WHERE id = ?', o.customer_id);
+    const live = ['PICKED_UP', 'ON_THE_WAY'].includes(o.status);
+    const ar = { ...STATUS_AR, ON_THE_WAY: o.recipient_name ? `في الطريق لـ ${o.recipient_name}` : STATUS_AR.ON_THE_WAY };
+    return {
+      code: o.code, status: o.status, statusAr: ar[o.status] || o.status, createdAt: o.created_at, deliveredAt: o.delivered_at,
+      sender: (sender?.name || '').split(' ')[0], recipient: o.recipient_name || null, giftNote: o.gift_note || null,
+      store: store && { name: store.name, logo: store.logo, lat: store.lat, lng: store.lng },
+      to: { label: o.address_label, details: o.address_details, lat: o.lat, lng: o.lng },
+      items: q.all('SELECT name, qty FROM order_items WHERE order_id = ?', o.id),
+      courier: courier && { name: courier.name.split(' ')[0], vehicle: courier.vehicle_type, ...(live && courier.lat != null ? { lat: courier.lat, lng: courier.lng, at: courier.location_at } : {}) },
+      events: q.all('SELECT to_status, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: e.to_status, at: e.created_at })),
+      proofPhoto: o.status === 'DELIVERED' ? o.proof_photo || null : null,
+    };
+  });
   // Health check for the host: also proves the database answers (a broken disk shows up as unhealthy, not as 200).
   r.get('/api/health', () => { q.get('SELECT 1 AS ok'); return { ok: true, time: new Date().toISOString() }; });
 
