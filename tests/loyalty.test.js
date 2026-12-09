@@ -114,3 +114,32 @@ test('favourites: add, list as store cards, remove', async () => {
   assert.deepEqual(r.ids, []);
   assert.equal((await api('POST', '/api/customer/favorites/999999', { token: local, body: { on: true } })).status, 404);
 });
+
+test('weak network: the same order sent twice with one Idempotency-Key is created once', async () => {
+  const body = { storeId: burger.id, addressId: localAddr, items: [item()], paymentMethod: 'direct_store', paymentRef: `TRX${++ref}`, receiptDataUrl: PNG };
+  const send = () => fetch(`${base}/api/customer/orders`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${local}`, 'Idempotency-Key': 'retry-key-123456' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, data: await r.json() }));
+  const a = await send(), b = await send();
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(a.data.order.id, b.data.order.id);
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM orders WHERE payment_ref = ?', body.paymentRef).n, 1);
+});
+
+test('weekly hours and holiday closure: closed day and holiday shown to customers with the next opening', async () => {
+  const g = await import('../server/lib/geo.js');
+  const mer = await login('0922000001', 'merchant');
+  const mine = q.get("SELECT s.* FROM stores s JOIN users u ON u.id = s.owner_id WHERE u.phone = '0922000001'");
+  const today = g.localDay();
+  assert.equal((await api('PATCH', '/api/merchant/store', { token: mer, body: { week_hours: { 9: { closed: true } } } })).status, 400);
+  assert.equal((await api('PATCH', '/api/merchant/store', { token: mer, body: { week_hours: { [today]: { from: '9am', to: '5' } } } })).status, 400);
+  await ok(api('PATCH', '/api/merchant/store', { token: mer, body: { week_hours: { [today]: { closed: true } } } }));
+  let card = (await ok(api('GET', `/api/stores/${mine.id}`))).store;
+  assert.equal(card.open, false);
+  assert.match(card.closedReason, /مغلق اليوم — يفتح بكرة/);
+  assert.equal(card.week[today].hours, null);
+  await ok(api('PATCH', '/api/merchant/store', { token: mer, body: { week_hours: null, closed_until: '2099-01-01', closed_note: 'إجازة العيد' } }));
+  card = (await ok(api('GET', `/api/stores/${mine.id}`))).store;
+  assert.match(card.closedReason, /إجازة العيد/);
+  await ok(api('PATCH', '/api/merchant/store', { token: mer, body: { closed_until: null } }));
+  assert.equal((await ok(api('GET', `/api/stores/${mine.id}`))).store.open, true);
+});

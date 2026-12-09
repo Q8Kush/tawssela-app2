@@ -1105,6 +1105,10 @@ const MIGRATIONS = [
   ['orders', 'points_used', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'ref_code', 'TEXT'],
   ['users', 'referred_by', 'INTEGER'],
+  // Weekly opening hours (JSON: day 0=Sunday … 6=Saturday → { closed } or { from, to }) and a holiday closure.
+  ['stores', 'week_hours', 'TEXT'],
+  ['stores', 'closed_until', 'TEXT'],
+  ['stores', 'closed_note', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -1139,7 +1143,8 @@ export function openDb(file = config.dbFile) {
   db.exec(`CREATE TABLE IF NOT EXISTS loyalty_points (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, points INTEGER NOT NULL, reason TEXT NOT NULL, order_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE INDEX IF NOT EXISTS idx_loyalty_user ON loyalty_points(user_id);
     CREATE TABLE IF NOT EXISTS favorites (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, store_id));
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref ON users(ref_code);`);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref ON users(ref_code);
+    CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;

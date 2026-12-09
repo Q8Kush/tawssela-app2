@@ -10,6 +10,11 @@ export function createApi(portal) {
   const inflight = new Map();
   const memo = new Map(); // path -> { at, data }
   const opened = new Set(); // saved copies are used once, when the app opens
+  // Last good answer of the main read-only screens, kept on the phone: shown when the network is down.
+  const OFFLINE_OK = /^\/api\/(home|meta|stores|verticals|customer\/(orders|addresses|favorites|loyalty)|courier\/(me|orders|earnings)|merchant\/(store|orders))/;
+  const okKey = (p) => `tw_off_${portal}_${session?.user?.id || 0}_${p}`;
+  const keepGood = (p, data) => { if (!OFFLINE_OK.test(p)) return; try { localStorage.setItem(okKey(p), JSON.stringify(data)); } catch { /* full: skip */ } };
+  const lastGood = (p) => { if (!OFFLINE_OK.test(p)) return null; try { return JSON.parse(localStorage.getItem(okKey(p)) || 'null'); } catch { return null; } };
 
   const api = {
     get token() { return session?.token || null; },
@@ -22,16 +27,30 @@ export function createApi(portal) {
     },
     logout() { api.setSession(null); location.hash = '#/login'; },
     onReauth: null,
-    async request(method, path, body, retried = false) {
+    async request(method, path, body, retried = false, { idem = null } = {}) {
       let res;
-      try {
-        res = await fetch(path, {
-          method,
-          headers: { 'Content-Type': 'application/json', ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}) },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-      } catch {
-        throw new Error('تعذر الاتصال بالخادم، تحقق من الإنترنت');
+      // Weak networks: give up on a hung request (so the app can retry or fall back) and retry reads a couple of times.
+      const tries = method === 'GET' ? 3 : 1;
+      for (let i = 0; i < tries; i++) {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), method === 'GET' ? 15000 : 45000);
+        try {
+          res = await fetch(path, {
+            method, signal: ctl.signal,
+            headers: { 'Content-Type': 'application/json', ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}), ...(idem ? { 'Idempotency-Key': idem } : {}) },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          });
+          break;
+        } catch {
+          res = null;
+          if (i < tries - 1 && navigator.onLine !== false) await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
+        } finally { clearTimeout(t); }
+      }
+      if (!res) {
+        if (method === 'GET') { const saved = lastGood(path); if (saved) { window.dispatchEvent(new CustomEvent('tw:stale')); return saved; } }
+        const e = new Error(navigator.onLine === false ? 'ما في إنترنت حالياً — تحقق من الشبكة' : 'تعذر الاتصال بالخادم، تحقق من الإنترنت');
+        e.network = true;
+        throw e;
       }
       let data = {};
       try { data = await res.json(); } catch { /* non-JSON */ }
@@ -41,6 +60,7 @@ export function createApi(portal) {
         if (await api.onReauth()) return api.request(method, path, body, true);
       }
       if (!res.ok) { const e = new Error(data.error || `خطأ ${res.status}`); e.status = res.status; e.details = data.details; e.en = data.errorEn; throw e; }
+      if (method === 'GET') keepGood(path, data);
       return data;
     },
     get: (p) => {
@@ -67,7 +87,21 @@ export function createApi(portal) {
       return fresh;
     },
     forget: (prefix = '') => { for (const k of memo.keys()) if (k.startsWith(prefix)) memo.delete(k); },
-    post: (p, b = {}) => { if (!p.startsWith('/api/stats/')) memo.clear(); return api.request('POST', p, b); },
+    post: (p, b = {}, opts = {}) => { if (!p.startsWith('/api/stats/')) memo.clear(); return api.request('POST', p, b, false, opts); },
+    /**
+     * Placing an order on a weak network: one key per attempt, so retries can never create a second order. If the
+     * network is down it waits and resends by itself (up to ~10 minutes), calling onWait(msg) to tell the user.
+     */
+    async postReliably(p, b = {}, { onWait } = {}) {
+      const idem = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, '');
+      for (let i = 0; ; i++) {
+        try { return await api.post(p, b, { idem }); } catch (e) {
+          if (!e.network || i >= 40) throw e;
+          onWait?.(navigator.onLine === false ? 'النت قاطع — طلبك محفوظ وبنرسله تلقائياً أول ما يرجع' : 'الشبكة ضعيفة — بنحاول نرسل طلبك تاني…');
+          await new Promise((r) => { const t = setTimeout(r, 15000); window.addEventListener('online', () => { clearTimeout(t); setTimeout(r, 1500); }, { once: true }); });
+        }
+      }
+    },
     put: (p, b = {}) => { memo.clear(); return api.request('PUT', p, b); },
     patch: (p, b = {}) => { memo.clear(); return api.request('PATCH', p, b); },
     del: (p) => { memo.clear(); return api.request('DELETE', p); },

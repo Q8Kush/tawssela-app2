@@ -1,7 +1,7 @@
 // Merchant partner endpoints: store ops, order queue, catalog CRUD, analytics, document resubmission.
 import { q, tx } from '../db.js';
 import { bad, notFound, forbidden } from '../lib/http.js';
-import { v, parse, parsePartial, imageRef } from '../lib/validate.js';
+import { v, parse, parsePartial, imageRef, fail } from '../lib/validate.js';
 import { requireRole, audit, verifyPassword } from '../lib/auth.js';
 import { limit } from '../lib/security.js';
 import { regFeeConfig, feeShape, applyCouponLater, submitFeeReceipt } from '../lib/regfee.js';
@@ -52,6 +52,19 @@ const storeShape = {
   prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }), free_delivery: v.bool(),
   promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }), payment_info: v.str({ max: 300, optional: true }),
   lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
+  week_hours: (val, f) => { // { "0": { closed: true } | { from: "09:00", to: "23:00" }, … } or null = same hours every day
+    if (val === null || val === '' || val === undefined) return null;
+    if (typeof val !== 'object' || Array.isArray(val)) fail(f, 'جدول الأيام غير صالح');
+    const out = {};
+    for (const [k, d] of Object.entries(val)) {
+      if (!/^[0-6]$/.test(k) || !d || typeof d !== 'object') fail(f, 'جدول الأيام غير صالح');
+      if (d.closed) out[k] = { closed: true };
+      else { if (!HHMM.test(d.from || '') || !HHMM.test(d.to || '')) fail(f, 'اكتب وقت الفتح والإغلاق لكل يوم'); out[k] = { from: d.from, to: d.to }; }
+    }
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  },
+  closed_until: (val, f) => { if (val === null || val === '' || val === undefined) return null; if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val))) fail(f, 'تاريخ غير صالح'); return String(val); },
+  closed_note: v.str({ max: 60, optional: true }),
 };
 const productShape = {
   category_id: v.int({ min: 1, optional: true }), name: v.str({ min: 2, max: 100 }), description: v.str({ max: 400, optional: true }),

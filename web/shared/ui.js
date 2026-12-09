@@ -341,3 +341,26 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
   };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
 }
+
+// ---------------- Weak / no network ----------------
+// A bar at the top while the phone is offline (the app keeps showing the last saved screens), a note when it comes
+// back, and a one-time notice when a screen is shown from the saved copy because the server could not be reached.
+(function netWatch() {
+  if (typeof window === 'undefined' || window.__twNet) return;
+  window.__twNet = true;
+  const bar = () => {
+    let b = document.getElementById('net-bar');
+    if (!navigator.onLine) {
+      if (!b) {
+        b = Object.assign(document.createElement('div'), { id: 'net-bar', role: 'status' });
+        b.textContent = document.documentElement.lang === 'en' ? '📴 No internet — showing your last saved screens' : '📴 ما في إنترنت — بنعرض آخر بيانات محفوظة، وأي حاجة ترسلها بنكمّلها أول ما النت يرجع';
+        document.body.appendChild(b);
+      }
+    } else if (b) { b.remove(); toast(document.documentElement.lang === 'en' ? 'Back online ✓' : 'رجع الإنترنت ✓', 'success'); }
+  };
+  window.addEventListener('offline', bar);
+  window.addEventListener('online', bar);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bar); else bar();
+  let told = 0;
+  window.addEventListener('tw:stale', () => { if (Date.now() - told > 60000) { told = Date.now(); toast(document.documentElement.lang === 'en' ? 'Weak connection — showing saved data' : 'الشبكة ضعيفة — بنعرض آخر بيانات محفوظة', 'info'); } });
+})();

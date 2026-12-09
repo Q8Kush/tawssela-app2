@@ -307,8 +307,10 @@ function productForm(product, categories, defaultCat) {
 }
 
 // ---------------- Store settings ----------------
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 async function pageStore() {
   const s = st.store;
+  let week = {}; try { week = s.week_hours ? JSON.parse(s.week_hours) : {}; } catch { week = {}; }
   const c = shell('store', '', 'إعدادات المتجر');
   let coords = { lat: s.lat, lng: s.lng };
   let logoVal = s.logo, cover = s.cover;
@@ -326,6 +328,17 @@ async function pageStore() {
         <div class="field"><label>حالة المتجر</label><select class="input" name="op_status"><option value="open" ${s.op_status === 'open' ? 'selected' : ''}>مفتوح</option><option value="busy" ${s.op_status === 'busy' ? 'selected' : ''}>مزدحم</option><option value="closed" ${s.op_status === 'closed' ? 'selected' : ''}>مغلق</option></select></div>
         <div class="grid grid-2"><div class="field"><label>يفتح</label><input class="input" type="time" name="open_time" value="${s.open_time}" required></div><div class="field"><label>يغلق</label><input class="input" type="time" name="close_time" value="${s.close_time}" required></div></div>
         <p class="hint" style="margin-top:-.5rem;margin-bottom:.6rem">اجعل وقت الفتح = وقت الإغلاق للعمل 24 ساعة</p>
+        <details ${s.week_hours ? 'open' : ''} style="margin-bottom:.8rem"><summary class="small bold orange" style="cursor:pointer">📅 ساعات مختلفة لكل يوم / يوم إجازة أسبوعي</summary>
+          <p class="hint" style="margin:.4rem 0">الأيام اللي ما تغيّرها بتاخد الساعات العادية فوق.</p>
+          <div id="weekh">${DAYS.map((d, i) => { const w = week[i]; return html`<div class="row" style="gap:.4rem;margin-bottom:.35rem;align-items:center">
+            <b class="small" style="width:4.5rem">${d}</b>
+            <select class="input" data-wd="${i}" style="width:7.5rem;padding-inline:.4rem"><option value="same" ${!w ? 'selected' : ''}>عادي</option><option value="custom" ${w && !w.closed ? 'selected' : ''}>ساعات خاصة</option><option value="closed" ${w?.closed ? 'selected' : ''}>مغلق</option></select>
+            <input class="input num" type="time" data-wf="${i}" value="${w?.from || s.open_time}" style="width:6.6rem;${w && !w.closed ? '' : 'display:none'}"><input class="input num" type="time" data-wt="${i}" value="${w?.to || s.close_time}" style="width:6.6rem;${w && !w.closed ? '' : 'display:none'}"></div>`; })}</div>
+        </details>
+        <div class="card flat" style="margin-bottom:.8rem"><b class="small">🏖️ إجازة / إغلاق مؤقت</b>
+          <div class="grid grid-2" style="margin-top:.4rem"><div class="field"><label>مغلق لحدي تاريخ</label><input class="input num" type="date" name="closed_until" value="${s.closed_until || ''}"></div>
+          <div class="field"><label>السبب (يظهر للعميل)</label><input class="input" name="closed_note" maxlength="60" value="${s.closed_note || ''}" placeholder="مثلاً: إجازة العيد"></div></div>
+          ${s.closed_until ? html`<button type="button" class="btn btn-sm btn-ghost" id="endhol">إلغاء الإجازة</button>` : ''}</div>
         <div class="grid grid-2"><div class="field"><label>وقت التحضير الافتراضي (دقيقة)</label><input class="input" type="number" min="5" max="120" name="prep_minutes" data-type="number" value="${s.prep_minutes}"></div>
           <div class="field"><label>الحد الأدنى للطلب (ج.س)</label><input class="input" type="number" min="0" name="min_order" data-type="number" value="${s.min_order}"></div></div>
         <div class="field"><label>ملاحظة للعميل عند التحويل (اختياري)</label><textarea class="input" name="payment_info" maxlength="300" placeholder="مثال: اكتب رقم الطلب في ملاحظة التحويل">${s.payment_info}</textarea></div>
@@ -371,10 +384,16 @@ async function pageStore() {
   $('#coverfile').addEventListener('change', async (e) => { try { cover = await up(e.target.files[0]); prevs(); } catch (err) { errorToast(err); } });
   $('#coverrm').addEventListener('click', () => { cover = ''; prevs(); toast('اتشالت صورة الغلاف — اضغط حفظ عشان تتطبّق'); });
   $('#logoemoji').addEventListener('input', (e) => { if (e.target.value.trim()) { logoVal = e.target.value.trim(); prevs(); } });
+  $$('[data-wd]').forEach((sel) => sel.addEventListener('change', () => { const i = sel.dataset.wd, show = sel.value === 'custom'; $(`[data-wf="${i}"]`).style.display = show ? '' : 'none'; $(`[data-wt="${i}"]`).style.display = show ? '' : 'none'; }));
+  $('#endhol')?.addEventListener('click', () => { $('[name=closed_until]').value = ''; $('[name=closed_note]').value = ''; toast('اضغط «حفظ» عشان تلغي الإجازة', 'info'); });
   $('#sf').addEventListener('submit', (e) => {
     e.preventDefault();
     busy($('#save'), async () => {
       const b = formData($('#sf'));
+      const wh = {};
+      for (let i = 0; i < 7; i++) { const mode = $(`[data-wd="${i}"]`).value; if (mode === 'closed') wh[i] = { closed: true }; else if (mode === 'custom') wh[i] = { from: $(`[data-wf="${i}"]`).value, to: $(`[data-wt="${i}"]`).value }; }
+      if (Object.keys(wh).length === 7 && Object.values(wh).every((d) => d.closed)) throw new Error('ما ينفع كل الأيام تكون مغلقة — استخدم «حالة المتجر: مغلق» بدل كدا');
+      b.week_hours = Object.keys(wh).length ? wh : null; b.closed_until = b.closed_until || null; b.closed_note = b.closed_note || '';
       const r = await api.patch('/api/merchant/store', { ...b, free_delivery: !!b.free_delivery, description: b.description || '', tags: b.tags || '', promo_text: b.promo_text || '', owner_contact: b.owner_contact || '', payment_info: b.payment_info || '', logo: logoVal, cover: cover || '', lat: coords.lat, lng: coords.lng });
       st.store = r.store; toast('تم حفظ إعدادات المتجر', 'success'); router.run();
     });

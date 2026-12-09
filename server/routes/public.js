@@ -1,7 +1,7 @@
 // Public catalog & discovery endpoints (no auth required).
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
-import { roadKm, deliveryFee, etaMinutes, storeAvailability, surgeNow } from '../lib/geo.js';
+import { roadKm, deliveryFee, etaMinutes, storeAvailability, surgeNow, hoursOn, localDay, DAYS_AR } from '../lib/geo.js';
 import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
 import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { recordVisit } from '../lib/stats.js';
@@ -26,7 +26,8 @@ export function storeCard(s, city, point) {
     rating: s.rating_count ? Math.round((s.rating_sum / s.rating_count) * 10) / 10 : null, ratingCount: s.rating_count,
     etaMinutes: etaMinutes(s.prep_minutes, km), deliveryFee: fee, freeDelivery: !!s.free_delivery, minOrder: Math.max(s.min_order, city.min_order),
     distanceKm: km, open: avail.open, busy: !!avail.busy, closedReason: avail.open ? null : avail.reason, promoText: s.promo_text, featured: !!s.featured,
-    address: s.address, lat: s.lat, lng: s.lng, cityId: s.city_id, openTime: s.open_time, closeTime: s.close_time, paymentInfo: s.payment_info, bank: s.bank_account_no ? { name: s.bank_name, accountNo: s.bank_account_no, accountName: s.bank_account_name } : null,
+    address: s.address, lat: s.lat, lng: s.lng, cityId: s.city_id, openTime: s.open_time, closeTime: s.close_time, opensAt: avail.opensAt || null,
+    week: DAYS_AR.map((day, i) => ({ day, hours: hoursOn(s, i) })), today: localDay(), paymentInfo: s.payment_info, bank: s.bank_account_no ? { name: s.bank_name, accountNo: s.bank_account_no, accountName: s.bank_account_name } : null,
   };
 }
 

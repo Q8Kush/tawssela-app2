@@ -55,9 +55,47 @@ export function withinHours(open, close, now = localHHMM()) {
   return open < close ? now >= open && now < close : now >= open || now < close;
 }
 
-export function storeAvailability(store) {
+export const DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+/** Day of the week in Sudan (0 = Sunday). */
+export const localDay = (date = new Date()) => new Date(date.getTime() + config.timezoneOffsetHours * 3600e3).getUTCDay();
+const localDate = (date = new Date()) => new Date(date.getTime() + config.timezoneOffsetHours * 3600e3).toISOString().slice(0, 10);
+/** Hours for a day: the weekly schedule when set, otherwise the store's everyday hours. null = closed that day. */
+export function hoursOn(store, day) {
+  let w = null; try { w = store.week_hours ? JSON.parse(store.week_hours) : null; } catch { w = null; }
+  const d = w?.[String(day)];
+  if (!d) return { from: store.open_time, to: store.close_time };
+  return d.closed ? null : { from: d.from || store.open_time, to: d.to || store.close_time };
+}
+/** When the store next opens, as words («بكرة 9:00», «السبت 9:00»), or ''. */
+export function nextOpening(store, now = new Date()) {
+  const today = localDay(now), hhmm = localHHMM(now);
+  const holiday = store.closed_until && store.closed_until >= localDate(now) ? store.closed_until : null;
+  for (let i = 0; i < 8; i++) {
+    const day = (today + i) % 7;
+    if (holiday && localDate(new Date(now.getTime() + i * 864e5)) <= holiday) continue;
+    const h = hoursOn(store, day);
+    if (!h) continue;
+    if (i === 0 && (h.from === h.to || hhmm >= h.from)) continue;
+    return `${i === 0 ? 'اليوم' : i === 1 ? 'بكرة' : DAYS_AR[day]} ${h.from}`;
+  }
+  return '';
+}
+export function storeAvailability(store, now = new Date()) {
   if (store.finance_hold || store.fine_hold || store.banned_at) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // daily settlement overdue (reason not shown to customers)
   if (store.op_status === 'closed') return { open: false, reason: 'المتجر مغلق حالياً' };
-  if (!withinHours(store.open_time, store.close_time)) return { open: false, reason: `خارج ساعات العمل (${store.open_time} - ${store.close_time})` };
+  if (store.closed_until && store.closed_until >= localDate(now)) {
+    const n = nextOpening(store, now);
+    return { open: false, reason: `${store.closed_note || 'إجازة'} — مغلق${n ? `، يفتح ${n}` : ''}`, opensAt: n };
+  }
+  const hhmm = localHHMM(now), day = localDay(now);
+  const h = hoursOn(store, day);
+  // Late-night hours that started yesterday and run past midnight still count.
+  const y = hoursOn(store, (day + 6) % 7);
+  const lateFromYesterday = y && y.from > y.to && hhmm < y.to;
+  const openToday = !!h && (h.from === h.to || (h.from < h.to ? hhmm >= h.from && hhmm < h.to : hhmm >= h.from));
+  if (!lateFromYesterday && !openToday) {
+    const n = nextOpening(store, now);
+    return { open: false, reason: h ? `خارج ساعات العمل${n ? ` — يفتح ${n}` : ` (${h.from} - ${h.to})`}` : `مغلق اليوم${n ? ` — يفتح ${n}` : ''}`, opensAt: n };
+  }
   return { open: true, busy: store.op_status === 'busy' };
 }

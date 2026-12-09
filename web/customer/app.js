@@ -371,6 +371,8 @@ async function pageStore({ params, query }) {
       <p class="small muted">${s.description}</p>
       ${s.promoText ? html`<div class="alert info" style="margin-top:.6rem">🏷️ ${s.promoText}</div>` : ''}
       ${!s.open ? html`<div class="alert danger" style="margin-top:.6rem">⛔ ${s.closedReason}. يمكنك تصفح القائمة والطلب لاحقاً.</div>` : ''}
+      ${s.week ? html`<details style="margin-top:.5rem"><summary class="small muted" style="cursor:pointer">🕒 ساعات العمل ${s.week[s.today]?.hours ? html`اليوم <span class="num">${s.week[s.today].hours.from === s.week[s.today].hours.to ? '24 ساعة' : `${s.week[s.today].hours.from} - ${s.week[s.today].hours.to}`}</span>` : 'اليوم: مغلق'}</summary>
+        <div class="card flat" style="margin-top:.4rem">${s.week.map((w, i) => html`<div class="sum-row small ${i === s.today ? 'bold' : ''}"><span>${w.day}</span><span class="num">${!w.hours ? html`<span class="red">مغلق</span>` : w.hours.from === w.hours.to ? '24 ساعة' : `${w.hours.from} - ${w.hours.to}`}</span></div>`)}</div></details>` : ''}
       <div class="metrics">
         <div><b>⭐ <span class="num">${s.rating ?? '—'}</span></b><span>${s.ratingCount} تقييم</span></div>
         <div><b class="num">${s.etaMinutes}</b><span>دقيقة</span></div>
@@ -679,11 +681,12 @@ async function pageCheckout() {
       if (!isSudanPhone(recipient.phone)) { $('#rcphone').focus(); throw new Error('اكتب رقم جوال سوداني للمستلم (09… أو 01…)'); }
     }
     try { localStorage.setItem('tw_recipient', JSON.stringify(st.forOther ? { on: !abroad, name: recipient.name, phone: recipient.phone } : {})); } catch { /* ignore */ }
-    const d = await api.post('/api/customer/orders', {
+    let waitNote = 0;
+    const d = await api.postReliably('/api/customer/orders', {
       ...(recipient ? { recipient } : {}),
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay, usePoints: st.usePoints,
       paymentRef: ref, receiptDataUrl: st.receipt, ...(adCampaignFor(cart.data.storeId) ? { adCampaignId: adCampaignFor(cart.data.storeId) } : {}), notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
-    });
+    }, { onWait: (msg) => { if (Date.now() - waitNote > 20000) { waitNote = Date.now(); toast(msg, 'info'); } } });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');
     location.hash = `#/order/${d.order.id}`;
@@ -1138,7 +1141,7 @@ async function pageErrand() {
         if (recipient.name.length < 2 || !isSudanPhone(recipient.phone)) throw new Error('اكتب اسم المستلم ورقمه السوداني');
       }
       const pphone = $('#pphone').value.trim();
-      const d = await api.post('/api/customer/errands', { ...ids(), item, notes: $('#notes').value.trim() || undefined, pickupName: $('#pname').value.trim() || undefined, pickupPhone: pphone || undefined, recipient, paymentRef: ref, receiptDataUrl: st.receipt });
+      const d = await api.postReliably('/api/customer/errands', { ...ids(), item, notes: $('#notes').value.trim() || undefined, pickupName: $('#pname').value.trim() || undefined, pickupPhone: pphone || undefined, recipient, paymentRef: ref, receiptDataUrl: st.receipt });
       toast('تم طلب المشوار — بنأكد التحويل ونرسل مندوب', 'success');
       location.hash = `#/order/${d.order.id}`;
     }));

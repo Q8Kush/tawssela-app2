@@ -6,6 +6,7 @@ import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { limit } from '../lib/security.js';
 import * as loyalty from '../lib/loyalty.js';
+import { once } from '../lib/idem.js';
 import { storeCard } from './public.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
@@ -116,7 +117,7 @@ export function registerCustomer(r) {
     const { pickup, dropoff } = places(user, b);
     return { quote: errandQuote({ pickup, dropoff, size: b.size, cityId: dropoff.city_id }) };
   });
-  r.post('/api/customer/errands', guard, ({ user, body }) => {
+  r.post('/api/customer/errands', guard, ({ user, body, req }) => once(req, user, 'errand', () => {
     limit(`errand:${user.id}`, 10, 3600e3, 'مشاوير كثيرة خلال ساعة، حاول لاحقاً');
     const b = parse({ ...errandShape, paymentRef: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
     if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني');
@@ -126,9 +127,9 @@ export function registerCustomer(r) {
     const o = placeErrand({ user, b: { ...b, paymentRef: b.paymentRef.trim(), pickupName: b.pickupName || user.name, pickupPhone: b.pickupPhone || user.phone }, pickup, dropoff, receipt: receipt.fileName });
     audit(user, 'errand.placed', 'order', o.id, { code: o.code, fee: o.total });
     return { order: orderDetail(o.id) };
-  });
+  }));
 
-  r.post('/api/customer/orders', guard, ({ user, body }) => {
+  r.post('/api/customer/orders', guard, ({ user, body, req }) => once(req, user, 'order', () => {
     limit(`order-place:${user.id}`, Number(process.env.ORDER_HOURLY_CAP || 15), 3600e3, 'طلبات كثيرة خلال ساعة، حاول لاحقاً');
     const b = parse(cartShape, body);
     const a = ownAddress(user, b.addressId);
@@ -148,7 +149,7 @@ export function registerCustomer(r) {
     q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);
     audit(user, 'order.receipt_uploaded', 'order', order.id, { code: order.code, at: 'checkout' });
     return { order: orderDetail(order.id) };
-  });
+  }));
 
   r.get('/api/customer/orders', guard, ({ user }) => ({
     orders: q.all(`SELECT o.id, o.code, o.status, o.total, o.created_at, o.store_id, s.name AS store_name, s.logo, s.vertical,

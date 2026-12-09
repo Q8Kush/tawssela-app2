@@ -1,7 +1,7 @@
 // Minimal runtime schema validation. Each validator: (value, field) => cleanValue | throws 400.
 import { bad } from './http.js';
 
-const fail = (field, msg) => { throw bad(`${field}: ${msg}`, { field }); };
+export const fail = (field, msg) => { throw bad(`${field}: ${msg}`, { field }); };
 
 export const v = {
   str: ({ min = 0, max = 500, optional = false, pattern, trim = true } = {}) => (val, f) => {
