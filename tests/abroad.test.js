@@ -122,3 +122,14 @@ test('busy-time pricing: the highest rule raises the delivery fee, is shown to t
   await ok(api('PUT', '/api/admin/surge', { token: admin, body: { night: { ...all, on: false, pct: 20 }, peaks: [{ ...all, on: false, pct: 15, label: 'وقت الغداء' }, { ...all, on: false, pct: 15, label: 'وقت العشاء' }], manual: [{ cityId: burger.city_id, pct: 0, hours: 1 }] } }));
   assert.equal((await ok(api('POST', '/api/customer/quote', { token: local, body }))).quote.surge, null);
 });
+
+test('locations from Google Maps links and coordinates', async () => {
+  const { coordsInText } = await import('../server/lib/places.js');
+  assert.deepEqual(coordsInText('https://www.google.com/maps/place/x/@15.5021,32.5601,17z/data=!3d15.50221!4d32.56008'), { lat: 15.50221, lng: 32.56008 });
+  assert.deepEqual(coordsInText('https://maps.google.com/?q=15.6,32.53'), { lat: 15.6, lng: 32.53 });
+  assert.deepEqual(coordsInText('15.50221, 32.56008'), { lat: 15.50221, lng: 32.56008 });
+  assert.equal(coordsInText('hello'), null);
+  assert.deepEqual(await ok(api('POST', '/api/geo/link', { body: { url: 'https://www.google.com/maps/@15.6,32.53,15z' } })), { lat: 15.6, lng: 32.53 });
+  assert.equal((await api('POST', '/api/geo/link', { body: { url: 'https://evil.example.com/x' } })).status, 400);
+  assert.equal((await api('GET', '/api/geo/reverse?lat=999&lng=1')).status, 400);
+});

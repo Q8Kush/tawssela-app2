@@ -193,6 +193,12 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 /* Leaflet map container */
 .map { width: 100%; height: 260px; border-radius: var(--radius); overflow: hidden; background: var(--gray-50); position: relative; z-index: 0; }
 .map.tall { height: 360px; }
+.map-google .pin-center { z-index: 5; }
+.pick-search { position: relative; }
+.pick-results { position: absolute; inset-inline: 0; top: calc(100% + 4px); z-index: 900; background: var(--surface); border: 1px solid var(--gray-200); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); max-height: 240px; overflow: auto; }
+.pick-results button { display: block; width: 100%; text-align: start; padding: .6rem .8rem; border: 0; background: none; font: inherit; font-size: .88rem; color: inherit; cursor: pointer; border-bottom: 1px solid var(--gray-100); }
+.pick-results button:hover { background: var(--orange-50); }
+.pick-addr { margin-top: .6rem; padding: .6rem .8rem; border-radius: 12px; background: var(--orange-50); border: 1px solid var(--orange); font-weight: 700; font-size: .92rem; }
 .map-fallback { display: grid; place-items: center; height: 100%; color: var(--gray-500); text-align: center; padding: 1rem; }
 .map-gl .maplibregl-canvas { outline: none; }
 .tw-marker { width: 38px; height: 38px; border-radius: 50%; background: var(--bg, #0F0F11); border: 3px solid #fff; display: grid; place-items: center; font-size: 1.15rem; box-shadow: 0 4px 12px rgba(0,0,0,.35); cursor: pointer; }

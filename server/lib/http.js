@@ -81,11 +81,11 @@ export const mimeFor = (p) => MIME[path.extname(p).toLowerCase()] || 'applicatio
 // Content Security Policy for the web apps: no inline scripts, no framing, only our origin + the map/font CDNs.
 export const CSP = [
   "default-src 'self'",
-  "script-src 'self' https://unpkg.com",
+  "script-src 'self' https://unpkg.com https://maps.googleapis.com https://maps.gstatic.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
-  "connect-src 'self' https://tiles.openfreemap.org https://unpkg.com",
+  "connect-src 'self' https://tiles.openfreemap.org https://unpkg.com https://maps.googleapis.com https://maps.gstatic.com",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
   "manifest-src 'self'",

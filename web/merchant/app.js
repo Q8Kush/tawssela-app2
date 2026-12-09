@@ -351,7 +351,7 @@ async function pageStore() {
   const prevs = () => { mount($('#logoprev'), logo(logoVal)); $('#logoprev .logo') && ($('#logoprev .logo').style.cssText = 'width:64px;height:64px;border-radius:16px'); mount($('#coverprev'), media(cover, { emoji: logoVal && isEmoji(logoVal) ? logoVal : '🏪' })); $('#coverprev .media').style.height = '100%'; };
   showC(); prevs();
   wirePushToggle(c, api, 'merchant');
-  $('#pick').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = r; showC(); } });
+  $('#pick').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = { lat: r.lat, lng: r.lng }; showC(); } });
   $('#editbank').addEventListener('click', () => {
     const m = modal({ title: 'حساب استلام الدفع', body: html`<form id="bkf">
       <div class="field"><label>البنك / التطبيق</label><select class="input" name="bankName">${['بنكك (بنك الخرطوم)', 'فوري (بنك فيصل الإسلامي)', 'أوكاش (بنك أم درمان الوطني)', 'ماي كاشي (البنك الزراعي)', 'بنك آخر'].map((n) => html`<option ${s.bank_name === n ? 'selected' : ''}>${n}</option>`)}</select></div>
@@ -869,7 +869,7 @@ function pageRegister() {
   $('#pick').addEventListener('click', async () => {
     const c = st.meta.cities.find((x) => x.id === Number($('#city').value));
     const r = await pickLocation(coords || { lat: c.lat, lng: c.lng });
-    if (r) { coords = r; $('#coords').textContent = `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`; }
+    if (r) { coords = { lat: r.lat, lng: r.lng }; $('#coords').textContent = `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`; }
   });
   $('#rf').addEventListener('submit', (e) => {
     e.preventDefault();

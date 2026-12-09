@@ -188,15 +188,46 @@ async function glShowMap(el, markers, { zoom = 15, pitch = 45 } = {}) {
   return { update: draw, map };
 }
 
-/** Modal location picker (centre pin, 3D buildings for orientation). Resolves {lat,lng} or null. */
-export function pickLocation({ lat, lng, title = 'حدد الموقع على الخريطة' }) {
+// ---------------- Google Maps (when the owner adds a browser key; free monthly allowance) ----------------
+let keyP = null;
+const mapsKey = () => (keyP ||= fetch('/api/meta').then((r) => r.json()).then((m) => m.googleMapsKey || '').catch(() => ''));
+let gLoading = null;
+function loadGoogle(key) {
+  if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
+  gLoading ||= new Promise((resolve) => {
+    const cb = `__twg${Date.now()}`;
+    const t = setTimeout(() => resolve(null), 12000);
+    window[cb] = () => { clearTimeout(t); resolve(window.google?.maps || null); };
+    const sc = document.createElement('script');
+    sc.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=ar&region=SD&callback=${cb}&loading=async`;
+    sc.async = true;
+    sc.onerror = () => { clearTimeout(t); resolve(null); };
+    document.head.appendChild(sc);
+  });
+  return gLoading;
+}
+
+/** What is under the pin, as words («الحي، الشارع»). */
+export async function addressAt(lat, lng) {
+  try { const r = await fetch(`/api/geo/reverse?lat=${lat}&lng=${lng}`); return r.ok ? await r.json() : null; } catch { return null; }
+}
+
+/**
+ * Modal location picker: centre pin on Google Maps (with the owner's key) or the free vector map, place search,
+ * «paste a Google Maps link», current location, and the street/neighbourhood under the pin filled in automatically.
+ * Resolves { lat, lng, address, city } or null.
+ */
+export function pickLocation({ lat, lng, title = 'حدد الموقع على الخريطة', cityId = null }) {
   return new Promise((resolve) => {
     let result = null;
     const m = modal({
       title,
-      body: html`<div class="map tall" id="pick-map"><div class="pin-center"><span>📍</span></div></div>
-        <div class="row" style="margin-top:.75rem"><button class="btn btn-outline btn-sm" id="pick-gps">📡 استخدم موقعي الحالي</button><span class="small muted grow" id="pick-coords"></span></div>
-        <p class="tiny muted" style="margin-top:.35rem">حرّك الخريطة حتى يكون الدبوس فوق المكان بالضبط. اضغط «3D» لرؤية المباني، وقرّب بإصبعين.</p>
+      body: html`<div class="pick-search"><input class="input" id="pick-q" placeholder="🔍 ابحث عن حي، شارع، أو مكان معروف" autocomplete="off"><div class="pick-results" id="pick-res" hidden></div></div>
+        <div class="map tall" id="pick-map" style="margin-top:.6rem"><div class="pin-center"><span>📍</span></div></div>
+        <div class="pick-addr" id="pick-addr">📍 <span>جاري تحديد العنوان…</span></div>
+        <div class="row wrap" style="margin-top:.6rem;gap:.4rem"><button class="btn btn-outline btn-sm" id="pick-gps">📡 موقعي الحالي</button><button class="btn btn-outline btn-sm" id="pick-link">🔗 لصق رابط من قوقل ماب</button></div>
+        <div class="row hidden" id="pick-linkrow" style="margin-top:.5rem;gap:.4rem"><input class="input grow" id="pick-url" dir="ltr" placeholder="https://maps.app.goo.gl/…"><button class="btn btn-primary btn-sm" id="pick-go">تم</button></div>
+        <p class="tiny muted" style="margin-top:.4rem">حرّك الخريطة لحد ما الدبوس يكون فوق البيت بالضبط. العنوان بيتكتب تلقائياً، وإنت بس تضيف رقم العمارة أو لونها.</p>
         <div class="grid grid-2 hidden" id="pick-manual" style="margin-top:.75rem">
           <div class="field"><label>خط العرض</label><input class="input" dir="ltr" id="pick-lat" value="${lat}"></div>
           <div class="field"><label>خط الطول</label><input class="input" dir="ltr" id="pick-lng" value="${lng}"></div>
@@ -205,25 +236,50 @@ export function pickLocation({ lat, lng, title = 'حدد الموقع على ا�
       wide: true,
       onClose: () => resolve(result),
     });
-    const coordsEl = m.el.querySelector('#pick-coords');
-    let current = { lat, lng };
-    let mover = null; // (lat,lng) => move the map
-    let ready = false;
-    const setCoords = (c) => { current = c; coordsEl.textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`; };
-    setCoords(current);
-    const manual = (msg) => {
-      const el = m.el.querySelector('#pick-map');
-      if (el) el.innerHTML = `<div class="map-fallback">${esc(msg)}</div>`;
-      m.el.querySelector('#pick-manual').classList.remove('hidden');
+    const $m = (s) => m.el.querySelector(s);
+    const addrEl = $m('#pick-addr span');
+    let current = { lat, lng }, addr = { line: '', city: '' };
+    let mover = null, ready = false, timer = null, seq = 0;
+    const lookup = () => {
+      clearTimeout(timer);
+      addrEl.textContent = 'جاري تحديد العنوان…';
+      timer = setTimeout(async () => {
+        const my = ++seq, c = { ...current };
+        const r = await addressAt(c.lat, c.lng);
+        if (my !== seq || !m.el.isConnected) return;
+        addr = r || { line: '', city: '' };
+        addrEl.textContent = addr.line ? `${addr.line}${addr.city ? `، ${addr.city}` : ''}` : 'ما لقينا اسم للمكان ده — اكتب الحي والشارع في التفاصيل';
+      }, 700);
     };
+    const setCoords = (c, look = true) => { current = { lat: c.lat, lng: c.lng }; if (look) lookup(); };
+    const go = (c) => { setCoords(c); mover?.(c); $m('#pick-lat').value = c.lat; $m('#pick-lng').value = c.lng; };
+    const manual = (msg) => {
+      const el = $m('#pick-map');
+      if (el) el.innerHTML = `<div class="map-fallback">${esc(msg)}</div>`;
+      $m('#pick-manual').classList.remove('hidden');
+    };
+    lookup();
     (async () => {
-      const el = m.el.querySelector('#pick-map');
-      const ml = await loadMapLibre();
+      const el = $m('#pick-map');
+      const key = await mapsKey();
+      const gm = key ? await loadGoogle(key) : null;
       if (!el?.isConnected) return;
+      if (gm) try {
+        el.classList.add('map-google');
+        const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;inset:0'; el.prepend(holder);
+        const map = new gm.Map(holder, { center: { lat, lng }, zoom: 17, mapTypeId: 'roadmap', gestureHandling: 'greedy', clickableIcons: false, streetViewControl: false, fullscreenControl: false,
+          mapTypeControl: true, mapTypeControlOptions: { mapTypeIds: ['roadmap', 'hybrid'], position: gm.ControlPosition.TOP_LEFT } });
+        map.addListener('idle', () => { const c = map.getCenter(); if (Math.abs(c.lat() - current.lat) > 1e-6 || Math.abs(c.lng() - current.lng) > 1e-6) setCoords({ lat: c.lat(), lng: c.lng() }); });
+        mover = (c) => { map.panTo(c); map.setZoom(18); };
+        ready = true;
+        return;
+      } catch (e) { console.warn('[map] google picker failed', e); el.classList.remove('map-google'); }
+      const ml = await loadMapLibre();
+      if (!el.isConnected) return;
       if (ml) try {
         el.classList.add('map-gl');
         const map = newMap(ml, el, { center: [lng, lat], zoom: 16.5, pitch: 0, locate: false });
-        map.on('move', () => { const c = map.getCenter(); setCoords({ lat: c.lat, lng: c.lng }); });
+        map.on('moveend', () => { const c = map.getCenter(); setCoords({ lat: c.lat, lng: c.lng }); });
         mover = (c) => map.flyTo({ center: [c.lng, c.lat], zoom: 17.5, duration: 1000 });
         new ResizeObserver(() => map.resize()).observe(el);
         ready = true;
@@ -233,26 +289,57 @@ export function pickLocation({ lat, lng, title = 'حدد الموقع على ا�
       if (!L || !el.isConnected) return manual('تعذر تحميل الخريطة — أدخل الإحداثيات يدوياً');
       const map = L.map(el).setView([lat, lng], 16);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
-      map.on('move', () => { const c = map.getCenter(); setCoords({ lat: c.lat, lng: c.lng }); });
+      map.on('moveend', () => { const c = map.getCenter(); setCoords({ lat: c.lat, lng: c.lng }); });
       mover = (c) => map.setView([c.lat, c.lng], 17);
       setTimeout(() => map.invalidateSize(), 150);
       ready = true;
     })();
-    m.el.querySelector('#pick-gps').addEventListener('click', () => {
+    // place search
+    const res = $m('#pick-res');
+    let sTimer = null;
+    $m('#pick-q').addEventListener('input', (e) => {
+      clearTimeout(sTimer);
+      const t = e.target.value.trim();
+      if (t.length < 2) { res.hidden = true; return; }
+      sTimer = setTimeout(async () => {
+        try {
+          const r = await (await fetch(`/api/geo/search?q=${encodeURIComponent(t)}${cityId ? `&cityId=${cityId}` : ''}`)).json();
+          res.innerHTML = r.results?.length ? r.results.map((x, i) => `<button type="button" data-i="${i}">📍 ${esc(x.name)}</button>`).join('') : '<div class="tiny muted" style="padding:.5rem">ما في نتائج — جرّب اسم الحي أو حرّك الخريطة</div>';
+          res.hidden = false;
+          res.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { const x = r.results[Number(b.dataset.i)]; res.hidden = true; $m('#pick-q').value = x.name; go({ lat: x.lat, lng: x.lng }); }));
+        } catch { res.hidden = true; }
+      }, 450);
+    });
+    // Google Maps link
+    $m('#pick-link').addEventListener('click', async () => {
+      $m('#pick-linkrow').classList.remove('hidden');
+      try { const t = await navigator.clipboard?.readText?.(); if (t && /google|goo\.gl|^-?\d+\.\d+\s*,/.test(t)) $m('#pick-url').value = t; } catch { /* no clipboard permission */ }
+      $m('#pick-url').focus();
+    });
+    $m('#pick-go').addEventListener('click', async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const r = await fetch('/api/geo/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: $m('#pick-url').value }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'الرابط غير صالح');
+        go(d); $m('#pick-linkrow').classList.add('hidden'); toast('تم تحديد الموقع من الرابط ✓', 'success');
+      } catch (er) { toast(er.message, 'error'); } finally { btn.disabled = false; }
+    });
+    $m('#pick-gps').addEventListener('click', () => {
       if (!navigator.geolocation) return toast('المتصفح لا يدعم تحديد الموقع', 'error');
       navigator.geolocation.getCurrentPosition(
-        (p) => { const c = { lat: p.coords.latitude, lng: p.coords.longitude }; setCoords(c); mover?.(c); },
+        (p) => go({ lat: p.coords.latitude, lng: p.coords.longitude }),
         () => toast('تعذر الوصول إلى موقعك، تأكد من منح الإذن', 'error'),
         { enableHighAccuracy: true, timeout: 10000 },
       );
     });
-    m.el.querySelector('#pick-ok').addEventListener('click', () => {
+    $m('#pick-ok').addEventListener('click', () => {
       if (!ready) {
-        const la = Number(m.el.querySelector('#pick-lat').value), ln = Number(m.el.querySelector('#pick-lng').value);
+        const la = Number($m('#pick-lat').value), ln = Number($m('#pick-lng').value);
         if (!Number.isFinite(la) || !Number.isFinite(ln)) return toast('إحداثيات غير صالحة', 'error');
         current = { lat: la, lng: ln };
       }
-      result = current;
+      result = { ...current, address: addr.line || '', city: addr.city || '' };
       m.close();
     });
   });

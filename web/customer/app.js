@@ -481,27 +481,46 @@ async function addressForm(existing = null) {
   const c = state.meta.cities.find((x) => x.id === (existing?.city_id || state.cityId)) || state.meta.cities[0];
   return new Promise((resolve) => {
     let saved = null;
-    let coords = existing ? { lat: existing.lat, lng: existing.lng } : { lat: c.lat, lng: c.lng };
+    let coords = existing ? { lat: existing.lat, lng: existing.lng } : null;
+    // Saved details are «address from the map — what the customer added»; split them back for editing.
+    const [oldMap, ...oldExtra] = String(existing?.details || '').split(' — ');
     const m = modal({
       title: existing ? 'تعديل العنوان' : 'عنوان جديد',
       body: html`<form id="af">
-        <div class="field"><label>اسم العنوان</label><div class="chips">${['البيت', 'العمل', 'الأهل'].map((l) => html`<button type="button" class="chip" data-label="${l}">${l}</button>`)}</div><input class="input" name="label" required maxlength="40" value="${existing?.label || 'البيت'}" style="margin-top:.4rem"></div>
         <div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${state.meta.cities.filter((x) => x.active).map((x) => html`<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${x.name_ar}</option>`)}</select></div>
-        <div class="field"><label>الحي، الشارع، رقم المنزل وأي علامة مميزة</label><textarea class="input" name="details" required minlength="3" maxlength="250">${existing?.details || ''}</textarea></div>
-        <div class="field"><label>الموقع على الخريطة</label><button type="button" class="btn btn-outline btn-block" id="af-map">📍 تحديد الموقع على الخريطة</button><span class="hint" id="af-coords"></span></div>
+        <button type="button" class="btn ${coords ? 'btn-outline' : 'btn-primary'} btn-block btn-lg" id="af-map">📍 ${coords ? 'تعديل الموقع على الخريطة' : 'حدد موقعك على الخريطة'}</button>
+        <span class="hint" id="af-coords"></span>
+        <div class="field" style="margin-top:.7rem"><label>العنوان</label><input class="input" name="area" maxlength="160" required placeholder="بيتكتب تلقائياً من الخريطة — أو اكتب الحي والشارع" value="${existing ? (oldExtra.length ? oldMap : existing.details) : ''}"></div>
+        <div class="field"><label>تفاصيل للمندوب</label><input class="input" name="extra" maxlength="120" placeholder="مثلاً: عمارة 12، الطابق التاني، البوابة الخضراء" value="${oldExtra.join(' — ')}"></div>
+        <div class="field"><label>اسم العنوان</label><div class="chips">${['البيت', 'العمل', 'الأهل'].map((l) => html`<button type="button" class="chip" data-label="${l}">${l}</button>`)}</div><input class="input" name="label" required maxlength="40" value="${existing?.label || 'البيت'}" style="margin-top:.4rem"></div>
       </form>`,
       foot: html`<button class="btn btn-primary" id="af-save">حفظ العنوان</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
       onClose: () => resolve(saved),
     });
     const f = m.el.querySelector('#af');
-    const showC = () => { m.el.querySelector('#af-coords').textContent = `الإحداثيات: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`; };
+    const showC = () => { m.el.querySelector('#af-coords').textContent = coords ? '✓ تم تحديد الموقع على الخريطة' : 'حدّد الموقع عشان المندوب يوصل بالضبط'; };
     showC();
     m.el.querySelectorAll('[data-label]').forEach((b) => b.addEventListener('click', () => { f.label.value = b.dataset.label; }));
-    f.cityId.addEventListener('change', () => { const nc = state.meta.cities.find((x) => x.id === Number(f.cityId.value)); coords = { lat: nc.lat, lng: nc.lng }; showC(); });
-    m.el.querySelector('#af-map').addEventListener('click', async () => { const r = await pickLocation(coords); if (r) { coords = r; showC(); } });
+    f.cityId.addEventListener('change', () => { coords = null; showC(); });
+    const pick = async () => {
+      const city = state.meta.cities.find((x) => x.id === Number(f.cityId.value)) || c;
+      const r = await pickLocation({ ...(coords || { lat: city.lat, lng: city.lng }), cityId: city.id, title: 'حدد موقع العنوان' });
+      if (!r) return;
+      coords = { lat: r.lat, lng: r.lng };
+      if (r.address) f.area.value = r.address;
+      m.el.querySelector('#af-map').textContent = '📍 تعديل الموقع على الخريطة';
+      m.el.querySelector('#af-map').classList.replace('btn-primary', 'btn-outline');
+      showC();
+      if (!f.extra.value) f.extra.focus();
+    };
+    m.el.querySelector('#af-map').addEventListener('click', pick);
     m.el.querySelector('#af-save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      if (!coords) { await pick(); if (!coords) throw new Error('حدد الموقع على الخريطة'); }
       if (!f.reportValidity()) return;
-      const b = { ...formData(f), ...coords };
+      const fd = formData(f);
+      const details = [fd.area.trim(), fd.extra.trim()].filter(Boolean).join(' — ');
+      if (details.length < 3) throw new Error('اكتب العنوان');
+      const b = { label: fd.label, cityId: fd.cityId, details, ...coords };
       const r = existing ? await api.put(`/api/customer/addresses/${existing.id}`, b) : await api.post('/api/customer/addresses', b);
       saved = r.address; m.close();
     }));

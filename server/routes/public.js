@@ -7,6 +7,7 @@ import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { recordVisit } from '../lib/stats.js';
 import { limit } from '../lib/security.js';
 import { STATUS_AR } from '../lib/orders.js';
+import * as places from '../lib/places.js';
 
 export const VERTICALS = [
   { key: 'restaurant', name: 'المطاعم', emoji: '🍽️' },
@@ -74,7 +75,17 @@ export function registerPublic(r) {
     currency: 'ج.س',
     support: supportPhone(),
     whatsapp: waConfigured() ? businessNumber() : '',
+    googleMapsKey: process.env.GOOGLE_MAPS_BROWSER_KEY || '', // browser key (restricted to our site) → Google map in the location picker
   }));
+
+  // Address from the map pin, place search, and locations pasted from Google Maps links.
+  r.get('/api/geo/reverse', async ({ query, ip }) => { limit(`geo:${ip}`, 60, 60e3); return places.reverse(query.lat, query.lng); });
+  r.get('/api/geo/search', async ({ query, ip }) => {
+    limit(`geo:${ip}`, 60, 60e3);
+    const c = query.cityId ? q.get('SELECT lat, lng FROM cities WHERE id = ?', Number(query.cityId)) : null;
+    return { results: await places.search(query.q, c) };
+  });
+  r.post('/api/geo/link', async ({ body, ip }) => { limit(`geolink:${ip}`, 20, 60e3); return places.resolveLink(body?.url); });
 
   // App opens for the statistics page (anonymous device id; no personal data stored).
   r.post('/api/stats/visit', ({ body, ip, user, req }) => { // req.headers: full UA (ctx.ua is a short label)
