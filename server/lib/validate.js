@@ -73,7 +73,25 @@ export function parsePartial(shape, data) {
   return out;
 }
 
-export const phone = v.str({ min: 9, max: 15, pattern: /^\+?[0-9]{9,14}$/ });
+const phoneRaw = v.str({ min: 9, max: 20 });
+/**
+ * One spelling per number, so sign-in finds the account however it is typed: Sudanese numbers stay local (0912345678,
+ * also from +249/00249/249…), numbers abroad become international (+966501234567, also from 00966…).
+ */
+export function canonicalPhone(p) {
+  let d = String(p || '').replace(/[\s\-().]/g, '');
+  if (d.startsWith('00')) d = `+${d.slice(2)}`;
+  const m = d.match(/^\+?249(0?)([19]\d{8})$/);
+  if (m) return `0${m[2]}`;
+  if (/^0[19]\d{8}$/.test(d)) return d;
+  if (/^\+[1-9]\d{7,13}$/.test(d)) return d;
+  return null;
+}
+export const phone = (val, f) => {
+  const c = canonicalPhone(phoneRaw(val, f));
+  if (!c) fail(f, 'رقم غير صحيح — للرقم السوداني اكتب 09… أو 01…، ولرقم من خارج السودان اختار الدولة أو اكتب الرقم بالمفتاح الدولي (+966…)');
+  return c;
+};
 export const password = v.str({ min: 8, max: 72, trim: false });
 
 // Picture fields chosen by merchants: one of our own uploaded images, an emoji, or a built-in gradient — never an

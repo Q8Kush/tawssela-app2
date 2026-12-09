@@ -1126,6 +1126,7 @@ export function openDb(file = config.dbFile) {
   replaceNewEmoji(db);
   allowMidBanner(db);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_track ON orders(track_token)');
+  canonicalPhones(db);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   return db;
@@ -1136,6 +1137,17 @@ const EMOJI_SWAP = [['🫘', '🥣'], ['🫓', '🥞'], ['🫗', '🧴'], ['🪪
 function replaceNewEmoji(d) {
   for (const [t, c] of [['stores', 'logo'], ['products', 'image'], ['banners', 'emoji']]) {
     for (const [a, b] of EMOJI_SWAP) d.prepare(`UPDATE ${t} SET ${c} = REPLACE(${c}, ?, ?) WHERE instr(${c}, ?) > 0`).run(a, b, a);
+  }
+}
+
+/** One spelling per number (sign-in now normalises what people type): +249… → 0…, 00966… → +966…. */
+function canonicalPhones(d) {
+  for (const u of d.prepare("SELECT id, phone FROM users WHERE phone LIKE '+249%' OR phone LIKE '00%' OR phone LIKE '249%' OR phone LIKE '% %' OR phone LIKE '%-%'").all()) {
+    let p = String(u.phone).replace(/[\s\-().]/g, '');
+    if (p.startsWith('00')) p = `+${p.slice(2)}`;
+    const m = p.match(/^\+?249(0?)([19]\d{8})$/);
+    if (m) p = `0${m[2]}`;
+    if (p !== u.phone && !d.prepare('SELECT 1 FROM users WHERE phone = ?').get(p)) d.prepare('UPDATE users SET phone = ? WHERE id = ?').run(p, u.id);
   }
 }
 

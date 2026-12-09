@@ -1,5 +1,5 @@
 // WhatsApp phone verification widget used by every registration form (customer, merchant, courier).
-import { html } from './ui.js';
+import { html, raw } from './ui.js';
 
 // A WhatsApp verification in progress survives the trip to WhatsApp and back: phones often reload or kill the page
 // while the user is in WhatsApp, so the private reference is kept on this device for up to 15 minutes.
@@ -18,11 +18,27 @@ const clearPending = (role) => { try { localStorage.removeItem(KEY(role)); } cat
 /** True when this device has a WhatsApp verification in progress for this role (the app should reopen the sign-up form). */
 export const hasPendingVerification = (role) => !!loadPending(role);
 
+// Country of the phone number: Sudan by default; Sudanese abroad pick their country and type their usual number.
+export const COUNTRIES = [['249', '🇸🇩 السودان'], ['966', '🇸🇦 السعودية'], ['971', '🇦🇪 الإمارات'], ['974', '🇶🇦 قطر'], ['965', '🇰🇼 الكويت'], ['968', '🇴🇲 عُمان'], ['973', '🇧🇭 البحرين'],
+  ['20', '🇪🇬 مصر'], ['44', '🇬🇧 بريطانيا'], ['1', '🇺🇸 أمريكا / كندا'], ['49', '🇩🇪 ألمانيا'], ['353', '🇮🇪 أيرلندا'], ['61', '🇦🇺 أستراليا'], ['90', '🇹🇷 تركيا'], ['211', '🇸🇸 جنوب السودان'], ['251', '🇪🇹 إثيوبيا'], ['256', '🇺🇬 يوغندا'], ['254', '🇰🇪 كينيا']];
+/** The number as the server expects it: Sudanese as typed (09…), others with the country code (+966…). */
+export function composePhone(cc, raw) {
+  const d = String(raw || '').replace(/[\s\-().]/g, '');
+  if (!d || d.startsWith('+') || d.startsWith('00') || cc === '249') return d;
+  return `+${cc}${d.replace(/^0+/, '')}`;
+}
+export const countrySelect = (attrs = '') => html`<select class="input cc-select" dir="ltr" aria-label="الدولة" ${attrs ? raw(attrs) : ''} style="width:6.4rem;flex:none;padding-inline:.5rem;text-align:left;direction:ltr;unicode-bidi:plaintext">${COUNTRIES.map(([cc, n]) => { const [flag, ...name] = n.split(' '); return html`<option value="${cc}" title="${name.join(' ')}">${flag} +${cc}</option>`; })}</select>`;
+/** Phone field for sign-in forms (country + number); read it with readPhone(form). */
+export const phoneLoginField = () => html`<div class="field"><label>رقم الهاتف</label><div class="row" style="gap:.5rem">${countrySelect('data-cc')}<input class="input grow" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required autocomplete="tel"></div>
+  <span class="hint">برة السودان؟ اختار دولتك واكتب رقمك العادي.</span></div>`;
+export const readPhone = (form) => composePhone(form.querySelector('[data-cc]')?.value || '249', form.querySelector('[name=phone]').value);
+
 /** Markup for the phone + WhatsApp code block. Place inside the registration <form>. */
 export const phoneOtpField = () => html`<div class="otp-box" data-otp>
   <div class="field"><label>رقم الهاتف (واتساب)</label>
-    <div class="row" style="gap:.5rem"><input class="input grow" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="\\+?[0-9]{9,14}" autocomplete="tel" data-otp-phone>
+    <div class="row" style="gap:.5rem">${countrySelect('data-otp-cc')}<input class="input grow" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="[+0-9 ]{7,20}" autocomplete="tel" data-otp-phone><input type="hidden" name="phone">
       <button type="button" class="btn btn-dark" data-otp-send style="white-space:nowrap">إرسال الرمز</button></div>
+    <span class="tiny muted" style="display:block;margin-top:.3rem">مغترب؟ اختار دولتك واكتب رقم واتسابك العادي — تقدر تطلب لأهلك في السودان.</span>
     <span class="hint">سنرسل رمز تفعيل من 6 أرقام إلى واتساب على هذا الرقم · A 6-digit code will be sent to this number on WhatsApp</span></div>
   <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;clip-path:inset(50%)">
   <div class="field hidden" data-otp-step><label>رمز التحقق من واتساب</label>
@@ -46,6 +62,10 @@ export function wirePhoneOtp(root, api, role) {
   const $ = (s) => box.querySelector(s);
   const phoneEl = $('[data-otp-phone]'), sendBtn = $('[data-otp-send]'), step = $('[data-otp-step]'), codeEl = $('[data-otp-code]'), verifyBtn = $('[data-otp-verify]'), hint = $('[data-otp-hint]'), msg = $('[data-otp-msg]');
   const inbound = $('[data-otp-inbound]'), showCode = $('[data-otp-show]'), waBtn = $('[data-otp-wa]'), waitHint = $('[data-otp-wait]');
+  const ccEl = $('[data-otp-cc]'), hidden = box.querySelector('input[type=hidden][name=phone]');
+  const full = () => composePhone(ccEl?.value || '249', phoneEl.value);
+  const sync = () => { if (hidden) hidden.value = full(); };
+  phoneEl.addEventListener('input', sync); ccEl?.addEventListener('change', () => { sync(); if (verifiedPhone && full() !== verifiedPhone) reset(); });
   let token = null, verifiedPhone = null, otpId = null, timer = null, poll = null, left = 0, lastTried = '', mode = 'template';
 
   const show = (text, type = 'info') => { msg.className = `alert ${type} small`; msg.textContent = text; msg.style.whiteSpace = 'pre-line'; };
@@ -69,13 +89,13 @@ export function wirePhoneOtp(root, api, role) {
     if (!c.enabled) { sendBtn.disabled = true; show('التسجيل متوقف مؤقتاً: خدمة التحقق عبر واتساب لم تُفعَّل بعد.\nRegistration is temporarily unavailable: WhatsApp verification is not configured yet.', 'warn'); }
   }).catch(() => {});
 
-  phoneEl.addEventListener('input', () => { if (verifiedPhone && phoneEl.value.trim() !== verifiedPhone) reset(); });
+  phoneEl.addEventListener('input', () => { if (verifiedPhone && full() !== verifiedPhone) reset(); });
 
   sendBtn.addEventListener('click', async () => {
     if (!phoneEl.reportValidity()) return;
     sendBtn.disabled = true; hideMsg();
     try {
-      const r = await api.post('/api/auth/otp/send', { phone: phoneEl.value.trim(), role, website: box.querySelector('[name=website]').value });
+      const r = await api.post('/api/auth/otp/send', { phone: full(), role, website: box.querySelector('[name=website]').value });
       if (r.mode === 'inbound') { startInbound(r); return; }
       otpId = r.otpId; lastTried = '';
       step.classList.remove('hidden'); codeEl.value = ''; codeEl.focus();
@@ -87,7 +107,7 @@ export function wirePhoneOtp(root, api, role) {
       poll = setInterval(async () => {
         if (++n > 20 || token) { clearInterval(poll); return; }
         try {
-          const s = await api.get(`/api/auth/otp/${otpId}/status?phone=${encodeURIComponent(phoneEl.value.trim())}`);
+          const s = await api.get(`/api/auth/otp/${otpId}/status?phone=${encodeURIComponent(full())}`);
           if (s.status === 'failed') { clearInterval(poll); clearInterval(timer); sendBtn.disabled = false; sendBtn.textContent = 'إعادة الإرسال'; show(`${s.error}\n${s.errorEn}`, 'danger'); }
           if (s.status === 'delivered' || s.status === 'read') { clearInterval(poll); hint.textContent = '✓ تم تسليم الرسالة على واتساب · Delivered on WhatsApp'; }
         } catch { /* ignore */ }
@@ -100,7 +120,7 @@ export function wirePhoneOtp(root, api, role) {
   });
 
   const verified = (t) => {
-    token = t; verifiedPhone = phoneEl.value.trim();
+    token = t; verifiedPhone = full();
     stopTimers(); phoneEl.readOnly = true; step.classList.add('hidden'); inbound.classList.add('hidden'); sendBtn.classList.add('hidden');
     show('✓ تم تأكيد رقم الهاتف. أكمل بقية البيانات\n✓ Phone verified. Please complete the form.', 'ok');
   };
@@ -111,11 +131,11 @@ export function wirePhoneOtp(root, api, role) {
   let check = null;
   const startInbound = (r, { resume = false } = {}) => {
     const p = resume ? r : {
-      ref: r.ref, code: r.code, waLink: r.waLink, to: r.to, businessNumber: r.businessNumber, phone: phoneEl.value.trim(),
+      ref: r.ref, code: r.code, waLink: r.waLink, to: r.to, businessNumber: r.businessNumber, phone: full(),
       until: Date.now() + r.expiresIn * 1000, resendAt: Date.now() + r.resendIn * 1000,
     };
     if (!resume) savePending(role, p);
-    phoneEl.value = p.phone; phoneEl.readOnly = true;
+    phoneEl.value = p.phone; phoneEl.readOnly = true; sync();
     showCode.textContent = p.code; waBtn.href = p.waLink;
     inbound.classList.remove('hidden');
     show(resume
@@ -165,7 +185,7 @@ export function wirePhoneOtp(root, api, role) {
     lastTried = code;
     verifyBtn.disabled = true;
     try {
-      const r = await api.post('/api/auth/otp/verify', { phone: phoneEl.value.trim(), code, role });
+      const r = await api.post('/api/auth/otp/verify', { phone: full(), code, role });
       verified(r.verificationToken);
     } catch (e) {
       fail(e);
@@ -182,7 +202,7 @@ export function wirePhoneOtp(root, api, role) {
     /** Call after the account was created: forget the saved verification on this device. */
     done() { clearPending(role); check = null; stopTimers(); },
     require() {
-      if (!token || phoneEl.value.trim() !== verifiedPhone) {
+      if (!token || full() !== verifiedPhone) {
         phoneEl.scrollIntoView({ block: 'center' });
         const e = new Error('يرجى تأكيد رقم الهاتف برمز واتساب أولاً'); e.en = 'Please verify your phone number with the WhatsApp code first.'; throw e;
       }

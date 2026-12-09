@@ -47,6 +47,16 @@ before(async () => {
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+test('phone numbers: one spelling however typed (Sudanese local, abroad international)', async () => {
+  const { canonicalPhone } = await import('../server/lib/validate.js');
+  assert.equal(canonicalPhone('+249 912 000 001'), '0912000001');
+  assert.equal(canonicalPhone('00249912000001'), '0912000001');
+  assert.equal(canonicalPhone('00966501234567'), '+966501234567');
+  assert.equal(canonicalPhone('0501234567'), null, 'a Saudi local number needs its country code');
+  await ok(api('POST', '/api/auth/login', { body: { phone: '00966 50 123 4567', password: 'Demo@1234', portal: 'customer' } }));
+  await ok(api('POST', '/api/auth/login', { body: { phone: '+249912000001', password: 'Demo@1234', portal: 'customer' } }));
+});
+
 test('a customer abroad must name a recipient in Sudan, and pays the abroad service fee (5% of the items)', async () => {
   assert.equal((await order(abroad)).status, 400, 'no recipient');
   assert.equal((await order(abroad, { recipient: { name: 'آمنة', phone: '+971501234567' } })).status, 400, 'recipient must be in Sudan');

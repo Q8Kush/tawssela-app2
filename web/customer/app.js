@@ -6,7 +6,7 @@ import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
-import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
+import { phoneOtpField, wirePhoneOtp, hasPendingVerification, phoneLoginField, readPhone } from '/shared/otp.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, deleteAccountDialog } from '/shared/account.js';
 
 const api = createApi('customer');
@@ -149,6 +149,7 @@ document.addEventListener('click', (e) => {
     if (cid && sid) { const a = adAttr(); a[sid] = { cid, at: Date.now() }; try { localStorage.setItem(AD_KEY, JSON.stringify(a)); } catch { /* ignore */ } api.post('/api/ads/track', { click: cid }).catch(() => {}); }
   }
   // Install buttons in the page body (account page card, footer link); the top-bar button has its own handler.
+  if (e.target.closest?.('[data-act="family"]')) { e.preventDefault(); e.stopPropagation(); familyGuide(); return; }
   const inst = e.target.closest?.('.install-card, .site-footer [data-act="install"]');
   if (inst) { e.preventDefault(); e.stopPropagation(); installApp(); return; }
   const b = e.target.closest?.('[data-act="banner"]');
@@ -159,6 +160,27 @@ document.addEventListener('click', (e) => {
     else if (t === 'search' && v) location.hash = `#/search?q=${encodeURIComponent(v)}`;
   }
 }, true);
+
+/** «اطلب لأهلك»: how ordering for family in Sudan works, and a start that turns the recipient form on at checkout. */
+function familyGuide() {
+  const abroad = api.token && !isSudanPhone(api.user?.phone);
+  const m = sheet({
+    title: '🎁 اطلب لأهلك في السودان',
+    body: html`<ol class="small" style="line-height:2;padding-inline-start:1.2rem;margin:0">
+      <li>${api.token ? (abroad ? 'حسابك برقم من برة السودان — جاهز ✓' : 'تقدر تطلب لأي شخص من حسابك') : html`سجّل حساب <b>برقم واتسابك</b> (اختار دولتك: السعودية، الإمارات…)`}</li>
+      <li>اختار مدينة أهلك، وضيف عنوان بيتهم وحدده على الخريطة</li>
+      <li>اختار المطعم أو الصيدلية أو السوبر ماركت وعبّي السلة</li>
+      <li>عند الدفع اكتب اسم المستلم ورقمه السوداني، ورسالة لو حبيت 💌</li>
+      <li>حوّل المبلغ للمتجر من <b>بنكك</b> أو <b>فوري</b> بالجنيه — وتشوف السعر التقريبي بعملتك</li>
+      <li>أرسل لأهلك <b>رابط التتبع</b> من واتساب، والمندوب بيتصل بيهم ويصوّر التسليم ليك 📸</li></ol>
+      <p class="tiny muted" style="margin-top:.6rem">على طلبات المغتربين رسوم خدمة بسيطة تظهر قبل التأكيد.</p>`,
+    foot: html`${api.token ? html`<button class="btn btn-primary btn-block" data-go>ابدأ الطلب</button>` : html`<a class="btn btn-primary btn-block" href="#/register" data-close>إنشاء حساب</a><a class="btn btn-ghost btn-block" href="#/login" data-close>عندي حساب</a>`}`,
+  });
+  m.el.querySelector('[data-go]')?.addEventListener('click', () => {
+    try { const r = JSON.parse(localStorage.getItem('tw_recipient') || '{}'); localStorage.setItem('tw_recipient', JSON.stringify({ ...r, on: true })); } catch { /* ignore */ }
+    m.close(); location.hash = '#/v/restaurant';
+  });
+}
 
 const adSpaceCard = () => html`<a class="scard ad-space-card" href="/merchant/#/promote"><div class="cover"><span>⭐</span><b>مكان مميز متاح</b><small>أعلن متجرك هنا</small></div><div class="body"><h4>هل عندك متجر؟</h4><div class="meta"><span class="orange bold">اعرض متجرك هنا ←</span></div></div></a>`;
 
@@ -198,6 +220,7 @@ async function pageHome() {
       <a class="vtile dark" href="#/v/pharmacy"><span class="e">💊</span><div><h3>الصيدليات</h3><span class="tiny"><span class="num">${d.counts.pharmacy}</span> صيدلية</span></div></a>
       <a class="vtile" href="#/v/supermarket"><span class="e">🛒</span><div><h3>السوبر ماركت</h3><span class="tiny"><span class="num">${d.counts.supermarket}</span> متجر</span></div></a>
     </div>
+    <button class="install-card" data-act="family"><span>🎁</span><div><b>اطلب لأهلك في السودان</b><small>من السعودية، الخليج أو أي مكان — إنت تدفع، وهم يستلموا لحد البيت</small></div><span class="go">كيف؟</span></button>
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
       <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
@@ -922,9 +945,9 @@ function authPage(mode) {
       <h2 style="margin:1.5rem 0 .3rem">${isReg ? 'إنشاء حساب جديد' : 'أهلاً بعودتك 👋'}</h2><p class="muted small" style="margin-bottom:1.2rem">${isReg ? 'سجّل لتطلب من أفضل المطاعم والصيدليات والسوبر ماركت' : 'سجّل الدخول برقم هاتفك'}</p>
       <form id="af">
         ${isReg ? html`<div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2" autocomplete="name"></div>` : ''}
-        ${isReg ? phoneOtpField() : html`<div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" inputmode="tel" placeholder="09xxxxxxxx" required pattern="\\+?[0-9]{9,14}" autocomplete="tel"></div>`}
+        ${isReg ? phoneOtpField() : phoneLoginField()}
         <div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required minlength="${isReg ? 8 : 1}" autocomplete="${isReg ? 'new-password' : 'current-password'}">${isReg ? html`<span class="hint">8 أحرف على الأقل</span>` : ''}</div>
-        ${isReg ? html`<div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${state.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}" ${c.id === state.cityId ? 'selected' : ''}>${c.name_ar}</option>`)}</select></div>` : ''}
+        ${isReg ? html`<div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number">${state.meta.cities.filter((c) => c.active).map((c) => html`<option value="${c.id}" ${c.id === state.cityId ? 'selected' : ''}>${c.name_ar}</option>`)}</select><span class="hint">لو إنت برة السودان: اختار مدينة أهلك اللي بتطلب ليهم.</span></div>` : ''}
         ${isReg ? termsField() : html`<p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>`}
         <button class="btn btn-primary btn-lg btn-block" id="go">${isReg ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
       </form>
@@ -938,7 +961,7 @@ function authPage(mode) {
       e.preventDefault();
       busy($('#go'), async () => {
         const b = formData(f);
-        const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms, phoneVerification: otp.require() }) : await api.post('/api/auth/login', { ...b, portal: 'customer' });
+        const r = isReg ? await api.post('/api/auth/register', { ...b, acceptTerms: !!b.acceptTerms, phoneVerification: otp.require() }) : await api.post('/api/auth/login', { ...b, phone: readPhone(f), portal: 'customer' });
         api.setSession(r);
         otp?.done();
         await enforcePasswordChange(api);

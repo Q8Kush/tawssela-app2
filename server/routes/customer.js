@@ -1,7 +1,7 @@
 // Customer endpoints: addresses, quotes, orders, cancellation, ratings, prescriptions.
 import { q, tx, getSetting } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
-import { v, parse } from '../lib/validate.js';
+import { v, parse, phone } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { limit } from '../lib/security.js';
@@ -19,7 +19,7 @@ const cartShape = {
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
   paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
   forOther: v.bool({ optional: true }),
-  recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone: v.str({ min: 9, max: 15, pattern: /^\+?[0-9]{9,14}$/ }), note: v.str({ max: 200, optional: true }) }, { optional: true }),
+  recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone, note: v.str({ max: 200, optional: true }) }, { optional: true }),
   adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
 const addressShape = {
