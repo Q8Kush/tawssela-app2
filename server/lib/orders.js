@@ -7,6 +7,7 @@ import { roadKm, deliveryFee, storeAvailability, etaMinutes, surgeNow } from './
 import { publishOrder, notify } from './events.js';
 import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
 import { dispatchOrder, withdrawOffers } from './dispatch.js';
+import { postErrandDelivered } from './errands.js';
 
 export const STATUS = {
   PLACED: 'PLACED',
@@ -205,6 +206,8 @@ export function orderDetail(id) {
   o.items = q.all('SELECT * FROM order_items WHERE order_id = ?', id).map((i) => ({ ...i, modifiers: JSON.parse(i.modifiers) }));
   o.events = q.all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', id);
   o.store = q.get('SELECT id, name, vertical, logo, cover, lat, lng, address, owner_contact, city_id FROM stores WHERE id = ?', o.store_id);
+  // A «وصّل لي» trip: the «store» the courier goes to is the pickup point.
+  if (o.kind === 'errand') o.store = { ...o.store, name: `📦 استلام: ${o.pickup_label || 'نقطة الاستلام'}`, lat: o.pickup_lat, lng: o.pickup_lng, address: o.pickup_details, owner_contact: o.pickup_phone, pickup_name: o.pickup_name };
   o.customer = q.get('SELECT id, name, phone FROM users WHERE id = ?', o.customer_id);
   o.courier = o.courier_id ? q.get(`SELECT u.id, u.name, u.phone, c.vehicle_type, c.plate, c.lat, c.lng, c.location_at, c.photo,
     CASE WHEN c.rating_count > 0 THEN ROUND(1.0 * c.rating_sum / c.rating_count, 1) END AS rating FROM users u JOIN courier_profiles c ON c.user_id = u.id WHERE u.id = ?`, o.courier_id) : null;
@@ -337,13 +340,13 @@ export function courierDeliver(order, courier, proofPhoto = null) {
   assertCourierOwns(order, courier);
   return tx(() => {
     if (proofPhoto) q.run('UPDATE orders SET proof_photo = ? WHERE id = ?', proofPhoto, order.id);
-    const direct = order.payment_method === 'direct_store';
+    const direct = order.payment_method === 'direct_store' || order.kind === 'errand';
     const split = splitDelivery(order.courier_fee, Number(getSetting('courier_delivery_share_pct', 40)));
     const o = transition({
       orderId: order.id, from: [STATUS.ON_THE_WAY], to: STATUS.DELIVERED, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id],
       set: { delivered_at: new Date().toISOString(), ...(direct ? { courier_share: split.courier, platform_delivery_share: split.platform } : {}) },
     });
-    if (direct) postOrderDeliveredDirect(o); else postOrderDelivered(o);
+    if (o.kind === 'errand') postErrandDelivered(o); else if (direct) postOrderDeliveredDirect(o); else postOrderDelivered(o);
     notify(o.customer_id, o.recipient_name ? `تم تسليم طلبك لـ ${o.recipient_name} 🎁` : 'تم توصيل طلبك 🎉', o.recipient_name ? (o.proof_photo || proofPhoto ? 'صورة التسليم وصلت — شوفها في تفاصيل الطلب' : 'بالهناء والشفاء لأهلك!') : 'بالهناء والشفاء! قيّم تجربتك', `#/order/${o.id}`);
     return o;
   });

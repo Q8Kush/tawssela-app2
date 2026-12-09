@@ -55,9 +55,9 @@ export function registerPublic(r) {
     return {
       code: o.code, status: o.status, statusAr: ar[o.status] || o.status, createdAt: o.created_at, deliveredAt: o.delivered_at,
       sender: (sender?.name || '').split(' ')[0], recipient: o.recipient_name || null, giftNote: o.gift_note || null,
-      store: store && { name: store.name, logo: store.logo, lat: store.lat, lng: store.lng },
+      store: o.kind === 'errand' ? { name: 'وصّل لي — زول فود', logo: '📦', lat: o.pickup_lat, lng: o.pickup_lng } : store && { name: store.name, logo: store.logo, lat: store.lat, lng: store.lng },
       to: { label: o.address_label, details: o.address_details, lat: o.lat, lng: o.lng },
-      items: q.all('SELECT name, qty FROM order_items WHERE order_id = ?', o.id),
+      items: o.kind === 'errand' ? [{ name: `📦 ${o.errand_item}`, qty: 1 }] : q.all('SELECT name, qty FROM order_items WHERE order_id = ?', o.id),
       courier: courier && { name: courier.name.split(' ')[0], vehicle: courier.vehicle_type, ...(live && courier.lat != null ? { lat: courier.lat, lng: courier.lng, at: courier.location_at } : {}) },
       events: q.all('SELECT to_status, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: e.to_status, at: e.created_at })),
       proofPhoto: o.status === 'DELIVERED' ? o.proof_photo || null : null,

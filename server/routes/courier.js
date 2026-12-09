@@ -28,7 +28,7 @@ function approved(user) {
 }
 const sharePct = () => Number(getSetting('courier_delivery_share_pct', 40));
 /** Courier's earning for an order: approved share of the delivery charge + tip (legacy orders: full fee + tip). */
-const payout = (o) => (o.payment_method === 'direct_store' ? (o.courier_share ?? Math.round((o.courier_fee * sharePct()) / 100)) + o.tip : o.courier_fee + o.tip);
+const payout = (o) => ((o.payment_method === 'direct_store' || o.kind === 'errand') ? (o.courier_share ?? Math.round((o.courier_fee * sharePct()) / 100)) + o.tip : o.courier_fee + o.tip);
 
 export function registerCourier(r) {
   r.get('/api/courier/me', guard, ({ user }) => {
@@ -81,8 +81,11 @@ export function registerCourier(r) {
     const o = q.get(`SELECT o.*, s.name AS store_name, s.address AS store_address, s.logo, s.lat AS store_lat, s.lng AS store_lng FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.id = ?`, f.order_id);
     return {
       id: f.id, orderId: o.id, code: o.code, expiresAt: f.expires_at, secondsLeft: Math.max(0, Math.round(q.get("SELECT (julianday(?) - julianday('now')) * 86400 AS s", f.expires_at).s)),
-      store_name: o.store_name, store_address: o.store_address, logo: o.logo, vertical: o.vertical, address_label: o.address_label, toStoreKm: f.distance_km, tripKm: o.distance_km,
-      payout: payout(o), deliveryFee: o.courier_fee, payment: 'العميل يدفع للمتجر مباشرة — لا تحصيل',
+      ...(o.kind === 'errand'
+        ? { store_name: `📦 مشوار: ${o.errand_item}`, store_address: `${o.pickup_label} — ${o.pickup_details}`, logo: '📦', errand: true }
+        : { store_name: o.store_name, store_address: o.store_address, logo: o.logo }),
+      vertical: o.vertical, address_label: o.address_label, toStoreKm: f.distance_km, tripKm: o.distance_km,
+      payout: payout(o), deliveryFee: o.courier_fee, payment: o.kind === 'errand' ? 'مدفوع مسبقاً لزول فود — لا تحصيل' : 'العميل يدفع للمتجر مباشرة — لا تحصيل',
     };
   };
   r.get('/api/courier/offers', guard, ({ user }) => {

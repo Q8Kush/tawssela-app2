@@ -255,14 +255,14 @@ export function integrity() {
     q.all('SELECT journal_id AS journal, SUM(amount) AS diff FROM ledger_lines GROUP BY journal_id HAVING SUM(amount) <> 0'),
     'قيد غير متوازن يعني خطأ في الدفاتر — أوقف التسويات وراجع القيد.');
   add('order_booked', 'كل طلب مسلَّم مقيَّد مرة واحدة بالضبط',
-    q.all(`SELECT o.id, o.code, (SELECT COUNT(*) FROM ledger_journals j WHERE j.ref_type = 'order' AND j.ref_id = o.id AND j.type IN ('order_delivered','order_delivered_direct')) AS journals
+    q.all(`SELECT o.id, o.code, (SELECT COUNT(*) FROM ledger_journals j WHERE j.ref_type = 'order' AND j.ref_id = o.id AND j.type IN ('order_delivered','order_delivered_direct','errand_delivered')) AS journals
       FROM orders o WHERE o.status = 'DELIVERED' AND journals <> 1`),
     'طلب بدون قيد أو بقيدين — يؤثر على كشف المتجر وأرباح المندوب.');
   add('no_ghost', 'لا توجد قيود لطلبات غير مسلَّمة',
-    q.all(`SELECT j.id AS journal, o.code, o.status FROM ledger_journals j JOIN orders o ON o.id = j.ref_id WHERE j.ref_type = 'order' AND j.type IN ('order_delivered','order_delivered_direct') AND o.status <> 'DELIVERED'`),
+    q.all(`SELECT j.id AS journal, o.code, o.status FROM ledger_journals j JOIN orders o ON o.id = j.ref_id WHERE j.ref_type = 'order' AND j.type IN ('order_delivered','order_delivered_direct','errand_delivered') AND o.status <> 'DELIVERED'`),
     'قيد لطلب لم يُسلَّم — يجب عكسه بتسوية مالية موثقة.');
   add('split', 'تقسيم رسوم التوصيل صحيح (المندوب + زول فود = الرسوم)',
-    q.all(`SELECT id, code, courier_fee, courier_share, platform_delivery_share FROM orders WHERE status = 'DELIVERED' AND payment_method = 'direct_store'
+    q.all(`SELECT id, code, courier_fee, courier_share, platform_delivery_share FROM orders WHERE status = 'DELIVERED' AND payment_method IN ('direct_store','platform_bank')
       AND (courier_share IS NULL OR platform_delivery_share IS NULL OR courier_share + platform_delivery_share <> courier_fee OR courier_share < 0 OR platform_delivery_share < 0)`),
     'نصيب المندوب ونصيب زول فود لا يساويان رسوم التوصيل.');
   add('order_amounts', 'مبالغ الطلبات سليمة (لا قيم سالبة، الإجمالي = البنود)',

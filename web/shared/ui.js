@@ -46,7 +46,7 @@ export const STATUS = {
 export const statusBadge = (s) => html`<span class="badge ${(STATUS[s] || ['', ''])[1]}">${(STATUS[s] || [s])[0]}</span>`;
 export const APPROVAL = { pending: ['قيد المراجعة', 'amber'], approved: ['معتمد', 'green'], rejected: ['مرفوض', 'red'], suspended: ['موقوف', 'dark'] };
 export const approvalBadge = (s) => html`<span class="badge ${(APPROVAL[s] || ['', ''])[1]}">${(APPROVAL[s] || [s])[0]}</span>`;
-export const PAYMENT_AR = { direct_store: 'تحويل بنكي للمتجر', cod: 'الدفع عند الاستلام (نظام قديم)', bankak: 'تحويل بنكك (نظام قديم)' };
+export const PAYMENT_AR = { platform_bank: 'تحويل لحساب زول فود', direct_store: 'تحويل بنكي للمتجر', cod: 'الدفع عند الاستلام (نظام قديم)', bankak: 'تحويل بنكك (نظام قديم)' };
 export const COURIER_STATUS_AR = { COURIER_OFFERED: 'تم إرسال العرض لمندوب', COURIER_ACCEPTED: 'المندوب قبل وفي الطريق للمتجر', RIDER_ASSIGNED: 'تم تعيين مندوب', ARRIVED_AT_STORE: 'المندوب وصل المتجر' };
 /** Human label for an order including the courier sub-status while it waits at the store. */
 export function orderStageAr(o) {

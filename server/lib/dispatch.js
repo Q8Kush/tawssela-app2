@@ -33,7 +33,7 @@ export function courierEligibility(courierId, cityId = null) {
 
 /** Couriers eligible for an order, nearest to the store first. */
 export function eligibleCouriers(order) {
-  const store = q.get('SELECT lat, lng FROM stores WHERE id = ?', order.store_id);
+  const store = order.kind === 'errand' ? { lat: order.pickup_lat, lng: order.pickup_lng } : q.get('SELECT lat, lng FROM stores WHERE id = ?', order.store_id);
   return q.all(`SELECT c.user_id, c.lat, c.lng, u.name FROM courier_profiles c JOIN users u ON u.id = c.user_id
     WHERE c.city_id = ? AND c.approval_status = 'approved' AND u.status = 'active' AND c.shift_id IS NOT NULL
       AND c.lat IS NOT NULL AND c.location_at IS NOT NULL AND (julianday('now') - julianday(c.location_at)) * 86400 <= ?

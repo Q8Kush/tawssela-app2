@@ -30,7 +30,7 @@ const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
-  ['المالية', [['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
+  ['المالية', [['errands', '📦', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
     ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
@@ -1333,6 +1333,44 @@ async function surgeCard(c, dis) {
   });
 }
 
+/** 📦 «وصّل لي»: match each trip's transfer with ZOL FOOD's account, then the nearest courier is asked. */
+async function pageErrands() {
+  const c = shell('errands', '📦 مشاوير وصّل لي');
+  const load = async () => {
+    const { errands, config: cfg } = await api.get('/api/admin/errands');
+    const pending = errands.filter((o) => o.status === 'PLACED' && o.payment_status === 'pending');
+    mount(c, html`
+      <div class="alert info small">العميل يحوّل رسوم المشوار لحساب زول فود ويرفق الإيصال. طابق رقم العملية والمبلغ مع كشف الحساب، ثم أكّد — والمشوار يروح لأقرب مندوب تلقائياً. نصيب المندوب (40%) يدخل في أرباحه اليومية.</div>
+      <form id="ecf" class="card row wrap" style="gap:1rem;align-items:end;margin:1rem 0">
+        <label class="check"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} ${can('content.manage') ? '' : 'disabled'}> الخدمة مفعّلة للعملاء</label>
+        <div class="field" style="margin:0"><label>أقل سعر للمشوار (ج.س)</label><input class="input" type="number" min="0" name="minFee" value="${cfg.minFee}" ${can('content.manage') ? '' : 'disabled'}></div>
+        ${can('content.manage') ? html`<button class="btn btn-outline" id="ecok">حفظ</button>` : ''}</form>
+      <h3 style="margin-bottom:.5rem">بانتظار تأكيد التحويل (<span class="num">${pending.length}</span>)</h3>
+      ${pending.length ? html`<div class="grid grid-2 stack-sm">${pending.map((o) => html`<div class="card">
+        <div class="row between"><b class="num">${o.code}</b><b class="orange">${money(o.total)}</b></div>
+        <div class="small" style="margin-top:.4rem">👤 ${o.customer_name} · <span class="num" dir="ltr">${o.customer_phone}</span> · ${o.city}</div>
+        <div class="small">📦 ${o.errand_item} <span class="muted">(${{ small: "صغير", medium: "متوسط", large: "كبير" }[o.errand_size] || o.errand_size})</span></div>
+        <div class="small">🅰️ ${o.pickup_label} — ${o.pickup_details}</div><div class="small">🅱️ ${o.address_label} — ${o.address_details}${o.recipient_name ? ` · المستلم ${o.recipient_name}` : ''}</div>
+        <div class="small" style="margin-top:.3rem">رقم العملية: <b class="num">${o.payment_ref}</b> · <span class="muted">${fmtDateTime(o.created_at)}</span></div>
+        <div class="row" style="gap:.4rem;margin-top:.6rem">${o.payment_receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-f="${o.payment_receipt}">🧾 الإيصال</button>` : ''}
+          ${can('finance.settle') ? html`<button class="btn btn-sm btn-primary" data-act="ok" data-id="${o.id}">✅ وصل التحويل</button><button class="btn btn-sm btn-danger" data-act="no" data-id="${o.id}">رفض</button>` : ''}</div></div>`)}</div>` : html`<div class="empty small">ما في مشاوير بانتظار التأكيد.</div>`}
+      <h3 style="margin:1.2rem 0 .5rem">آخر المشاوير</h3>
+      <div class="table-wrap"><table class="table"><thead><tr><th>الكود</th><th>العميل</th><th>من ← إلى</th><th>المبلغ</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+      ${errands.filter((o) => !pending.includes(o)).slice(0, 100).map((o) => html`<tr><td class="num">${o.code}</td><td>${o.customer_name}</td><td class="small">${o.pickup_label} ← ${o.address_label}</td><td class="num">${money(o.total)}</td><td>${statusBadge(o.status)}</td><td class="small">${fmtDateTime(o.created_at)}</td></tr>`)}</tbody></table></div>`);
+    bind(c, {
+      rcpt: (el) => viewFile(el.dataset.f, '', 'إيصال التحويل'),
+      ok: (el) => busy(el, async () => { await api.post(`/api/admin/errands/${el.dataset.id}/decide`, { action: 'confirm' }); toast('تم التأكيد — بنبحث عن مندوب', 'success'); load(); }),
+      no: async (el) => {
+        const reason = await confirmDialog({ title: 'رفض التحويل', message: 'المشوار بيتلغى وبيتبلّغ العميل بالسبب.', confirmText: 'رفض', danger: true, input: { placeholder: 'السبب — مثلاً: المبلغ ما وصل الحساب' } });
+        if (reason === false) return;
+        busy(el, async () => { await api.post(`/api/admin/errands/${el.dataset.id}/decide`, { action: 'reject', reason: typeof reason === 'string' ? reason : undefined }); toast('تم الرفض', 'info'); load(); });
+      },
+    });
+    $('#ecf').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; busy($('#ecok'), async () => { await api.put('/api/admin/errands/config', { enabled: f.enabled.checked, minFee: Number(f.minFee.value) || 0 }); toast('تم الحفظ', 'success'); }); });
+  };
+  await load();
+}
+
 async function pageSettings() {
   const c = shell('settings', 'إعدادات المنصة');
   if (!can('content.view')) return denied(c);
@@ -1820,6 +1858,7 @@ const router = createRouter([
   ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
+  ['/errands', authed(pageErrands)],
   ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
   ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
   ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],

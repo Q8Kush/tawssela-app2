@@ -15,7 +15,7 @@ import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
 // Journals that may exist at most once per reference (also enforced by a unique index — see db.js).
-export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'reg_fee', 'ad_campaign', 'store_fine'];
+export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'errand_delivered', 'reg_fee', 'ad_campaign', 'store_fine'];
 
 /** City dimension of a journal, so every report can be scoped to a supervisor's cities. */
 function cityOf(j) {

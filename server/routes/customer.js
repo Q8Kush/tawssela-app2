@@ -5,6 +5,7 @@ import { v, parse, phone } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { limit } from '../lib/security.js';
+import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
 const guard = requireRole('customer');
@@ -74,6 +75,36 @@ export function registerCustomer(r) {
     const f = saveDataUrl(b.dataUrl, { visibility: 'private', field: 'prescription' });
     audit(user, 'rx.uploaded', 'file', null, { file: f.fileName });
     return { fileName: f.fileName };
+  });
+
+  // «وصّل لي»: a trip between two of the customer's saved places, paid to ZOL FOOD's account.
+  const errandShape = {
+    pickupAddressId: v.int({ min: 1 }), addressId: v.int({ min: 1 }), size: v.oneOf(Object.keys(SIZES)), item: v.str({ min: 2, max: 120 }),
+    pickupName: v.str({ min: 2, max: 60, optional: true }), notes: v.str({ max: 300, optional: true }),
+    recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone, note: v.str({ max: 200, optional: true }) }, { optional: true }),
+  };
+  errandShape.pickupPhone = (val, f) => (val === undefined || val === null || val === '' ? undefined : phone(val, f));
+  const places = (user, b) => {
+    const pickup = ownAddress(user, b.pickupAddressId), dropoff = ownAddress(user, b.addressId);
+    if (pickup.city_id !== dropoff.city_id) throw bad('مكان الاستلام والتسليم لازم يكونوا في نفس المدينة');
+    return { pickup, dropoff };
+  };
+  r.get('/api/customer/errands/config', guard, () => ({ ...errandConfig(), sizes: Object.entries(SIZES).map(([k, x]) => ({ key: k, ar: x.ar })) }));
+  r.post('/api/customer/errands/quote', guard, ({ user, body }) => {
+    const b = parse({ ...errandShape, item: v.str({ max: 120, optional: true }) }, body);
+    const { pickup, dropoff } = places(user, b);
+    return { quote: errandQuote({ pickup, dropoff, size: b.size, cityId: dropoff.city_id }) };
+  });
+  r.post('/api/customer/errands', guard, ({ user, body }) => {
+    limit(`errand:${user.id}`, 10, 3600e3, 'مشاوير كثيرة خلال ساعة، حاول لاحقاً');
+    const b = parse({ ...errandShape, paymentRef: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني');
+    if (q.get("SELECT 1 FROM orders WHERE payment_ref = ? AND payment_method = 'platform_bank' AND payment_status <> 'rejected'", b.paymentRef.trim())) throw conflict('رقم العملية مستخدم في مشوار سابق');
+    const { pickup, dropoff } = places(user, b);
+    const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
+    const o = placeErrand({ user, b: { ...b, paymentRef: b.paymentRef.trim(), pickupName: b.pickupName || user.name, pickupPhone: b.pickupPhone || user.phone }, pickup, dropoff, receipt: receipt.fileName });
+    audit(user, 'errand.placed', 'order', o.id, { code: o.code, fee: o.total });
+    return { order: orderDetail(o.id) };
   });
 
   r.post('/api/customer/orders', guard, ({ user, body }) => {

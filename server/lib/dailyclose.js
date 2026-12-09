@@ -45,7 +45,7 @@ export function runDailyClose({ start, end, label }, by = null) {
   if (!claimed.changes && getSetting(key, null) !== 'running') return null; // already closed
   const summary = { day: label, start, end, stores: 0, storesDue: 0, couriers: 0, couriersDue: 0, errors: [] };
   try {
-    const stores = q.all(`SELECT DISTINCT s.id FROM stores s WHERE EXISTS (SELECT 1 FROM orders o WHERE o.store_id = s.id AND o.status = 'DELIVERED' AND o.statement_id IS NULL AND julianday(o.delivered_at) < julianday(?))
+    const stores = q.all(`SELECT DISTINCT s.id FROM stores s WHERE EXISTS (SELECT 1 FROM orders o WHERE o.store_id = s.id AND o.kind <> 'errand' AND o.status = 'DELIVERED' AND o.statement_id IS NULL AND julianday(o.delivered_at) < julianday(?))
       OR EXISTS (SELECT 1 FROM adjustments a WHERE a.party_type = 'store' AND a.party_id = s.id AND a.statement_id IS NULL AND julianday(a.created_at) < julianday(?))`, end, end);
     for (const { id } of stores) {
       try {

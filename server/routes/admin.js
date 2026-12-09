@@ -27,6 +27,7 @@ import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
 import * as ads from '../lib/ads.js';
 import { statsReport } from '../lib/stats.js';
 import { usage as waUsage } from '../lib/wabilling.js';
+import { decideErrand, errandConfig } from '../lib/errands.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
 const staff = requireRole('staff', 'super_admin');
@@ -91,6 +92,7 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'city_id');
     return {
       merchants: q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
+      errands: q.get(`SELECT COUNT(*) AS n FROM orders WHERE kind = 'errand' AND status = 'PLACED' AND payment_status = 'pending' AND ${cs.sql}`, ...cs.params).n,
       regFees: q.get(`SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status='submitted' AND ${cs.sql}`, ...cs.params).n,
       ads: q.get(`SELECT COUNT(*) AS n FROM ad_campaigns WHERE status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
@@ -137,7 +139,7 @@ export function registerAdmin(r) {
   // ---------- Merchants ----------
   r.get('/api/admin/merchants', P('merchants.view'), ({ user, query }) => {
     const cs = citySql(user, 's.city_id');
-    const where = [cs.sql], params = [...cs.params];
+    const where = [cs.sql, 's.is_system = 0'], params = [...cs.params];
     if (query.status) { where.push('s.approval_status = ?'); params.push(query.status); }
     if (query.vertical) { where.push('s.vertical = ?'); params.push(query.vertical); }
     if (query.fee) { where.push('s.reg_fee_status = ?'); params.push(String(query.fee)); }
@@ -203,6 +205,27 @@ export function registerAdmin(r) {
     const d = disc.reinstateStore(s.id, user);
     audit(user, 'store.reinstated', 'store', s.id, {});
     return { discipline: d };
+  });
+  // «وصّل لي»: trips waiting for finance to match the customer's transfer with ZOL FOOD's account.
+  r.get('/api/admin/errands', P('finance.view'), ({ user }) => {
+    const cs = citySql(user, 'o.city_id');
+    const rows = q.all(`SELECT o.*, u.name AS customer_name, u.phone AS customer_phone, c.name_ar AS city FROM orders o JOIN users u ON u.id = o.customer_id JOIN cities c ON c.id = o.city_id
+      WHERE o.kind = 'errand' AND ${cs.sql} ORDER BY (o.status = 'PLACED' AND o.payment_status = 'pending') DESC, o.id DESC LIMIT 200`, ...cs.params);
+    return { errands: rows, config: errandConfig() };
+  });
+  r.post('/api/admin/errands/:id/decide', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ action: v.oneOf(['confirm', 'reject']), reason: v.str({ max: 200, optional: true }) }, body);
+    const o0 = q.get('SELECT * FROM orders WHERE id = ?', Number(params.id));
+    if (o0) assertCity(user, o0.city_id);
+    const o = decideErrand(o0, user, b.action === 'confirm', b.reason || '');
+    audit(user, `errand.${b.action}`, 'order', o.id, { code: o.code, fee: o.total, ref: o.payment_ref, reason: b.reason || null });
+    return { order: o };
+  });
+  r.put('/api/admin/errands/config', P('content.manage'), ({ user, body }) => {
+    const b = parse({ enabled: v.bool(), minFee: v.int({ min: 0, max: 10_000_000 }) }, body);
+    setSetting('errands_enabled', b.enabled); setSetting('errands_min_fee', b.minFee);
+    audit(user, 'errand.config', 'settings', null, b);
+    return { config: errandConfig() };
   });
   // Registration fee decision for a store: confirm the transfer arrived in Tawseela's account, reject the receipt, or waive.
   r.post('/api/admin/merchants/:id/reg-fee', P('merchants.approve'), ({ user, params, body }) => {

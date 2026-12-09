@@ -12,7 +12,7 @@ export const STATEMENT_STATUS_AR = {
   settled: 'مسدّد', disputed: 'معترض عليه', cancelled: 'ملغي / معدّل',
 };
 const STORE_ACCOUNTS = "('STORE_RECEIVABLE','MERCHANT_PAYABLE')";
-const ORDER_JOURNALS = "('order_delivered','order_delivered_direct')";
+const ORDER_JOURNALS = "('order_delivered','order_delivered_direct','errand_delivered')";
 
 /** Weekly period (Saturday 00:00 → next Saturday 00:00, platform local time) containing `date`, as UTC ISO strings. */
 export function weekBounds(date = new Date(), offsetWeeks = 0) {
@@ -50,7 +50,7 @@ export function generateStoreStatement(storeId, { periodStart, periodEnd, by = n
     if (q.get("SELECT 1 FROM statements WHERE party_type = 'store' AND party_id = ? AND period_start = ? AND status != 'cancelled'", storeId, periodStart)) {
       throw conflict('يوجد كشف لهذه الفترة مسبقاً');
     }
-    const orders = q.all(`SELECT * FROM orders WHERE store_id = ? AND status = 'DELIVERED' AND statement_id IS NULL AND julianday(delivered_at) < julianday(?)`, storeId, periodEnd);
+    const orders = q.all(`SELECT * FROM orders WHERE store_id = ? AND kind <> 'errand' AND status = 'DELIVERED' AND statement_id IS NULL AND julianday(delivered_at) < julianday(?)`, storeId, periodEnd);
     const adjustments = q.all("SELECT * FROM adjustments WHERE party_type = 'store' AND party_id = ? AND statement_id IS NULL AND julianday(created_at) < julianday(?)", storeId, periodEnd);
     if (!orders.length && !adjustments.length) return null;
     const orderJournals = orders.length ? q.all(`SELECT id FROM ledger_journals WHERE ref_type = 'order' AND type IN ${ORDER_JOURNALS} AND ref_id IN (${orders.map(() => '?').join(',')})`, ...orders.map((o) => o.id)).map((j) => j.id) : [];
@@ -81,7 +81,7 @@ export function generateStoreStatement(storeId, { periodStart, periodEnd, by = n
 /** Generate statements for every store with activity in the given week (default: the last completed week). */
 export function generateWeeklyStoreStatements({ periodStart, periodEnd, by = null } = {}) {
   if (!periodStart) ({ start: periodStart, end: periodEnd } = weekBounds(new Date(), -1));
-  const stores = q.all(`SELECT DISTINCT s.id FROM stores s WHERE EXISTS (SELECT 1 FROM orders o WHERE o.store_id = s.id AND o.status = 'DELIVERED' AND o.statement_id IS NULL AND julianday(o.delivered_at) < julianday(?))
+  const stores = q.all(`SELECT DISTINCT s.id FROM stores s WHERE EXISTS (SELECT 1 FROM orders o WHERE o.store_id = s.id AND o.kind <> 'errand' AND o.status = 'DELIVERED' AND o.statement_id IS NULL AND julianday(o.delivered_at) < julianday(?))
     OR EXISTS (SELECT 1 FROM adjustments a WHERE a.party_type = 'store' AND a.party_id = s.id AND a.statement_id IS NULL)`, periodEnd);
   const made = [];
   for (const s of stores) {

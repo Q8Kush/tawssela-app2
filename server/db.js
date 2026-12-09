@@ -1096,6 +1096,11 @@ const MIGRATIONS = [
   // Busy-time delivery pricing applied to the order (percent added to the delivery fee) and why.
   ['orders', 'surge_pct', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'surge_reason', 'TEXT'],
+  // «وصّل لي» trips (kind = 'errand'): pickup point and what is carried; they hang on a hidden per-city system store.
+  ['orders', 'kind', "TEXT NOT NULL DEFAULT 'store'"],
+  ['orders', 'pickup_label', 'TEXT'], ['orders', 'pickup_details', 'TEXT'], ['orders', 'pickup_lat', 'REAL'], ['orders', 'pickup_lng', 'REAL'],
+  ['orders', 'pickup_name', 'TEXT'], ['orders', 'pickup_phone', 'TEXT'], ['orders', 'errand_item', 'TEXT'], ['orders', 'errand_size', 'TEXT'],
+  ['stores', 'is_system', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
