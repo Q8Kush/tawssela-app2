@@ -2,6 +2,7 @@
 import { supportPhone } from './public.js';
 import { managerWaiting } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
+import { surgeConfig, surgeNow } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
 import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions } from '../lib/auth.js';
@@ -637,6 +638,29 @@ export function registerAdmin(r) {
     else q.run('DELETE FROM promo_codes WHERE id = ?', id);
     audit(user, 'promo.deleted', 'promo', id, { code: p.code });
     return { ok: true };
+  });
+
+  // Busy-time delivery pricing: late night, lunch/dinner peaks, and a manual surge per city (rain, holidays…).
+  r.get('/api/admin/surge', P('content.view'), () => ({
+    config: surgeConfig(), cities: q.all('SELECT id, name_ar AS name FROM cities WHERE active = 1 ORDER BY id').map((c) => ({ ...c, now: surgeNow(c.id) })),
+  }));
+  r.put('/api/admin/surge', P('content.manage'), requireFreshAuth, ({ user, body }) => {
+    const hhmm = v.str({ pattern: /^([01]\d|2[0-3]):[0-5]\d$/ });
+    const rule = { on: v.bool(), from: hhmm, to: hhmm, pct: v.int({ min: 0, max: 100 }) };
+    const b = parse({
+      night: v.obj(rule),
+      peaks: v.arr(v.obj({ ...rule, label: v.str({ min: 2, max: 30 }) }), { min: 2, max: 2 }),
+      manual: v.arr(v.obj({ cityId: v.int({ min: 1 }), pct: v.int({ min: 0, max: 100 }), hours: v.int({ min: 1, max: 72 }), reason: v.str({ max: 40, optional: true }) }), { max: 50, optional: true }),
+    }, body);
+    const manual = {};
+    for (const m of b.manual || []) if (m.pct > 0) manual[String(m.cityId)] = { pct: m.pct, until: new Date(Date.now() + m.hours * 3600e3).toISOString(), reason: m.reason || 'طلب عالي حالياً' };
+    // Manual surges not sent again stay until they expire unless switched off with pct 0.
+    const cur = surgeConfig().manual;
+    for (const m of b.manual || []) if (m.pct === 0) delete cur[String(m.cityId)];
+    const cfg = { night: b.night, peaks: b.peaks, manual: { ...cur, ...manual } };
+    setSetting('surge_config', cfg);
+    audit(user, 'surge.updated', 'settings', null, cfg);
+    return { config: surgeConfig() };
   });
 
   r.get('/api/admin/settings', P('content.view'), () => ({

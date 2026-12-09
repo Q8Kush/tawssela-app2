@@ -1093,6 +1093,9 @@ const MIGRATIONS = [
   ['orders', 'abroad_fee', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'track_token', 'TEXT'],
   ['orders', 'proof_photo', 'TEXT'],
+  // Busy-time delivery pricing applied to the order (percent added to the delivery fee) and why.
+  ['orders', 'surge_pct', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'surge_reason', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

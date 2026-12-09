@@ -1,7 +1,7 @@
 // Public catalog & discovery endpoints (no auth required).
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
-import { roadKm, deliveryFee, etaMinutes, storeAvailability } from '../lib/geo.js';
+import { roadKm, deliveryFee, etaMinutes, storeAvailability, surgeNow } from '../lib/geo.js';
 import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
 import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { recordVisit } from '../lib/stats.js';
@@ -119,6 +119,7 @@ export function registerPublic(r) {
       city: { id: city.id, name_ar: city.name_ar, active: !!city.active },
       banners,
       midBanners,
+      surge: surgeNow(city.id),
       featuredDishes,
       sections: city.active ? [
         { key: 'featured', title: 'مميز في زول فود ⭐', sponsored: true, stores: featuredRow },

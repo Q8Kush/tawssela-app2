@@ -40,7 +40,7 @@ function ownOrder(user, id) {
 const publicQuote = (qt) => ({
   lines: qt.lines, subtotal: qt.subtotal, deliveryFee: qt.deliveryFee, serviceFee: qt.serviceFee, tip: qt.tip, discount: qt.discount,
   promoCode: qt.promoCode, promoError: qt.promoError, total: qt.total, distanceKm: qt.distanceKm, etaMinutes: qt.etaMinutes,
-  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery, abroad: qt.abroad, abroadFee: qt.abroadFee, fx: qt.fx,
+  requiresRx: qt.requiresRx, busy: qt.busy, minOrder: qt.minOrder, freeDelivery: !!qt.store.free_delivery, abroad: qt.abroad, abroadFee: qt.abroadFee, fx: qt.fx, surge: qt.surge,
 });
 
 export function registerCustomer(r) {

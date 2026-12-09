@@ -191,6 +191,7 @@ async function pageHome() {
   const midSlider = slider('slides2', mid, d.adSpaces?.bannerMid, 'بانر في وسط الصفحة الرئيسية — يشوفه كل عميل وهو يتصفّح', 'mid');
   mount(view, html`
     ${slider('slides', d.banners, d.adSpaces?.banner, 'اعرض متجرك لكل عملاء المدينة في أعلى الواجهة الرئيسية')}
+    ${d.surge ? html`<div class="alert warn small" style="margin-top:.8rem">⚡ ${d.surge.reason} — رسوم التوصيل أعلى بـ <span class="num">${d.surge.pct}%</span> حالياً</div>` : ''}
     ${!d.city.active ? html`<div class="alert warn" style="margin-top:1rem">⏳ خدمة التوصيل غير متاحة حالياً في ${d.city.name_ar}. قريباً جداً! يمكنك اختيار مدينة أخرى.</div>` : ''}
     <div class="verticals">
       <a class="vtile" href="#/v/restaurant"><span class="e">🍽️</span><div><h3>المطاعم</h3><span class="tiny"><span class="num">${d.counts.restaurant}</span> مطعم</span></div></a>
@@ -548,6 +549,7 @@ async function pageCheckout() {
       ${q.lines.map((l) => html`<div class="sum-row small"><span><span class="num">${l.qty}</span>× ${l.name}${l.modifiers.length ? html` <span class="muted">(${l.modifiers.map((m) => m.name).join('، ')})</span>` : ''}</span><span>${money(l.lineTotal)}</span></div>`)}
       <hr><div class="sum-row"><span>المجموع الفرعي</span><span>${money(q.subtotal)}</span></div>
       <div class="sum-row"><span>رسوم التوصيل <span class="tiny muted">(<span class="num">${q.distanceKm}</span> كم)</span></span><span>${q.deliveryFee ? money(q.deliveryFee) : html`<b class="green">مجاني</b>`}</span></div>
+      ${q.surge && q.deliveryFee ? html`<div class="tiny" style="margin:-.2rem 0 .3rem;color:var(--amber)">⚡ تشمل زيادة <span class="num">${q.surge.pct}%</span> — ${q.surge.reason}</div>` : ''}
       ${q.serviceFee - (q.abroadFee || 0) ? html`<div class="sum-row"><span>رسوم الخدمة</span><span>${money(q.serviceFee - (q.abroadFee || 0))}</span></div>` : ''}
       ${q.abroadFee ? html`<div class="sum-row"><span>🎁 رسوم خدمة طلبات المغتربين</span><span>${money(q.abroadFee)}</span></div>` : ''}
       ${q.tip ? html`<div class="sum-row"><span>إكرامية المندوب</span><span>${money(q.tip)}</span></div>` : ''}

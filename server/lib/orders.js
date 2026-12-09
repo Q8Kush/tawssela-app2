@@ -3,7 +3,7 @@ import { attributeOrder } from './ads.js';
 import crypto from 'node:crypto';
 import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound, forbidden } from './http.js';
-import { roadKm, deliveryFee, storeAvailability, etaMinutes } from './geo.js';
+import { roadKm, deliveryFee, storeAvailability, etaMinutes, surgeNow } from './geo.js';
 import { publishOrder, notify } from './events.js';
 import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
 import { dispatchOrder, withdrawOffers } from './dispatch.js';
@@ -110,6 +110,7 @@ export function quote(input) {
   const distanceKm = roadKm(store, input.address);
   const maxKm = getSetting('max_delivery_km', 25);
   if (distanceKm > maxKm) throw bad(`العنوان خارج نطاق التوصيل (${distanceKm} كم، الحد ${maxKm} كم)`);
+  const surge = surgeNow(city.id);
   const courierFee = deliveryFee(city, distanceKm);
   const fee = store.free_delivery ? 0 : courierFee;
   const sender = input.userId ? q.get('SELECT phone FROM users WHERE id = ?', input.userId) : null;
@@ -133,7 +134,7 @@ export function quote(input) {
   const total = subtotal + fee + serviceFee + tip - discount;
   return {
     store, city, lines, requiresRx, subtotal, deliveryFee: fee, courierFee, serviceFee, tip, discount, promoCode, promoError,
-    abroad, abroadFee: abroadServiceFee, fx: sender ? abroadCurrency(sender.phone, total) : null, commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
+    surge, abroad, abroadFee: abroadServiceFee, fx: sender ? abroadCurrency(sender.phone, total) : null, commissionPct, commission, total, distanceKm, etaMinutes: etaMinutes(store.prep_minutes, distanceKm), busy: !!avail.busy, minOrder,
   };
 }
 
@@ -171,6 +172,7 @@ export function placeOrder({ user, input, address, rxFile }) {
     input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
     const orderId = Number(r.lastInsertRowid);
     const rc = input.recipient;
+    if (qt.surge) q.run('UPDATE orders SET surge_pct = ?, surge_reason = ? WHERE id = ?', qt.surge.pct, qt.surge.reason, orderId);
     q.run('UPDATE orders SET track_token = ?, recipient_name = ?, recipient_phone = ?, gift_note = ?, abroad = ?, abroad_fee = ? WHERE id = ?',
       crypto.randomBytes(12).toString('base64url'), rc?.name || null, rc?.phone || null, rc?.note || null, qt.abroad ? 1 : 0, qt.abroadFee, orderId);
     // Keep the account the customer was shown, even if the store changes its bank details later.

@@ -1296,6 +1296,43 @@ async function pageAds({ query }) {
 }
 
 // ---------------- Settings ----------------
+/** ⚡ Busy-time delivery pricing: night, lunch/dinner peaks, and a temporary surge per city. */
+async function surgeCard(c, dis) {
+  const box = document.createElement('div');
+  c.appendChild(box);
+  const { config: g, cities } = await api.get('/api/admin/surge');
+  const row = (k, r, label) => html`<label class="check" style="margin-top:.4rem"><input type="checkbox" name="${k}_on" ${r.on ? 'checked' : ''} ${dis}> <b>${label}</b></label>
+    <div class="grid grid-3" style="align-items:end;margin-bottom:.4rem">
+    <div class="field"><label>من</label><input class="input num" type="time" name="${k}_from" value="${r.from}" ${dis}></div>
+    <div class="field"><label>إلى</label><input class="input num" type="time" name="${k}_to" value="${r.to}" ${dis}></div>
+    <div class="field"><label>زيادة التوصيل %</label><input class="input" type="number" min="0" max="100" name="${k}_pct" value="${r.pct}" ${dis}></div></div>`;
+  mount(box, html`<form id="surgef" class="card" style="max-width:640px;margin-top:1rem">
+    <h3>⚡ رسوم الذروة والليل</h3>
+    <p class="hint" style="margin:.3rem 0 .8rem">زيادة مؤقتة على رسوم التوصيل في أوقات الضغط. الزيادة تدخل في رسوم التوصيل، فالمندوب ياخد 40% منها وزول فود 60%. العميل يشوف السبب قبل ما يطلب. لو انطبقت أكثر من قاعدة تُحسب الأعلى فقط.</p>
+    ${row('night', g.night, '🌙 الليل')}
+    ${g.peaks.map((p, i) => row(`peak${i}`, p, i === 0 ? '🍽️ الغداء' : '🌆 العشاء'))}
+    <hr><h4 style="margin-bottom:.4rem">🌧️ زيادة طارئة لمدينة (مطر، عيد، نقص مناديب)</h4>
+    <div class="table-wrap"><table class="table"><thead><tr><th>المدينة</th><th>الآن</th><th>الزيادة %</th><th>لمدة (ساعة)</th><th>السبب</th></tr></thead><tbody>
+    ${cities.map((ct) => { const m = g.manual[String(ct.id)]; const live = m && Date.parse(m.until) > Date.now(); return html`<tr><td>${ct.name}</td>
+      <td class="small">${ct.now ? html`<span class="badge amber">+${ct.now.pct}% · ${ct.now.reason}</span>` : html`<span class="muted">عادي</span>`}</td>
+      <td><input class="input" style="width:80px" type="number" min="0" max="100" data-mc="${ct.id}" value="${live ? m.pct : 0}" ${dis}></td>
+      <td><input class="input" style="width:80px" type="number" min="1" max="72" data-mh="${ct.id}" value="3" ${dis}></td>
+      <td><input class="input" maxlength="40" data-mr="${ct.id}" value="${live ? m.reason : ''}" placeholder="مثلاً: مطر" ${dis}>${live ? html`<div class="tiny muted">ينتهي ${fmtDateTime(m.until)}</div>` : ''}</td></tr>`; })}</tbody></table></div>
+    ${dis ? '' : html`<button class="btn btn-primary" style="margin-top:.6rem" id="surgeok">حفظ رسوم الذروة</button>`}</form>`);
+  $('#surgef').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = $('#surgef'), val = (n) => f.querySelector(`[name="${n}"]`);
+    const rule = (k) => ({ on: val(`${k}_on`).checked, from: val(`${k}_from`).value, to: val(`${k}_to`).value, pct: Number(val(`${k}_pct`).value) || 0 });
+    busy($('#surgeok'), async () => {
+      await api.put('/api/admin/surge', {
+        night: rule('night'), peaks: g.peaks.map((p, i) => ({ ...rule(`peak${i}`), label: p.label })),
+        manual: cities.map((ct) => ({ cityId: ct.id, pct: Number(f.querySelector(`[data-mc="${ct.id}"]`).value) || 0, hours: Number(f.querySelector(`[data-mh="${ct.id}"]`).value) || 3, reason: f.querySelector(`[data-mr="${ct.id}"]`).value.trim() || undefined })),
+      });
+      toast('تم حفظ رسوم الذروة', 'success');
+    });
+  });
+}
+
 async function pageSettings() {
   const c = shell('settings', 'إعدادات المنصة');
   if (!can('content.view')) return denied(c);
@@ -1315,6 +1352,7 @@ async function pageSettings() {
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
+  surgeCard(c, dis);
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
 

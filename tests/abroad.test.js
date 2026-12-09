@@ -92,3 +92,23 @@ test('public tracking link: status and items without prices or phone numbers; ha
   assert.equal(t.proofPhoto, d.proof_photo);
   assert.equal((await fetch(base + d.proof_photo)).status, 200);
 });
+
+test('busy-time pricing: the highest rule raises the delivery fee, is shown to the customer and kept on the order', async () => {
+  const body = { storeId: burger.id, addressId: localAddr, items: [item()], paymentMethod: 'direct_store' };
+  const base0 = (await ok(api('POST', '/api/customer/quote', { token: local, body }))).quote;
+  assert.equal(base0.surge, null);
+  const admin = (await H.provisionOwner(api)).token;
+  const all = { on: true, from: '00:00', to: '00:00' }; // equal times = all day (keeps the test independent of the clock)
+  await ok(api('PUT', '/api/admin/surge', { token: admin, body: { night: { ...all, pct: 20 }, peaks: [{ ...all, on: false, pct: 15, label: 'وقت الغداء' }, { ...all, on: false, pct: 15, label: 'وقت العشاء' }], manual: [{ cityId: burger.city_id, pct: 50, hours: 2, reason: 'مطر' }] } }));
+  assert.equal((await ok(api('GET', '/api/admin/surge', { token: admin }))).cities.find((c) => c.id === burger.city_id).now.pct, 50);
+  const qt = (await ok(api('POST', '/api/customer/quote', { token: local, body }))).quote;
+  assert.deepEqual(qt.surge, { pct: 50, reason: 'مطر' }, 'highest rule wins');
+  assert.ok(qt.deliveryFee >= base0.deliveryFee * 1.5 - 50 && qt.deliveryFee <= base0.deliveryFee * 1.5 + 50);
+  const home = await ok(api('GET', `/api/home?cityId=${burger.city_id}`));
+  assert.equal(home.surge.pct, 50);
+  const o = (await ok(api('POST', '/api/customer/orders', { token: local, body: { ...body, paymentRef: `TRX${++ref}`, receiptDataUrl: PNG } }))).order;
+  assert.equal(o.surge_pct, 50);
+  assert.equal(o.courier_fee, qt.deliveryFee, 'the extra is part of the delivery fee (courier 40% / platform 60%)');
+  await ok(api('PUT', '/api/admin/surge', { token: admin, body: { night: { ...all, on: false, pct: 20 }, peaks: [{ ...all, on: false, pct: 15, label: 'وقت الغداء' }, { ...all, on: false, pct: 15, label: 'وقت العشاء' }], manual: [{ cityId: burger.city_id, pct: 0, hours: 1 }] } }));
+  assert.equal((await ok(api('POST', '/api/customer/quote', { token: local, body }))).quote.surge, null);
+});
