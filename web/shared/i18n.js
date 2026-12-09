@@ -38,7 +38,7 @@ export function tr(text) {
   if (!dict || !text) return text;
   if (!AR.test(text)) return FLIP(text);
   const lead = text.match(/^\s*/)[0], trail = text.match(/\s*$/)[0];
-  text = text.replace(/ج\.س/g, 'SDG').replace(/[\u064B-\u065F\u0670]/g, '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
+  text = text.replace(/ج\.س/g, 'SDG').replace(/ر\.س/g, 'SAR').replace(/د\.إ/g, 'AED').replace(/ر\.ق/g, 'QAR').replace(/د\.ك/g, 'KWD').replace(/ر\.ع/g, 'OMR').replace(/د\.ب/g, 'BHD').replace(/[\u064B-\u065F\u0670]/g, '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
   const whole = norm(text);
   let s = dict.has(whole) ? dict.get(whole) : text.trim().replace(RUN, (r) => translateRun(r));
   for (const [re, to] of PUNCT) s = s.replace(re, to);
