@@ -4,6 +4,7 @@ import { notFound, bad } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, requirePerm, audit } from '../lib/auth.js';
 import { casesForThread, managerAction } from '../lib/disputes.js';
+import { blockedContact } from '../lib/fraud.js';
 import { sendFromUser, myThread, rateThread, unreadFor, listThreads, chatCounts, staffThread, staffReply, staffAction } from '../lib/appchat.js';
 
 const member = requireRole('customer', 'merchant', 'courier');
@@ -26,6 +27,7 @@ export function registerChat(r) {
       return { thread: myThread(user) };
     }
     if (!b.text?.trim() && !b.choice) throw bad('اكتب رسالتك');
+    blockedContact(user.id, 'محادثة الدعم'); // a blocked account reaching out: the management is alerted
     sendFromUser(user, { text: b.text || '', choice: b.choice || '', orderId: b.orderId || null });
     return { thread: myThread(user) };
   });
@@ -38,7 +40,8 @@ export function registerChat(r) {
   r.get('/api/admin/chats/:id', staffPerm, ({ params }) => {
     const t = staffThread(Number(params.id));
     if (!t) throw notFound('المحادثة غير موجودة');
-    return { thread: t, cases: casesForThread(t.id) };
+    const f = q.get(`SELECT u.fraud_blocked_at, u.fraud_block_reason, (SELECT COUNT(*) FROM fraud_events e WHERE e.user_id = u.id) AS strikes FROM users u WHERE u.id = ?`, t.user.id);
+    return { thread: t, cases: casesForThread(t.id), fraud: f && (f.fraud_blocked_at || f.strikes) ? { blockedAt: f.fraud_blocked_at, reason: f.fraud_block_reason, strikes: f.strikes } : null };
   });
   r.post('/api/admin/disputes/:id/action', requirePerm('orders.intervene'), ({ user, params, body }) => {
     const b = parse({ action: v.oneOf(['customer_right', 'store_right', 'joint', 'unjoint', 'close', 'reopen']) }, body);

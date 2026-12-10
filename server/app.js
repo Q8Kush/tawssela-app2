@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ROOT, config } from './config.js';
 import { Router, HttpError, readJson, sendJson, serveStatic } from './lib/http.js';
 import { loadUser } from './lib/auth.js';
+import { gate as fraudGate, strike, noteRefusal } from './lib/fraud.js';
 import { clientIp, userAgent, hit } from './lib/security.js';
 import { registerOwner } from './routes/owner.js';
 import { registerOtp } from './routes/otp.js';
@@ -51,6 +52,7 @@ export function createServer({ quiet = false } = {}) {
   return http.createServer(async (req, res) => {
     const started = Date.now();
     const url = new URL(req.url, 'http://localhost');
+    let reqUser = null;
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -86,11 +88,13 @@ export function createServer({ quiet = false } = {}) {
         const m = router.match(req.method, url.pathname);
         if (!m) throw new HttpError(404, 'المسار غير موجود');
         const auth = req.headers.authorization || '';
+        reqUser = auth.startsWith('Bearer ') ? loadUser(auth.slice(7)) : null;
+        fraudGate(reqUser, req.method, url.pathname); // a blocked account can only read and talk to the management
         const ctx = {
           req, res, params: m.params,
           query: Object.fromEntries(url.searchParams), ip, ua: userAgent(req),
           body: ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readJson(req, 12 * 1024 * 1024) : {},
-          user: auth.startsWith('Bearer ') ? loadUser(auth.slice(7)) : null,
+          user: reqUser,
         };
         let result;
         for (const h of m.handlers) result = await h(ctx);
@@ -108,6 +112,10 @@ export function createServer({ quiet = false } = {}) {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
+      try {
+        if (e?.strike) strike(e.strike.user, e.strike.kind, e.strike.detail); // after any rollback, so it is kept
+        noteRefusal(reqUser, status, url.pathname);
+      } catch (x) { console.error('[fraud]', x.message); }
       if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'حدث خطأ غير متوقع في الخادم' : e.message, errorEn: status === 500 ? 'Unexpected server error' : (e.en ?? (status === 400 ? 'Please check the entered data.' : status === 403 ? 'You do not have permission for this action.' : status === 401 ? 'Please sign in.' : undefined)), details: e.details });
     } finally {
       if (!quiet && url.pathname.startsWith('/api/') && url.pathname !== '/api/events') {

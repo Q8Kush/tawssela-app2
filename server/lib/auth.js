@@ -102,7 +102,7 @@ export function loadUser(token) {
     tv = t.tv || 0;
     dv = t.dv || null;
   }
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at FROM users WHERE id = ?', uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
@@ -161,7 +161,20 @@ export function citySql(user, column) {
   return { sql: `${column} IN (${user.cityIds.map(() => '?').join(',')})`, params: user.cityIds };
 }
 
+// Money actions taken by staff always reach the owner («لازم يرجع للمدير في كل الأحوال»).
+const OWNER_WATCH = /^(statement\.(approved|cancelled|sent|payment_)|payout\.|finance\.|store\.fine_|merchant\.reg_fee_|errand\.(confirm|reject|config)|ads\.(approve|reject|pause|resume)|sponsor\.|settings\.|promo\.|loyalty\.|surge\.|daily_close\.|city\.updated|merchant\.updated)/;
+const WATCH_AR = { 'statement.approved': 'اعتمد كشف تسوية', 'statement.cancelled': 'ألغى كشف تسوية', 'statement.sent': 'أرسل كشف تسوية', 'statement.payment_recorded': 'سجّل دفعة على كشف', 'statement.payment_verified': 'أكّد وصول دفعة',
+  'statement.payment_not_received': 'سجّل «المبلغ ما وصل»', 'statement.payment_rejected': 'رفض دفعة', 'statement.payment_fake': 'رفض دفعة كمزيفة', 'payout.courier': 'حوّل أرباح مندوب', 'payout.store': 'حوّل مستحقات متجر', 'finance.settled': 'نفّذ تسوية مندوب',
+  'finance.adjustment_requested': 'طلب تعديل مالي', 'store.fine_paid': 'أكّد دفع غرامة', 'store.fine_rejected': 'رفض دفع غرامة', 'merchant.reg_fee_confirm': 'أكّد رسوم تسجيل', 'merchant.reg_fee_reject': 'رفض إيصال رسوم تسجيل',
+  'promo.created': 'أنشأ كود خصم', 'promo.updated': 'عدّل كود خصم', 'promo.deleted': 'حذف كود خصم', 'loyalty.config': 'عدّل برنامج النقاط', 'surge.updated': 'عدّل أسعار الذروة',
+  'daily_close.manual': 'أقفل اليوم يدوياً', 'daily_close.config': 'عدّل إعدادات الإقفال', 'city.updated': 'عدّل بيانات مدينة', 'merchant.updated': 'عدّل بيانات متجر', 'errand.config': 'عدّل إعدادات المشاوير',
+  'errand.confirm': 'أكّد تحويل مشوار', 'errand.reject': 'رفض تحويل مشوار', 'ads.approve': 'فعّل حملة ترويج مدفوعة', 'ads.reject': 'رفض حملة ترويج' };
 export function audit(actor, action, entity, entityId, details = {}) {
   q.run('INSERT INTO audit_logs(actor_id, actor_name, action, entity, entity_id, details) VALUES (?,?,?,?,?,?)',
     actor?.id ?? null, actor?.name ?? 'system', action, entity, entityId ?? null, JSON.stringify(details));
+  if (actor?.role === 'staff' && OWNER_WATCH.test(action)) {
+    const own = q.get("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
+    const amt = details.amount ?? details.price ?? details.fee;
+    if (own) import('./events.js').then((ev) => ev.notify(own.id, `👁 ${actor.name}: ${WATCH_AR[action] || action}`, [amt ? `${Number(amt).toLocaleString('en-US')} ج.س` : '', details.reference || details.ref ? `رقم العملية ${details.reference || details.ref}` : '', entity && entityId ? `${entity} #${entityId}` : ''].filter(Boolean).join(' — '), '#/audit')).catch(() => {});
+  }
 }

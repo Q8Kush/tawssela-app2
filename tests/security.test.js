@@ -12,6 +12,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+process.env.RECEIPT_DUP_CHECK = 'off'; // the suite reuses one sample receipt picture (tests/fraud.test.js covers the check)
 process.env.RESEND_API_KEY = 'test';
 process.env.EMAIL_FROM = 'Tawseela <onboarding@resend.dev>';
 process.env.PUBLIC_URL = 'https://tawseela.test';

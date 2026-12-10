@@ -1,6 +1,6 @@
 // Geospatial helpers and the delivery-fee formula.
 import { config } from '../config.js';
-import { getSetting } from '../db.js';
+import { getSetting, q } from '../db.js';
 
 export function haversineKm(lat1, lng1, lat2, lng2) {
   const R = 6371, toRad = (d) => (d * Math.PI) / 180;
@@ -81,7 +81,8 @@ export function nextOpening(store, now = new Date()) {
   return '';
 }
 export function storeAvailability(store, now = new Date()) {
-  if (store.finance_hold || store.fine_hold || store.banned_at) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // daily settlement overdue (reason not shown to customers)
+  if (store.finance_hold || store.fine_hold || store.banned_at) return { open: false, reason: 'المتجر غير متاح مؤقتاً' };
+  if (store.owner_id && q.get('SELECT 1 FROM users WHERE id = ? AND fraud_blocked_at IS NOT NULL', store.owner_id)) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // owner blocked by the financial shield // daily settlement overdue (reason not shown to customers)
   if (store.op_status === 'closed') return { open: false, reason: 'المتجر مغلق حالياً' };
   if (store.closed_until && store.closed_until >= localDate(now)) {
     const n = nextOpening(store, now);

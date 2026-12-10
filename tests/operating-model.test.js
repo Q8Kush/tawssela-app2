@@ -12,6 +12,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+process.env.RECEIPT_DUP_CHECK = 'off'; // the suite reuses one sample receipt picture (tests/fraud.test.js covers the check)
 const H = await import('./_helpers.js');
 
 const { openDb, q, setSetting } = await import('../server/db.js');
@@ -233,7 +234,7 @@ test('13-15: weekly store statement — generated once, reviewed, confirmed, app
   await ok(api('POST', `/api/merchant/statements/${st.id}/dispute`, { token: merchant, body: { reason: 'طلب واحد غير موجود عندنا' } }));
   assert.equal(q.get('SELECT status FROM statements WHERE id = ?', st.id).status, 'disputed');
   await ok(api('POST', `/api/admin/statements/${st.id}/send`, { token: fin }));
-  assert.equal((await api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: 100, method: 'cash_office' } })).status, 409, 'no payment before approval');
+  assert.equal((await api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: 100, method: 'bank_transfer', reference: 'OPM-T-0001' } })).status, 409, 'no payment before approval');
   await ok(api('POST', `/api/merchant/statements/${st.id}/confirm`, { token: merchant }));
   const appr = (await ok(api('POST', `/api/admin/statements/${st.id}/approve`, { token: fin }))).statement;
   assert.equal(appr.status, 'approved');
@@ -244,13 +245,14 @@ test('13-15: weekly store statement — generated once, reviewed, confirmed, app
   const p1 = (await ok(api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: 1000, method: 'bank_transfer', reference: 'BK-900' } }))).payment;
   assert.equal(p1.status, 'pending_verification');
   assert.equal((await api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: 1000, method: 'bank_transfer', reference: 'BK-900' } })).status, 409, 'duplicate reference refused');
-  assert.equal((await api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: due, method: 'cash_office' } })).status, 400, 'cannot exceed what is open');
+  assert.equal((await api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: due, method: 'bank_transfer', reference: 'OPM-T-0002' } })).status, 400, 'cannot exceed what is open');
   assert.equal(q.get("SELECT COALESCE(SUM(amount),0) AS b FROM ledger_lines WHERE account = 'STORE_RECEIVABLE' AND party_id = ?", burger.id).b, balBefore, 'unverified payment not in ledger');
-  const v1 = (await ok(api('POST', `/api/admin/payments/${p1.id}/verify`, { token: fin, body: { approve: true } }))).statement;
+  assert.equal((await api('POST', `/api/admin/payments/${p1.id}/verify`, { token: fin, body: { approve: true } })).status, 403, 'four eyes: who entered money in cannot confirm it');
+  const v1 = (await ok(api('POST', `/api/admin/payments/${p1.id}/verify`, { token: admin, body: { approve: true } }))).statement;
   assert.equal(v1.status, 'partially_settled');
-  assert.equal((await api('POST', `/api/admin/payments/${p1.id}/verify`, { token: fin, body: { approve: true } })).status, 409, 'cannot verify twice');
-  const p2 = (await ok(api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: due - 1000, method: 'cash_office' } }))).payment;
-  const v2 = (await ok(api('POST', `/api/admin/payments/${p2.id}/verify`, { token: fin, body: { approve: true } }))).statement;
+  assert.equal((await api('POST', `/api/admin/payments/${p1.id}/verify`, { token: admin, body: { approve: true } })).status, 409, 'cannot verify twice');
+  const p2 = (await ok(api('POST', `/api/admin/statements/${st.id}/payments`, { token: fin, body: { amount: due - 1000, method: 'bank_transfer', reference: 'OPM-T-0003' } }))).payment;
+  const v2 = (await ok(api('POST', `/api/admin/payments/${p2.id}/verify`, { token: admin, body: { approve: true } }))).statement;
   assert.equal(v2.status, 'settled');
   assert.equal(v2.remaining, 0);
   // the store sees it

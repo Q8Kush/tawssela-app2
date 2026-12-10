@@ -154,7 +154,10 @@ async function pageOrders() {
     },
     reject: async (el) => {
       const reason = await confirmDialog({ title: 'رفض الطلب', message: 'سيتم إبلاغ العميل بالسبب وإلغاء الطلب. لو المبلغ وصلكم فعلاً، أرجعوه للعميل.', confirmText: 'رفض الطلب', danger: true, choices: REJECT_REASONS, input: { label: 'سبب الرفض (يظهر للعميل)', required: true } });
-      if (reason) { try { await api.post(`/api/merchant/orders/${el.dataset.id}/reject`, { reason }); toast('تم رفض الطلب'); load(); } catch (e) { errorToast(e); } }
+      if (!reason) return;
+      const o = orders.find((x) => x.id === Number(el.dataset.id));
+      const fakeReceipt = o?.payment_status !== 'confirmed' && await confirmDialog({ title: 'هل التحويل ما وصل حسابكم أو الإيصال مزيف؟', message: 'لو راجعتم حسابكم والمبلغ ما وصل أو الإيصال مزوّر اضغط «نعم»: يُسجَّل ⛔ تحذير على العميل وتراجعه الإدارة. لا تستخدمه لأي سبب تاني.', confirmText: 'نعم، ما وصل / مزيف', cancelText: 'لا', danger: true }) === true;
+      try { await api.post(`/api/merchant/orders/${el.dataset.id}/reject`, { reason, fakeReceipt }); toast(fakeReceipt ? '⛔ رُفض الطلب وبُلّغت الإدارة' : 'تم رفض الطلب'); load(); } catch (e) { errorToast(e); }
     },
     ready: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/ready`); toast('الطلب جاهز — جارٍ إرسال العرض لأقرب مندوب', 'success'); await load(); }),
     paid: (el) => busy(el, async () => { await api.post(`/api/merchant/orders/${el.dataset.id}/payment-received`); toast('تم تأكيد استلام الدفع', 'success'); await load(); }),

@@ -9,6 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-del-'));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.PUSH_DISABLED = 'true';
+process.env.RECEIPT_DUP_CHECK = 'off'; // the suite reuses one sample receipt picture (tests/fraud.test.js covers the check)
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
 const { hashPassword } = await import('../server/lib/security.js');

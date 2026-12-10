@@ -482,6 +482,42 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, revoked_at);
 
+-- Financial-integrity shield: every attempt to reuse/fake a transfer or receipt, or probe other parties' records.
+CREATE TABLE IF NOT EXISTS fraud_events (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  reported_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_fraud_user ON fraud_events(user_id, created_at);
+-- One-way fingerprints of every payment receipt image: the same picture cannot pay for two things.
+CREATE TABLE IF NOT EXISTS receipt_hashes (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  user_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_receipt_hash ON receipt_hashes(hash);
+-- Corrections that change what someone owes: staff ask, the owner decides.
+CREATE TABLE IF NOT EXISTS adjustment_requests (
+  id INTEGER PRIMARY KEY,
+  party_type TEXT NOT NULL,
+  party_id INTEGER NOT NULL,
+  order_id INTEGER,
+  amount INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  segment TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  requested_by INTEGER NOT NULL,
+  decided_by INTEGER, decided_at TEXT, decision_note TEXT,
+  adjustment_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Authentication activity log (logins, failures, lockouts, MFA, recovery, sessions).
 CREATE TABLE IF NOT EXISTS auth_events (
   id INTEGER PRIMARY KEY,
@@ -1126,6 +1162,10 @@ const MIGRATIONS = [
   ['courier_profiles', 'pending_device_at', 'TEXT'],
   ['courier_profiles', 'pending_device_ua', 'TEXT'],
   ['statements', 'party_ack_issue', 'TEXT'],
+  ['users', 'fraud_blocked_at', 'TEXT'], // blocked after repeated fake/duplicate payment attempts — only the owner lifts it
+  ['users', 'fraud_block_reason', 'TEXT'],
+  ['users', 'fraud_contact_alert_at', 'TEXT'],
+  ['users', 'fraud_reset_at', 'TEXT'], // the owner lifted a block: strikes are counted again from here (the record is kept)
   ['statements', 'dispute_count', 'INTEGER NOT NULL DEFAULT 0'], // a store may dispute a statement once; after the review it pays or talks to support // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 

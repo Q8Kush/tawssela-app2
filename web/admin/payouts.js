@@ -16,7 +16,7 @@ export async function pagePayouts(_ctx, D) {
   const c = shell('payouts', 'الصرف اليومي');
   if (!can('finance.view')) return denied(c);
   const settle = can('finance.settle');
-  const isOwner = api.user?.role === 'super_admin';
+  const isOwner = D.isGM ? D.isGM() : api.user?.role === 'super_admin';
   const d = await api.get('/api/admin/payouts');
   const cfg = d.config;
   const T = d.totals;
@@ -46,7 +46,7 @@ export async function pagePayouts(_ctx, D) {
         <div class="grow"><b>${p.store}</b> <a class="tiny" href="#" data-st="${p.statement_id}">كشف #${p.statement_id}</a><div class="small">رقم العملية: <b class="num">${p.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${p.reference}" data-what="رقم العملية">📋</button></div><div class="tiny muted">${fmtDateTime(p.recorded_at)}</div></div>
         <b class="pay-amt">${money(p.amount)}</b>
         <div class="row wrap" style="gap:.25rem">${docBtns(p)}</div>
-        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-verify="${p.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-reject="${p.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-reject="${p.id}" data-kind="rejected">✕ رفض</button></div>` : ''}</div>`)}</div>`
+        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-verify="${p.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-reject="${p.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-reject="${p.id}" data-kind="rejected">✕ رفض</button><button class="btn btn-danger btn-sm" data-reject="${p.id}" data-kind="fake" title="يُسجَّل تحذير ⛔ على المتجر ويُحجب لو تكرر">⛔ مزيف</button></div>` : ''}</div>`)}</div>`
         : html`<p class="small muted">لا توجد تحويلات بانتظار المطابقة ✅</p>`}
     </section>
 
@@ -86,7 +86,7 @@ export async function pagePayouts(_ctx, D) {
         <div class="grow"><b>${f.store}</b> <span class="badge red">غرامة ${f.points} نقاط</span><div class="small">رقم العملية: <b class="num">${f.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${f.reference}" data-what="رقم العملية">📋</button></div></div>
         <b class="pay-amt">${money(f.amount)}</b>
         <div class="row wrap" style="gap:.25rem">${docBtns(f)}</div>
-        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-fine-ok="${f.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-fine-no="${f.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-fine-no="${f.id}" data-kind="rejected">✕ رفض</button></div>` : ''}</div>`)}</div>` : ''}
+        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-fine-ok="${f.id}">✓ تم استلام المبلغ</button><button class="btn btn-outline btn-sm" data-fine-no="${f.id}" data-kind="not_received">⏳ لم يتم استلام المبلغ</button><button class="btn btn-danger btn-sm" data-fine-no="${f.id}" data-kind="rejected">✕ رفض</button><button class="btn btn-danger btn-sm" data-fine-no="${f.id}" data-kind="fake">⛔ مزيف</button></div>` : ''}</div>`)}</div>` : ''}
       ${d.stopped.length ? html`<div class="pay-list" style="margin-top:.5rem">${d.stopped.map((x) => html`<div class="card pay-row">
         <div class="grow"><b>${x.name}</b> ${x.banned_at ? html`<span class="badge red">🚫 موقوف نهائياً</span>` : html`<span class="badge red">⛔ متوقف حتى دفع الغرامة</span>`}
           <div class="tiny muted">النقاط الحالية ${x.red_points} · مجموع السجل ${x.red_points_total}${x.fine_status ? ` · الغرامة: ${{ awaiting_amount: 'بانتظار تحديد المبلغ', due: 'مستحقة', submitted: 'بانتظار التأكيد', paid: 'مدفوعة', waived: 'معفاة' }[x.fine_status] || ''}` : ''}${x.fine_amount ? ` (${nf.format(x.fine_amount)} ج.س)` : ''}</div></div>
@@ -109,13 +109,13 @@ export async function pagePayouts(_ctx, D) {
     const fo = e.target.closest('[data-fine-ok]');
     if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب زول فود؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
     const fn = e.target.closest('[data-fine-no]');
-    if (fn) { const kind = fn.dataset.kind || 'not_received'; const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض دفع الغرامة' : 'لم يتم استلام مبلغ الغرامة', message: 'يصل ذلك للمتجر ليصحّح ويعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } }); if (note === false) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, kind, note: note || '' }); toast('تم إبلاغ المتجر'); reload(); }); }
+    if (fn) { const kind = fn.dataset.kind || 'not_received'; const note = await confirmDialog({ title: kind === 'fake' ? '⛔ إيصال غرامة مزيف' : kind === 'rejected' ? 'رفض دفع الغرامة' : 'لم يتم استلام مبلغ الغرامة', message: kind === 'fake' ? 'يُسجَّل ⛔ تحذير على المتجر ويُحجب لو تكرر.' : 'يصل ذلك للمتجر ليصحّح ويعيد الإرسال.', confirmText: 'إرسال', danger: kind !== 'not_received', input: { label: kind === 'not_received' ? 'ملاحظة (اختياري)' : 'السبب', required: kind !== 'not_received', min: 3 } }); if (note === false) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, kind, note: note || '' }); toast('تم إبلاغ المتجر'); reload(); }); }
     const rj = e.target.closest('[data-reject]');
     if (rj) {
       const kind = rj.dataset.kind || 'not_received';
-      const note = await confirmDialog({ title: kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'rejected' ? 'عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب زول فود — ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind === 'rejected', input: { label: kind === 'rejected' ? 'سبب الرفض' : 'ملاحظة (اختياري)', required: kind === 'rejected', min: 3 } });
+      const note = await confirmDialog({ title: kind === 'fake' ? '⛔ إيصال مزيف / تحويل غير حقيقي' : kind === 'rejected' ? 'رفض الدفعة' : 'لم يتم استلام المبلغ', message: kind === 'fake' ? 'تُرفض الدفعة ويُسجَّل ⛔ تحذير على المنشأة، وتُحجب تلقائياً لو تكرر. استخدمه فقط لو متأكد إنه تزوير.' : kind === 'rejected' ? 'عند خطأ في المبلغ أو إيصال غير صحيح. يصل السبب للمنشأة.' : 'المبلغ لم يظهر في حساب زول فود — ستُبلَّغ المنشأة لتتأكد وتعيد الإرسال.', confirmText: 'إرسال', danger: kind !== 'not_received', input: { label: kind === 'not_received' ? 'ملاحظة (اختياري)' : 'السبب', required: kind !== 'not_received', min: 3 } });
       if (note === false) return;
-      return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false, kind, note: note || '' }); toast(kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ'); reload(); });
+      return busy(rj, async () => { await api.post(`/api/admin/payments/${rj.dataset.reject}/verify`, { approve: false, kind, note: note || '' }); toast(kind === 'fake' ? '⛔ رُفضت وسُجّلت محاولة تزوير' : kind === 'rejected' ? 'رُفضت الدفعة' : 'تم: لم يتم استلام المبلغ'); reload(); });
     }
   });
   c.querySelectorAll('[data-pay]').forEach((f) => f.addEventListener('submit', (e) => {

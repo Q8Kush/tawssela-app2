@@ -16,7 +16,7 @@ import * as daily from '../lib/dailyclose.js';
 import * as disc from '../lib/discipline.js';
 import { listStoreAccounts, storeAccount } from '../lib/storeaccounts.js';
 import { config } from '../config.js';
-import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR } from '../lib/statements.js';
+import { getStatement, statementLines, generateStoreStatement, generateWeeklyStoreStatements, generateCourierStatement, sendStatement, approveStatement, cancelStatement, recordPayment, verifyPayment, weekBounds, STATEMENT_STATUS_AR, financeStaff } from '../lib/statements.js';
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
 import { createBackup, listBackups, backupPath } from '../lib/backup.js';
 import { forbidden } from '../lib/http.js';
@@ -27,6 +27,8 @@ import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
 import * as ads from '../lib/ads.js';
 import { saveDataUrl } from '../lib/files.js';
+import * as fraud from '../lib/fraud.js';
+import { assertFreshRef } from '../lib/payref.js';
 import { statsReport } from '../lib/stats.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
@@ -100,6 +102,8 @@ export function registerAdmin(r) {
       ads: q.get(`SELECT COUNT(*) AS n FROM ad_campaigns WHERE status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       courierDevices: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE pending_device_id IS NOT NULL AND ${cs.sql}`, ...cs.params).n,
+      fraud: q.get('SELECT COUNT(*) AS n FROM users WHERE fraud_blocked_at IS NOT NULL').n,
+      adjustments: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM adjustment_requests WHERE status = 'pending'").n : 0,
       get couriersNav() { return this.couriers + this.courierDevices; },
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
@@ -135,6 +139,9 @@ export function registerAdmin(r) {
       commission_pct: v.num({ min: 0, max: 60 }), cod_cap: v.int({ min: 0, max: 100_000_000 }), name_ar: v.str({ min: 2, max: 40 }), name_en: v.str({ min: 2, max: 40 }),
     }, body);
     if ('active' in b) b.active = b.active ? 1 : 0;
+    // Prices and percentages decide who gets what: only the owner changes them.
+    const cur = q.get('SELECT base_fee, per_km, commission_pct, cod_cap FROM cities WHERE id = ?', id);
+    if (user.role !== 'super_admin' && ['base_fee', 'per_km', 'commission_pct', 'cod_cap'].some((k) => k in b && Number(b[k]) !== Number(cur[k]))) throw forbidden('تعديل رسوم التوصيل والعمولة للمدير العام فقط');
     const cols = Object.keys(b);
     q.run(`UPDATE cities SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), id);
     audit(user, 'city.updated', 'city', id, b);
@@ -191,8 +198,11 @@ export function registerAdmin(r) {
     const f0 = q.get('SELECT store_id FROM store_fines WHERE id = ?', Number(params.id));
     if (!f0) throw notFound('الغرامة غير موجودة');
     assertCity(user, storeOr404(f0.store_id).city_id);
-    const b = parse({ ok: v.bool(), kind: v.oneOf(['not_received', 'rejected'], { optional: true }), note: v.str({ max: 200, optional: true }) }, body);
-    const f = disc.decideFine(Number(params.id), b.ok, user, b.note || '', b.kind || 'not_received');
+    const b = parse({ ok: v.bool(), kind: v.oneOf(['not_received', 'rejected', 'fake'], { optional: true }), note: v.str({ max: 200, optional: true }) }, body);
+    const fake = !b.ok && b.kind === 'fake';
+    const ref0 = q.get('SELECT reference FROM store_fines WHERE id = ?', Number(params.id))?.reference;
+    const f = disc.decideFine(Number(params.id), b.ok, user, fake ? `⛔ إيصال مزيف${b.note ? ` — ${b.note}` : ''}` : (b.note || ''), fake ? 'rejected' : (b.kind || 'not_received'));
+    if (fake) fraud.strike(storeOr404(f0.store_id).owner_id, 'fake_receipt', `غرامة #${f.id} — رقم العملية ${ref0 || '—'}`, { reportedBy: user.id });
     audit(user, b.ok ? 'store.fine_paid' : 'store.fine_rejected', 'store', f.store_id, { fine: f.id, amount: f.amount });
     return { fine: f, discipline: disc.storeDiscipline(f.store_id) };
   });
@@ -237,10 +247,11 @@ export function registerAdmin(r) {
     return { errands: rows, config: errandConfig() };
   });
   r.post('/api/admin/errands/:id/decide', P('finance.settle'), ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['confirm', 'reject']), reason: v.str({ max: 200, optional: true }) }, body);
+    const b = parse({ action: v.oneOf(['confirm', 'reject']), reason: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
     const o0 = q.get('SELECT * FROM orders WHERE id = ?', Number(params.id));
     if (o0) assertCity(user, o0.city_id);
-    const o = decideErrand(o0, user, b.action === 'confirm', b.reason || '');
+    const o = decideErrand(o0, user, b.action === 'confirm', b.fake ? `⛔ إيصال مزيف / التحويل ما وصل${b.reason ? ` — ${b.reason}` : ''}` : (b.reason || ''));
+    if (b.action === 'reject' && b.fake) fraud.strike(o0.customer_id, 'fake_receipt', `مشوار ${o0.code} — رقم العملية ${o0.payment_ref || '—'}`, { reportedBy: user.id });
     audit(user, `errand.${b.action}`, 'order', o.id, { code: o.code, fee: o.total, ref: o.payment_ref, reason: b.reason || null });
     return { order: o };
   });
@@ -252,11 +263,14 @@ export function registerAdmin(r) {
   });
   // Registration fee decision for a store: confirm the transfer arrived in Tawseela's account, reject the receipt, or waive.
   r.post('/api/admin/merchants/:id/reg-fee', P('merchants.approve'), ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['confirm', 'reject', 'waive']), note: v.str({ max: 200, optional: true }) }, body);
+    const b = parse({ action: v.oneOf(['confirm', 'reject', 'waive']), note: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
     const s0 = storeOr404(params.id);
+    const fakeFee = b.action === 'reject' && b.fake;
+    if (fakeFee) b.note = `⛔ إيصال مزيف${b.note ? ` — ${b.note}` : ''}`;
     assertCity(user, s0.city_id);
     if (b.action === 'waive' && user.role !== 'super_admin') throw forbidden('إعفاء المنشأة من الرسوم للمدير العام فقط');
     const s = decideFee(s0.id, b.action, user.id, b.note || '');
+    if (fakeFee) fraud.strike(s0.owner_id, 'fake_receipt', `رسوم التسجيل — رقم العملية ${s0.reg_fee_ref || '—'}`, { reportedBy: user.id });
     audit(user, `merchant.reg_fee_${b.action}`, 'store', s.id, { amount: s0.reg_fee_amount, ref: s0.reg_fee_ref, note: b.note || null });
     const msg = { confirm: ['تم تأكيد رسوم التسجيل ✅', 'استلمنا رسوم تسجيل منشأتك، وطلبك الآن في مرحلة المراجعة النهائية'],
       reject: ['إيصال رسوم التسجيل مرفوض', `السبب: ${b.note || ''} — ارفع إيصالاً صحيحاً من صفحة حالة الطلب`],
@@ -274,12 +288,18 @@ export function registerAdmin(r) {
     collected: q.get("SELECT COALESCE(SUM(reg_fee_amount),0) AS total, COUNT(*) AS n FROM stores WHERE reg_fee_status = 'paid'"),
   }));
   r.put('/api/admin/reg-fee', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
-    const b = parse({ fee: v.int({ min: 0, max: 100_000_000 }), bankName: v.str({ max: 40, optional: true }), accountNo: v.str({ max: 30, optional: true, pattern: /^[0-9 -]*$/ }), accountName: v.str({ max: 80, optional: true }) }, body);
+    const b = parse({ fee: v.int({ min: 0, max: 100_000_000 }), bankName: v.oneOf(['بنكك', 'فوري'], { optional: true }), accountNo: v.str({ max: 30, optional: true, pattern: /^[0-9 -]*$/ }), accountName: v.str({ max: 80, optional: true }) }, body);
+    if (b.accountNo && String(b.accountNo).replace(/\D/g, '').length < 6) throw bad('رقم الحساب قصير — اكتبه كاملاً كما في تطبيق البنك');
     if (b.fee > 0 && !String(b.accountNo || '').replace(/\D/g, '')) throw bad('أضف حساب زول فود البنكي اللي المنشآت بتحوّل له الرسوم');
     if (b.accountNo && (!b.accountName || b.accountName.trim().length < 5)) throw bad('اكتب اسم صاحب الحساب كاملاً');
     const before = regFeeConfig();
     const c = setRegFeeConfig({ fee: b.fee, bankName: (b.bankName || 'بنكك').trim(), accountNo: b.accountNo || '', accountName: (b.accountName || '').trim() });
-    audit(user, 'settings.reg_fee', 'setting', null, { before: { fee: before.fee }, after: { fee: c.fee, account: c.bank ? `…${c.bank.accountNo.slice(-4)}` : null } });
+    audit(user, 'settings.reg_fee', 'setting', null, { before: { fee: before.fee, account: before.bank ? `${before.bank.name} …${before.bank.accountNo.slice(-4)}` : null }, after: { fee: c.fee, account: c.bank ? `${c.bank.name} …${c.bank.accountNo.slice(-4)}` : null } });
+    if ((before.bank?.accountNo || '') !== (c.bank?.accountNo || '') || (before.bank?.name || '') !== (c.bank?.name || '')) {
+      // The one account all of ZOL FOOD's money goes to: any change is loud (owner by e-mail too, and the finance team).
+      import('../lib/authlog.js').then((a) => a.alertOwner('تغيير حساب زول فود البنكي الموحّد', `من ${before.bank ? `${before.bank.name} …${before.bank.accountNo.slice(-4)}` : '—'} إلى ${c.bank ? `${c.bank.name} …${c.bank.accountNo.slice(-4)} باسم ${c.bank.accountName}` : '—'}`)).catch(() => {});
+      for (const f of financeStaff()) notify(f.id, '🏦 تغيّر حساب زول فود البنكي', c.bank ? `${c.bank.name} — ${c.bank.accountNo} (${c.bank.accountName})` : 'تمت إزالة الحساب', '#/payouts');
+    }
     return c;
   });
   r.get('/api/admin/reg-coupons', P('merchants.view'), () => ({ coupons: listCoupons() }));
@@ -375,12 +395,15 @@ export function registerAdmin(r) {
     return { config: c };
   });
   r.post('/api/admin/ads/:id/decide', P('content.manage'), ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['approve', 'reject', 'free', 'pause', 'resume', 'cancel']), note: v.str({ max: 200, optional: true }) }, body);
+    const b = parse({ action: v.oneOf(['approve', 'reject', 'free', 'pause', 'resume', 'cancel']), note: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
     const a0 = q.get('SELECT * FROM ad_campaigns WHERE id = ?', Number(params.id));
     if (!a0) throw notFound('الحملة غير موجودة');
+    const fakeAd = b.action === 'reject' && b.fake && a0.status === 'submitted';
+    if (fakeAd) b.note = `⛔ إيصال مزيف${b.note ? ` — ${b.note}` : ''}`;
     assertCity(user, a0.city_id);
     if (['free', 'cancel'].includes(b.action) && user.role !== 'super_admin') throw forbidden('هذا الإجراء للمدير العام فقط');
     const a = ads.decideCampaign(a0.id, b.action, user.id, b.note || '');
+    if (fakeAd) fraud.strike(q.get('SELECT owner_id FROM stores WHERE id = ?', a0.store_id).owner_id, 'fake_receipt', `ترويج #${a0.id} — رقم العملية ${a0.pay_ref || '—'}`, { reportedBy: user.id });
     audit(user, `ads.${b.action}`, 'ad_campaign', a.id, { store: a.storeName, price: a0.price, ref: a0.pay_ref, note: b.note || null });
     const owner = q.get('SELECT owner_id FROM stores WHERE id = ?', a0.store_id).owner_id;
     const msg = { approve: ['تم تفعيل حملتك 📣', a.status === 'active' ? 'حملتك ظاهرة للعملاء الآن' : `تبدأ حملتك يوم ${a.startsAt}`], free: ['تم تفعيل حملتك مجاناً 🎁', 'هدية من زول فود'],
@@ -423,6 +446,7 @@ export function registerAdmin(r) {
       prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }),
     }, body);
     for (const k of ['featured', 'free_delivery']) if (k in b) b[k] = b[k] ? 1 : 0;
+    if ('commission_pct' in b && user.role !== 'super_admin' && Number(b.commission_pct ?? -1) !== Number(s.commission_pct ?? -1)) throw forbidden('تعديل عمولة المتجر للمدير العام فقط');
     const cols = Object.keys(b);
     q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
     audit(user, 'merchant.updated', 'store', s.id, b);
@@ -564,10 +588,11 @@ export function registerAdmin(r) {
     const c = courierOr404(params.id);
     assertCity(user, c.city_id);
     const b = parse({
-      amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer', 'wallet_offset']),
-      reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }),
+      amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['bank_transfer']),
+      reference: v.str({ min: 4, max: 60 }), note: v.str({ max: 300, optional: true }),
     }, body);
-    if (b.method === 'bank_transfer' && !b.reference) throw bad('رقم المرجع / الإيصال مطلوب للتحويل البنكي');
+    // ZOL FOOD's money moves only through its one bank account (no cash at the office, no off-book netting).
+    assertFreshRef(b.reference, { by: user });
     const result = settleCourier({ courierId: c.user_id, amount: b.amount, method: b.method, reference: b.reference, note: b.note, by: user.id });
     audit(user, 'finance.settled', 'courier', c.user_id, { amount: b.amount, method: b.method, reference: b.reference, settlementId: result.settlementId });
     notify(c.user_id, 'تمت تسوية رصيدك', `مبلغ ${b.amount} ج.س — ${b.method}`, '#/wallet');
@@ -784,6 +809,10 @@ export function registerAdmin(r) {
   }));
   r.put('/api/admin/settings', P('content.manage'), requireFreshAuth, ({ user, body }) => {
     if (user.role !== 'super_admin' && Number(body?.courier_delivery_share_pct) !== Number(getSetting('courier_delivery_share_pct', 40))) throw forbidden('تعديل نسبة المندوب من رسوم التوصيل للمدير العام فقط');
+    // every other money figure too (what customers pay, the abroad fee, the exchange rate): owner only
+    for (const [k, d] of [['service_fee', 0], ['abroad_fee_pct', 5], ['fx_usd_sdg', 11000]]) {
+      if (user.role !== 'super_admin' && body?.[k] !== undefined && Number(body[k]) !== Number(getSetting(k, d))) throw forbidden('تعديل الرسوم ونسبها للمدير العام فقط');
+    }
     const b = parse({
       service_fee: v.int({ min: 0, max: 100000 }), max_delivery_km: v.int({ min: 1, max: 200 }), support_phone: v.str({ max: 20, optional: true }),
       merchant_accept_timeout_min: v.int({ min: 0, max: 120 }), dispatch_alert_min: v.int({ min: 0, max: 240 }),
@@ -937,19 +966,39 @@ export function registerAdmin(r) {
   r.post('/api/admin/statements/:id/cancel', P('finance.settle'), stmtAction((id, u, b) => cancelStatement(id, u, parse({ reason: v.str({ min: 3, max: 300 }) }, b).reason), 'statement.cancelled'));
   r.post('/api/admin/statements/:id/payments', P('finance.settle'), ({ user, params, body }) => {
     stmtGuard(user, getStatement(Number(params.id)));
-    const b = parse({ amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['cash_office', 'bank_transfer']), reference: v.str({ max: 60, optional: true }), note: v.str({ max: 300, optional: true }) }, body);
+    const b = parse({ amount: v.int({ min: 1, max: 1_000_000_000 }), method: v.oneOf(['bank_transfer']), reference: v.str({ min: 4, max: 60 }), note: v.str({ max: 300, optional: true }) }, body);
     const p = recordPayment(Number(params.id), user, b);
     audit(user, 'statement.payment_recorded', 'statement', Number(params.id), { paymentId: p.id, amount: b.amount, reference: b.reference });
     return { payment: p, statement: getStatement(Number(params.id)) };
   });
   r.post('/api/admin/payments/:id/verify', P('finance.settle'), ({ user, params, body }) => {
-    const b = parse({ approve: v.bool(), kind: v.oneOf(['not_received', 'rejected'], { optional: true }), note: v.str({ max: 300, optional: true }) }, body);
+    const b = parse({ approve: v.bool(), kind: v.oneOf(['not_received', 'rejected', 'fake'], { optional: true }), note: v.str({ max: 300, optional: true }) }, body);
     const p = q.get('SELECT * FROM statement_payments WHERE id = ?', Number(params.id));
     if (!p) throw notFound('الدفعة غير موجودة');
-    stmtGuard(user, getStatement(p.statement_id));
-    const st = verifyPayment(p.id, user, b.approve, { kind: b.kind || 'not_received', note: b.note || '' });
+    const st0 = getStatement(p.statement_id);
+    stmtGuard(user, st0);
+    // Four eyes: money said to have come IN is confirmed by someone other than the person who entered it (the owner excepted).
+    if (b.approve && p.direction === 'to_platform' && p.recorded_by === user.id && user.role !== 'super_admin') throw forbidden('الدفعة دي إنت اللي سجّلتها — لازم موظف تاني أو المدير يأكد وصولها');
+    const fake = !b.approve && b.kind === 'fake';
+    const st = verifyPayment(p.id, user, b.approve, { kind: fake ? 'rejected' : (b.kind || 'not_received'), note: fake ? `⛔ إيصال مزيف / تحويل غير صحيح${b.note ? ` — ${b.note}` : ''}` : (b.note || '') });
+    if (fake) fraud.strike(st0.party_type === 'store' ? q.get('SELECT owner_id FROM stores WHERE id = ?', st0.party_id).owner_id : st0.party_id, 'fake_receipt', `كشف #${st0.id} — رقم العملية ${p.reference || '—'}`, { reportedBy: user.id });
     audit(user, b.approve ? 'statement.payment_verified' : `statement.payment_${b.kind || 'not_received'}`, 'statement', st.id, { paymentId: p.id, amount: p.amount, note: b.note || undefined });
     return { statement: st };
+  });
+
+  // ---------- Financial-integrity shield ----------
+  const fraudView = (ctx) => { requireRole('super_admin', 'staff')(ctx); if (ctx.user.role !== 'super_admin' && !ctx.user.permissions.some((x) => ['finance.view', 'orders.view'].includes(x))) throw forbidden(); };
+  r.get('/api/admin/fraud', fraudView, () => fraud.fraudBoard());
+  r.post('/api/admin/fraud/:id/unblock', requireRole('super_admin'), requireFreshAuth, ({ user, params, body }) => {
+    const b = parse({ note: v.str({ min: 5, max: 300 }) }, body);
+    if (!fraud.unblock(Number(params.id), user, b.note)) throw bad('هذا الحساب غير محجوب');
+    return fraud.fraudBoard();
+  });
+  r.put('/api/admin/fraud/config', requireRole('super_admin'), requireFreshAuth, ({ user, body }) => {
+    const b = parse({ blockAfter: v.int({ min: 1, max: 20 }), windowDays: v.int({ min: 1, max: 365 }) }, body);
+    setSetting('fraud_block_after', b.blockAfter); setSetting('fraud_window_days', b.windowDays);
+    audit(user, 'settings.fraud', 'setting', null, b);
+    return fraud.fraudBoard();
   });
 
   // ---------- Adjustments (traceable corrections) ----------
@@ -957,7 +1006,11 @@ export function registerAdmin(r) {
     adjustments: q.all(`SELECT a.*, u.name AS created_by_name, o.code AS order_code,
       CASE WHEN a.party_type = 'store' THEN (SELECT name FROM stores WHERE id = a.party_id) ELSE (SELECT name FROM users WHERE id = a.party_id) END AS party_name
       FROM adjustments a JOIN users u ON u.id = a.created_by LEFT JOIN orders o ON o.id = a.order_id ORDER BY a.id DESC LIMIT 300`),
+    requests: q.all(`SELECT r.*, u.name AS requested_by_name, d.name AS decided_by_name, o.code AS order_code,
+      CASE WHEN r.party_type = 'store' THEN (SELECT name FROM stores WHERE id = r.party_id) ELSE (SELECT name FROM users WHERE id = r.party_id) END AS party_name
+      FROM adjustment_requests r JOIN users u ON u.id = r.requested_by LEFT JOIN users d ON d.id = r.decided_by LEFT JOIN orders o ON o.id = r.order_id ORDER BY r.status = 'pending' DESC, r.id DESC LIMIT 200`),
   }));
+  // A correction changes what someone owes. Staff ask; only the owner books it (no one can quietly move a balance).
   r.post('/api/admin/adjustments', P('finance.settle'), ({ user, body }) => {
     const b = parse({ partyType: v.oneOf(['store', 'courier']), partyId: v.int({ min: 1 }), orderCode: v.str({ max: 20, optional: true }), amount: v.int({ min: -100_000_000, max: 100_000_000 }), reason: v.str({ min: 5, max: 300 }) }, body);
     if (!b.amount) throw bad('المبلغ يجب ألا يكون صفراً');
@@ -970,10 +1023,36 @@ export function registerAdmin(r) {
       if (b.partyType === 'store' ? order.store_id !== b.partyId : order.courier_id !== b.partyId) throw bad('الطلب لا يخص هذا الطرف');
       segment = order.vertical || segment;
     }
+    if (user.role !== 'super_admin') {
+      const rid = Number(q.run('INSERT INTO adjustment_requests(party_type, party_id, order_id, amount, reason, segment, requested_by) VALUES (?,?,?,?,?,?,?)', b.partyType, b.partyId, order?.id ?? null, b.amount, b.reason, segment, user.id).lastInsertRowid);
+      audit(user, 'finance.adjustment_requested', b.partyType, b.partyId, { requestId: rid, amount: b.amount, order: b.orderCode, reason: b.reason });
+      const own = q.get("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
+      if (own) notify(own.id, '🧮 طلب تعديل مالي بانتظار موافقتك', `${user.name}: ${b.amount.toLocaleString('en-US')} ج.س — ${b.reason}`, '#/adjustments');
+      publish('admin', 'badges', {});
+      return { requested: true, id: rid };
+    }
     const id = postAdjustment({ partyType: b.partyType, partyId: b.partyId, orderId: order?.id, amount: b.amount, reason: b.reason, by: user.id, segment });
     if (order) q.run('UPDATE orders SET needs_review = 0 WHERE id = ?', order.id);
     audit(user, 'finance.adjustment', b.partyType, b.partyId, { adjustmentId: id, amount: b.amount, order: b.orderCode, reason: b.reason });
     return { id };
+  });
+  r.post('/api/admin/adjustment-requests/:id/decide', requireRole('super_admin'), requireFreshAuth, ({ user, params, body }) => {
+    const b = parse({ approve: v.bool(), note: v.str({ max: 300, optional: true }) }, body);
+    const rq = q.get("SELECT * FROM adjustment_requests WHERE id = ? AND status = 'pending'", Number(params.id));
+    if (!rq) throw conflict('الطلب غير موجود أو تم البت فيه');
+    return tx(() => {
+      let adjId = null;
+      if (b.approve) {
+        adjId = postAdjustment({ partyType: rq.party_type, partyId: rq.party_id, orderId: rq.order_id, amount: rq.amount, reason: `${rq.reason} (بموافقة المدير)`, by: rq.requested_by, segment: rq.segment });
+        if (rq.order_id) q.run('UPDATE orders SET needs_review = 0 WHERE id = ?', rq.order_id);
+      }
+      const r2 = q.run("UPDATE adjustment_requests SET status = ?, decided_by = ?, decided_at = datetime('now'), decision_note = ?, adjustment_id = ? WHERE id = ? AND status = 'pending'", b.approve ? 'approved' : 'rejected', user.id, b.note || '', adjId, rq.id);
+      if (!r2.changes) throw conflict('تم البت في الطلب مسبقاً');
+      audit(user, b.approve ? 'finance.adjustment_approved' : 'finance.adjustment_rejected', rq.party_type, rq.party_id, { requestId: rq.id, adjustmentId: adjId, amount: rq.amount });
+      notify(rq.requested_by, b.approve ? '✅ وافق المدير على التعديل المالي' : '✕ رفض المدير التعديل المالي', `${rq.amount.toLocaleString('en-US')} ج.س — ${rq.reason}${b.note ? ` · ${b.note}` : ''}`, '#/adjustments');
+      publish('admin', 'badges', {});
+      return { ok: true, adjustmentId: adjId };
+    });
   });
   r.get('/api/admin/orders-review', P('orders.view'), ({ user }) => {
     const cs = citySql(user, 'o.city_id');
@@ -1035,13 +1114,13 @@ export function registerAdmin(r) {
   // ---------- Daily close & payouts («الصرف اليومي») ----------
   r.get('/api/admin/payouts', P('finance.view'), () => daily.payoutBoard());
   r.post('/api/admin/payouts/courier/:id', P('finance.settle'), ({ user, params, body }) => {
-    const b = parse({ reference: v.str({ min: 3, max: 60 }), method: v.oneOf(['bank_transfer', 'cash_office'], { optional: true }) }, body);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), method: v.oneOf(['bank_transfer'], { optional: true }) }, body);
     const st = daily.payCourier(Number(params.id), user, { reference: b.reference, method: b.method || 'bank_transfer' });
     audit(user, 'payout.courier', 'statement', st.id, { reference: b.reference });
     return { statement: st };
   });
   r.post('/api/admin/payouts/store/:id', P('finance.settle'), ({ user, params, body }) => {
-    const b = parse({ reference: v.str({ min: 3, max: 60 }), method: v.oneOf(['bank_transfer', 'cash_office'], { optional: true }) }, body);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), method: v.oneOf(['bank_transfer'], { optional: true }) }, body);
     const st = daily.payStore(Number(params.id), user, { reference: b.reference, method: b.method || 'bank_transfer' });
     audit(user, 'payout.store', 'statement', st.id, { reference: b.reference });
     return { statement: st };

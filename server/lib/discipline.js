@@ -75,10 +75,10 @@ export function setFineAmount(storeId, amount, by, note = '') {
 }
 
 /** The store paid the fine and enters the transfer number. */
-export function submitFine(storeId, reference, { receipt = null, invoice = null } = {}) {
+export function submitFine(storeId, reference, { receipt = null, invoice = null, by = null } = {}) {
   const f = openFine(storeId);
   if (!f || f.status !== 'due') throw bad(f?.status === 'awaiting_amount' ? 'لم تحدد الإدارة مبلغ الغرامة بعد' : 'لا توجد غرامة مستحقة الدفع');
-  assertFreshRef(reference, { exceptFine: f.id });
+  assertFreshRef(reference, { exceptFine: f.id, by });
   q.run("UPDATE store_fines SET status = 'submitted', reference = ?, receipt = ?, invoice = ?, submitted_at = datetime('now') WHERE id = ?", reference, receipt, invoice, f.id);
   const s = getStore(storeId);
   for (const u of financeStaff()) notify(u.id, `💳 ${s.name} دفع غرامة ${fmt(f.amount)} ج.س`, `رقم العملية ${reference} — طابقه مع كشف الحساب`, '#/payouts');

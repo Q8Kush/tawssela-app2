@@ -1,5 +1,19 @@
 // API client per portal (separate token storage), plus a resilient SSE subscription.
 
+/** ⛔ A blocked account: one fixed notice with the way to the management (the only thing it can still do). */
+function blockedBanner(portal, msg) {
+  if (document.getElementById('tw-blocked')) return;
+  const d = document.createElement('div');
+  d.id = 'tw-blocked';
+  d.setAttribute('role', 'alert');
+  d.style.cssText = 'position:fixed;inset:auto 0 0 0;z-index:9999;background:#b91c1c;color:#fff;padding:.8rem 1rem calc(.8rem + env(safe-area-inset-bottom));font:600 14px/1.5 inherit;text-align:center;box-shadow:0 -4px 16px rgba(0,0,0,.25)';
+  const t = document.createElement('div'); t.textContent = msg || '⛔ حسابك موقوف — تواصل مع الإدارة';
+  const a = document.createElement('a'); a.href = portal === 'customer' ? '#/chat' : '#/support'; a.textContent = '💬 تواصل مع الإدارة';
+  a.style.cssText = 'display:inline-block;margin-top:.45rem;background:#fff;color:#b91c1c;padding:.35rem .9rem;border-radius:999px;text-decoration:none';
+  d.append(t, a);
+  document.body.append(d);
+}
+
 export function createApi(portal) {
   const KEY = `tw_${portal}_session`;
   let session = null;
@@ -63,6 +77,7 @@ export function createApi(portal) {
       if (res.status === 403 && data.details?.code === 'REAUTH_REQUIRED' && api.onReauth && !retried) {
         if (await api.onReauth()) return api.request(method, path, body, true);
       }
+      if ((res.status === 403 && data.details?.code === 'FRAUD_BLOCKED') || data?.user?.fraudBlocked) blockedBanner(portal, data.error || '⛔ حسابك موقوف بسبب محاولات متكررة لاستخدام إيصالات أو أرقام تحويل مكررة أو مزيفة. تواصل مع الإدارة لمراجعة حالتك.');
       if (!res.ok) { const e = new Error(data.error || `خطأ ${res.status}`); e.status = res.status; e.details = data.details; e.en = data.errorEn; throw e; }
       if (method === 'GET') keepGood(path, data);
       return data;

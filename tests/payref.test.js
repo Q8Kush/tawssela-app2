@@ -10,6 +10,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+process.env.RECEIPT_DUP_CHECK = 'off'; // the suite reuses one sample receipt picture (tests/fraud.test.js covers the check)
 const H = await import('./_helpers.js');
 const { openDb, q, setSetting } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -51,6 +52,7 @@ after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); 
 
 
 test('a transfer number is used once, anywhere, however it is typed', async () => {
+  setSetting('fraud_block_after', 20); // this test makes many duplicate attempts on purpose (blocking is covered in fraud.test.js)
   const other = await login('0912000002', 'customer');
   const mine = (await ok(api('GET', '/api/customer/addresses', { token: customer }))).addresses[0];
   const otherAddr = (await ok(api('POST', '/api/customer/addresses', { token: other, body: { label: 'البيت', cityId: burger.city_id, details: 'بيت تجريبي', lat: mine.lat, lng: mine.lng } }))).address.id;

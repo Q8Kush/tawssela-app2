@@ -10,6 +10,7 @@ process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
 process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
+process.env.RECEIPT_DUP_CHECK = 'off'; // the suite reuses one sample receipt picture (tests/fraud.test.js covers the check)
 const H = await import('./_helpers.js');
 const { openDb, q } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
@@ -122,7 +123,7 @@ test('a courier who owes Tawseela (after a deduction) pays in the right directio
   assert.equal(cs.direction, 'to_platform', 'the courier pays Tawseela');
   const by = q.get("SELECT * FROM users WHERE role = 'super_admin'");
   S.approveStatement(cs.id, by);
-  S.verifyPayment(S.recordPayment(cs.id, by, { amount: -cs.closing_balance, method: 'cash_office' }).id, by, true);
+  S.verifyPayment(S.recordPayment(cs.id, by, { amount: -cs.closing_balance, method: 'bank_transfer', reference: 'FIN-T-0001' }).id, by, true);
   assert.equal(S.getStatement(cs.id).status, 'settled');
   assert.equal(L.courierEarnings(cid) || 0, F.courierBalances(ALL, wide()).rows.find((r) => r.id === cid).unbilled || 0);
   assert.deepEqual(failing().filter((k) => !k.startsWith('stale_unbilled')), []);

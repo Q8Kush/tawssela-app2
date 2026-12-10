@@ -14,8 +14,15 @@ export function refUsed(ref, { exceptOrder = 0, exceptCampaign = 0, exceptStore 
     || q.get('SELECT 1 FROM sponsor_ads WHERE ref_norm(pay_ref) = ? AND id <> ? LIMIT 1', n, exceptSponsor)
     // settlement transfers (stores paying their day, ZOL FOOD paying couriers) and fine payments
     || q.get("SELECT 1 FROM statement_payments WHERE ref_norm(reference) = ? AND id <> ? AND status <> 'rejected' LIMIT 1", n, exceptPayment)
-    || q.get("SELECT 1 FROM store_fines WHERE ref_norm(reference) = ? AND id <> ? AND status IN ('submitted','paid') LIMIT 1", n, exceptFine));
+    || q.get("SELECT 1 FROM store_fines WHERE ref_norm(reference) = ? AND id <> ? AND status IN ('submitted','paid') LIMIT 1", n, exceptFine)
+    // older direct settlements
+    || q.get('SELECT 1 FROM settlements WHERE ref_norm(reference) = ? LIMIT 1', n)
+    || q.get('SELECT 1 FROM merchant_settlements WHERE ref_norm(reference) = ? LIMIT 1', n));
 }
-export function assertFreshRef(ref, opts, msg = 'رقم العملية ده مستخدم قبل كده — كل تحويل يُستخدم مرة واحدة بس. لو حوّلت تاني اكتب رقم التحويل الجديد') {
-  if (refUsed(ref, opts)) throw conflict(msg);
+/**
+ * Refuse a transfer number already used. With `by` (the person submitting it) the attempt is a strike on their record
+ * (lib/fraud.js) — taken by the request handler after the transaction rolls back, so the strike itself is never lost.
+ */
+export function assertFreshRef(ref, opts = {}, msg = '⛔ رقم العملية ده مستخدم قبل كده — كل تحويل يُستخدم مرة واحدة بس. محاولة استخدام رقم مكرر أو مزيف مخالفة بتوقف الحساب') {
+  if (refUsed(ref, opts)) throw Object.assign(conflict(msg), opts.by ? { strike: { user: opts.by, kind: 'dup_ref', detail: `رقم العملية ${String(ref).slice(0, 40)}` } } : {});
 }

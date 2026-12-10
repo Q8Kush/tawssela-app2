@@ -220,8 +220,10 @@ export function recordPayment(id, by, { amount, method, reference, note }) {
     if (!['approved', 'partially_settled'].includes(s.status)) throw conflict('يجب اعتماد الكشف قبل تسجيل الدفعات');
     const open = Math.abs(s.remaining) - s.pending_payments;
     if (amount > open) throw bad(`المبلغ يتجاوز المتبقي غير المسجّل (${open})`);
-    if (method === 'bank_transfer' && !reference) throw bad('رقم المرجع مطلوب للتحويل البنكي');
-    if (reference) assertFreshRef(reference); // one bank transfer settles one thing, anywhere in the platform
+    // ZOL FOOD's money moves only through its one bank account: every payment is a bank transfer with its number.
+    if (method !== 'bank_transfer') throw bad('كل مدفوعات زول فود تتم بتحويل عبر حساب زول فود البنكي فقط');
+    if (!reference || String(reference).trim().length < 4) throw bad('رقم عملية التحويل مطلوب كما يظهر في تطبيق البنك');
+    if (reference) assertFreshRef(reference, { by }); // one bank transfer settles one thing, anywhere in the platform (staff are never struck)
     try {
       const r = q.run('INSERT INTO statement_payments(statement_id, direction, amount, method, reference, note, recorded_by) VALUES (?,?,?,?,?,?,?)', id, s.direction, amount, method, reference || '', note || '', by.id);
       return q.get('SELECT * FROM statement_payments WHERE id = ?', Number(r.lastInsertRowid));

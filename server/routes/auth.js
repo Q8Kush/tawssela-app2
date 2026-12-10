@@ -1,5 +1,6 @@
 // Authentication, registration (customer / merchant / courier), profile, notifications, uploads, real-time stream.
 import crypto from 'node:crypto';
+import { checkReceipt, keepReceipt } from '../lib/fraud.js';
 import { applyReferral } from '../lib/loyalty.js';
 import fs from 'node:fs';
 import { q, tx } from '../db.js';
@@ -27,7 +28,7 @@ export const REQUIRED_DOCS = {
 };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
-const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password });
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at });
 function requireTerms(body) {
   if (body?.acceptTerms !== true) throw bad('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
 }
@@ -170,6 +171,7 @@ export function registerAuth(r) {
     const fee = priceRegistration(b.regCoupon || null); // a wrong coupon is reported before anything is created
     const paidNow = fee.finalFee > 0 && String(b.regFeeRef || '').trim().length >= 4 && b.regFeeReceipt;
     if (paidNow) assertRefUnused(String(b.regFeeRef).trim());
+    const feeHash = paidNow ? checkReceipt(b.regFeeReceipt, null) : null;
     const feeReceipt = paidNow ? saveDataUrl(b.regFeeReceipt, { visibility: 'private', field: 'regFeeReceipt' }).fileName : null;
     return tx(() => {
       consumePhoneTicket(b.phone, 'merchant', b.phoneVerification);
@@ -182,6 +184,7 @@ export function registerAuth(r) {
       const storeId = Number(s.lastInsertRowid);
       saveStoreDocuments(storeId, b.store.vertical, b.documents);
       const f = applyRegistrationFee(storeId, { code: b.regCoupon || null, ref: paidNow ? String(b.regFeeRef).trim() : null, receiptFile: feeReceipt });
+      keepReceipt(feeHash, 'reg_fee', storeId, uid);
       audit({ id: uid, name: b.name }, 'merchant.applied', 'store', storeId, { vertical: b.store.vertical, regFee: { status: f.status, amount: f.finalFee, coupon: f.coupon } });
       notifyAdmins('طلب انضمام تاجر جديد', `${b.store.name} بانتظار المراجعة${f.status === 'submitted' ? ' — ومعه إيصال رسوم التسجيل' : f.status === 'pending_payment' ? ' — لم تُدفع رسوم التسجيل بعد' : ''}`, '#/merchants');
       const user = q.get('SELECT * FROM users WHERE id = ?', uid);

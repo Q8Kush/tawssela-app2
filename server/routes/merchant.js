@@ -16,6 +16,7 @@ import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
 import { storeBalance } from '../lib/ledger.js';
 import { publish } from '../lib/events.js';
 import { config } from '../config.js';
+import { checkReceipt, keepReceipt, strike } from '../lib/fraud.js';
 
 const guard = requireRole('merchant');
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -159,9 +160,11 @@ export function registerMerchant(r) {
     const b = parse({ ref: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
     const s = myStore(user);
     if (!['pending_payment', 'rejected'].includes(s.reg_fee_status)) throw bad('لا توجد رسوم تسجيل مطلوبة حالياً');
-    ads.assertRefUnused(b.ref);
+    ads.assertRefUnused(b.ref, { by: user });
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const f = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' });
     submitFeeReceipt(s, b.ref.trim(), f.fileName);
+    keepReceipt(rh, 'reg_fee', s.id, user.id);
     audit(user, 'store.reg_fee_submitted', 'store', s.id, { ref: b.ref.trim(), amount: s.reg_fee_amount });
     notifyAdmins('إيصال رسوم تسجيل بانتظار التأكيد', `${s.name}: ${s.reg_fee_amount} ج.س — رقم العملية ${b.ref.trim()}`, '#/merchants');
     return { regFee: { ...feeShape(myStore(user)), bank: regFeeConfig().bank } };
@@ -204,8 +207,11 @@ export function registerMerchant(r) {
     const s = myStore(user);
     const qt = ads.quoteCampaign(s, b); // validate before saving the receipt
     if (qt.price > 0 && (String(b.ref || '').trim().length < 4 || !b.receiptDataUrl)) throw bad('اكتب رقم عملية التحويل وأرفق صورة الإيصال');
+    if (qt.price > 0) ads.assertRefUnused(String(b.ref).trim(), { by: user });
+    const rh = qt.price > 0 ? checkReceipt(b.receiptDataUrl, user) : null;
     const receipt = qt.price > 0 ? saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' }).fileName : null;
     const a = ads.createPaidCampaign(s, b, { ref: qt.price > 0 ? String(b.ref).trim() : null, receiptFile: receipt });
+    keepReceipt(rh, 'ad', a.id, user.id);
     audit(user, 'ads.submitted', 'ad_campaign', a.id, { kind: a.kind, package: a.package, placement: a.placement, position: a.position, weeks: a.weeks, price: a.price, ref: a.ref });
     notifyAdmins(a.kind === 'badge' ? 'طلب شارة «متجر موثّق» 🛡️' : 'طلب ترويج بانتظار التأكيد 📣', `${s.name}: ${a.packageAr || a.placementAr}${a.months ? ` — اشتراك ${a.months} شهر` : ''} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
     publish('admin', 'badges', {});
@@ -225,9 +231,11 @@ export function registerMerchant(r) {
     const s = myStore(user);
     const a0 = q.get("SELECT id FROM ad_campaigns WHERE id = ? AND store_id = ? AND status = 'renewal_due'", Number(params.id), s.id);
     if (!a0) throw conflict('لا توجد فاتورة تجديد بانتظار الدفع');
-    ads.assertRefUnused(b.ref.trim(), { exceptCampaign: a0.id });
+    ads.assertRefUnused(b.ref.trim(), { exceptCampaign: a0.id, by: user });
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' }).fileName;
     const a = ads.payRenewal(s, a0.id, { ref: b.ref.trim(), receiptFile: receipt });
+    keepReceipt(rh, 'ad', a.id, user.id);
     audit(user, 'ads.renewal_paid', 'ad_campaign', a.id, { price: a.price, ref: a.ref });
     notifyAdmins('دفع تجديد اشتراك 🔁', `${s.name}: ${a.packageAr || a.placementAr} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
     publish('admin', 'badges', {});
@@ -302,8 +310,12 @@ export function registerMerchant(r) {
   });
   r.post('/api/merchant/orders/:id/reject', guard, ({ user, params, body }) => {
     const s = approvedStore(user);
-    const b = parse({ reason: v.str({ min: 2, max: 200 }) }, body);
-    return { order: merchantReject(myOrder(s, params.id), user, b.reason) };
+    const b = parse({ reason: v.str({ min: 2, max: 200 }), fakeReceipt: v.bool({ optional: true }) }, body);
+    const o = merchantReject(myOrder(s, params.id), user, b.fakeReceipt ? `⛔ التحويل ما وصل حساب المتجر / الإيصال غير صحيح — ${b.reason}` : b.reason);
+    // The store says the transfer never arrived or the receipt is fake: a strike on the customer's record (the management
+    // sees who reported it, so a store cannot quietly punish a customer).
+    if (b.fakeReceipt) strike(o.customer_id, 'store_report', `${s.name} — الطلب ${o.code} — رقم العملية ${o.payment_ref || '—'}`, { reportedBy: user.id });
+    return { order: o };
   });
   r.post('/api/merchant/orders/:id/payment-received', guard, ({ user, params }) => {
     const s = approvedStore(user);
@@ -403,9 +415,11 @@ export function registerMerchant(r) {
     const s = myStore(user);
     const b = parse({ reference: v.str({ min: 4, max: 60 }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }), invoiceDataUrl: v.str({ max: 8_000_000, optional: true }) }, body);
     if (!b.receiptDataUrl) throw bad('أرفق صورة إشعار الدفع (إيصال التحويل من تطبيق البنك)');
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'إشعار الدفع' }).fileName;
     const invoice = b.invoiceDataUrl ? saveDataUrl(b.invoiceDataUrl, { visibility: 'private', field: 'الفاتورة' }).fileName : null;
-    const f = submitFine(s.id, b.reference, { receipt, invoice });
+    const f = submitFine(s.id, b.reference, { receipt, invoice, by: user });
+    keepReceipt(rh, 'fine', f.id, user.id);
     audit(user, 'store.fine_submitted', 'store', s.id, { fine: f.id, reference: b.reference });
     return { fine: f, discipline: storeDiscipline(s.id) };
   });
@@ -417,9 +431,11 @@ export function registerMerchant(r) {
       receiptDataUrl: v.str({ max: 8_000_000, optional: true }), invoiceDataUrl: v.str({ max: 8_000_000, optional: true }) }, body);
     if (!b.receiptDataUrl) throw bad('أرفق صورة إشعار الدفع (إيصال التحويل من تطبيق البنك)');
     if (!b.invoiceDataUrl) throw bad('أرفق الفاتورة (صورة أو PDF)');
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'إشعار الدفع' }).fileName;
     const invoice = saveDataUrl(b.invoiceDataUrl, { visibility: 'private', field: 'الفاتورة' }).fileName;
     const out = storePay(Number(params.id), user, { reference: b.reference, amount: b.amount, receipt, invoice });
+    keepReceipt(rh, 'statement_payment', out.payment.id, user.id);
     audit(user, 'statement.store_paid', 'statement', out.statement.id, { amount: out.payment.amount, reference: out.payment.reference });
     return out;
   });

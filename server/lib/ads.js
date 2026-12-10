@@ -17,7 +17,7 @@ import { config } from '../config.js';
 import { bad, conflict, notFound } from './http.js';
 import { notify } from './events.js';
 import { postAdCampaignPaid, postJournal } from './ledger.js';
-import { refUsed } from './payref.js';
+import { refUsed, assertFreshRef } from './payref.js';
 
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
@@ -268,8 +268,8 @@ export function assertCleanBannerText(...texts) {
   }
 }
 /** A transfer number already used for another payment (promotion, registration fee or order) is refused. */
-export function assertRefUnused(ref, { exceptCampaign = 0 } = {}) {
-  if (refUsed(ref, { exceptCampaign })) throw conflict('رقم العملية مستخدم في دفعة سابقة — أرفق إيصال التحويل الخاص بهذا الطلب');
+export function assertRefUnused(ref, { exceptCampaign = 0, by = null } = {}) {
+  assertFreshRef(ref, { exceptCampaign, by });
 }
 
 /** Merchant books a package or slot and sends the payment receipt. */

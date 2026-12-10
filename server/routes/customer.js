@@ -10,6 +10,7 @@ import * as loyalty from '../lib/loyalty.js';
 import { once } from '../lib/idem.js';
 import { storeCard } from './public.js';
 import { assertFreshRef, normRef } from '../lib/payref.js';
+import { checkReceipt, keepReceipt } from '../lib/fraud.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
@@ -123,10 +124,12 @@ export function registerCustomer(r) {
     limit(`errand:${user.id}`, 10, 3600e3, 'مشاوير كثيرة خلال ساعة، حاول لاحقاً');
     const b = parse({ ...errandShape, paymentRef: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
     if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني');
-    assertFreshRef(b.paymentRef);
+    assertFreshRef(b.paymentRef, { by: user });
     const { pickup, dropoff } = places(user, b);
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
     const o = placeErrand({ user, b: { ...b, paymentRef: b.paymentRef.trim(), pickupName: b.pickupName || user.name, pickupPhone: b.pickupPhone || user.phone }, pickup, dropoff, receipt: receipt.fileName });
+    keepReceipt(rh, 'errand', o.id, user.id);
     audit(user, 'errand.placed', 'order', o.id, { code: o.code, fee: o.total });
     return { order: orderDetail(o.id) };
   }));
@@ -149,9 +152,11 @@ export function registerCustomer(r) {
     // One transfer pays for one order: the same transaction number can't be used again at the same store.
     // One transfer pays for one order, once — at any store, by anyone, whatever happened to that order.
     if (normRef(ref).length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
-    assertFreshRef(ref);
+    assertFreshRef(ref, { by: user });
+    const rh = checkReceipt(b.receiptDataUrl, user);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
     const order = placeOrder({ user, input: { ...b, paymentRef: ref }, address: a, rxFile: b.rxFile });
+    keepReceipt(rh, 'order', order.id, user.id);
     q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);
     audit(user, 'order.receipt_uploaded', 'order', order.id, { code: order.code, at: 'checkout' });
     return { order: orderDetail(order.id) };

@@ -32,7 +32,7 @@ const NAV = [
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
   ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriersNav'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
   ['المالية', [['errands', '📦', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
-    ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
+    ['adjustments', '🧮', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', '⛔', 'الدرع المالي', 'finance.view', 'fraud'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
   ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
 ];
@@ -214,10 +214,10 @@ async function pageRegFees() {
     <h3 style="margin:1.2rem 0 .6rem">⚙️ إعداد رسوم التسجيل ${gm ? '' : html`<span class="tiny muted">(للمدير العام فقط)</span>`}</h3>
     <form id="ff" class="card grid grid-2" style="max-width:760px">
       <div class="field"><label>مبلغ رسوم التسجيل (ج.س) — 0 = التسجيل مجاني</label><input class="input" type="number" min="0" name="fee" data-type="number" value="${cfg.fee}" ${gm ? '' : 'disabled'}></div>
-      <div class="field"><label>البنك</label><input class="input" name="bankName" maxlength="40" value="${cfg.bank?.name || 'بنكك'}" ${gm ? '' : 'disabled'}></div>
-      <div class="field"><label>رقم حساب زول فود (تحوّل له المنشآت)</label><input class="input" name="accountNo" dir="ltr" maxlength="30" value="${cfg.bank?.accountNo || ''}" ${gm ? '' : 'disabled'}></div>
+      <div class="field"><label>🏦 حساب زول فود الموحّد — البنك</label><select class="input" name="bankName" ${gm ? '' : 'disabled'}>${['بنكك', 'فوري'].map((n) => html`<option ${(cfg.bank?.name || 'بنكك') === n ? 'selected' : ''}>${n}</option>`)}</select></div>
+      <div class="field"><label>رقم حساب زول فود (كل أموال التطبيق: التسويات والرسوم والترويج والغرامات والمشاوير)</label><input class="input" name="accountNo" dir="ltr" maxlength="30" value="${cfg.bank?.accountNo || ''}" ${gm ? '' : 'disabled'}></div>
       <div class="field"><label>اسم صاحب الحساب</label><input class="input" name="accountName" maxlength="80" value="${cfg.bank?.accountName || ''}" ${gm ? '' : 'disabled'}></div>
-      <p class="hint" style="grid-column:1/-1">يظهر المبلغ والحساب للمنشأة في نموذج التسجيل. المنشآت المسجلة قبل تفعيل الرسوم لا تُطالَب بها.</p>
+      <p class="hint" style="grid-column:1/-1">🔒 حساب واحد ثابت لكل التطبيق — كل تحويل لزول فود يصل له فقط. تغييره للمدير العام فقط بعد تأكيد الهوية، ويصلك تنبيه بالبريد ويُبلَّغ فريق المالية. المنشآت المسجلة قبل تفعيل الرسوم لا تُطالَب بها.</p>
       ${gm ? html`<div style="grid-column:1/-1"><button class="btn btn-primary" id="fsave">حفظ رسوم التسجيل</button></div>` : ''}</form>
 
     <h3 style="margin:1.2rem 0 .6rem">🎟️ أكواد التسجيل (مثل: شهر مجاني)</h3>
@@ -356,7 +356,7 @@ async function merchantDrawer(id) {
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المتجر', message: 'سيتم إخفاء المتجر وإغلاقه فوراً.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم إيقاف المتجر', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة تفعيل المتجر'),
     feeok: async () => { if (await confirmDialog({ title: 'تأكيد رسوم التسجيل', message: 'تأكدت أن المبلغ وصل لحساب زول فود ورقم العملية مطابق؟', confirmText: 'نعم، وصل المبلغ' })) act('reg-fee', 'تم تأكيد الرسوم', { action: 'confirm' }); },
-    feeno: async () => { const note = await confirmDialog({ title: 'رفض إيصال الرسوم', message: 'السبب سيظهر للتاجر ليرفع إيصالاً صحيحاً.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'الإيصال غير واضح', 'المبلغ أقل من المطلوب'], input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم رفض الإيصال', { action: 'reject', note }); },
+    feeno: async () => { const note = await confirmDialog({ title: 'رفض إيصال الرسوم', message: 'السبب سيظهر للتاجر ليرفع إيصالاً صحيحاً.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'الإيصال غير واضح', 'المبلغ أقل من المطلوب'], input: { label: 'السبب', required: true, min: 3 } }); if (note) { const fake = await askFake('المتجر'); act('reg-fee', fake ? '⛔ رُفض الإيصال وسُجّلت محاولة تزوير' : 'تم رفض الإيصال', { action: 'reject', note, fake }); } },
     feewaive: async () => { const note = await confirmDialog({ title: 'إعفاء من رسوم التسجيل', message: 'سيُعفى المتجر من الرسوم نهائياً.', confirmText: 'إعفاء', input: { label: 'السبب', required: true, min: 3 } }); if (note) act('reg-fee', 'تم الإعفاء', { action: 'waive', note }); },
     resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
     save: (el) => busy(el, async () => { const f = dr.el.querySelector('#mf'); if (!f.reportValidity()) return; const b = formData(f); await api.patch(`/api/admin/merchants/${id}`, { ...b, featured: !!b.featured, free_delivery: !!b.free_delivery, promo_text: b.promo_text || '', tags: b.tags || '' }); toast('تم الحفظ', 'success'); await render(); }),
@@ -471,10 +471,9 @@ async function settleModal(courierId) {
         ${d.trips.length ? d.trips.map((t) => html`<tr><td class="num">${t.code}</td><td>${t.store_name}</td><td>${PAYMENT_AR[t.payment_method]}</td><td>${money(t.cash_collected)}</td><td class="green">${money(t.earning)}</td><td class="small muted">${fmtDateTime(t.delivered_at)}</td></tr>`) : html`<tr><td colspan="6" class="empty small">لا توجد رحلات غير مسوّاة</td></tr>`}</tbody></table></div>
       ${canSettle ? html`<h4 style="margin:1rem 0 .5rem">تنفيذ التسوية</h4><form id="sf" class="grid grid-2">
         <div class="field"><label>طريقة التسوية</label><select class="input" name="method" id="smethod">
-          <option value="cash_office">${owes ? 'تسليم نقدي بالمكتب (المندوب يدفع)' : 'دفع نقدي بالمكتب (المنصة تدفع)'}</option><option value="bank_transfer">${owes ? 'تحويل بنكك من المندوب' : 'تحويل بنكك للمندوب'}</option>
-          ${offsetMax > 0 ? html`<option value="wallet_offset">مقاصة: خصم الأرباح من النقد (حتى ${moneyText(offsetMax)})</option>` : ''}</select></div>
+          <option value="bank_transfer">${owes ? 'تحويل من المندوب لحساب زول فود' : 'تحويل من حساب زول فود للمندوب'}</option></select></div>
         <div class="field"><label>المبلغ (ج.س)</label><input class="input" type="number" min="1" name="amount" id="samount" data-type="number" required value="${owes ? p.cashHeld : -p.net}"></div>
-        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60" placeholder="إلزامي للتحويل البنكي"></div>
+        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" minlength="4" maxlength="60" placeholder="رقم العملية من تطبيق البنك" required></div>
         <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div></form>` : html`<p class="small muted" style="margin-top:.8rem">${can('finance.settle') ? 'لا يوجد رصيد للتسوية.' : '🔒 لا تملك صلاحية تنفيذ التسويات (finance.settle).'}</p>`}
       <h4 style="margin:1rem 0 .5rem">سجل تسويات المندوب</h4>${d.settlements.length ? d.settlements.map((s) => html`<div class="sum-row small"><span>${fmtDateTime(s.created_at)} · ${METHOD_AR[s.method]} · ${s.reference || '—'} · ${s.settled_by_name}</span><b>${money(s.amount)}</b></div>`) : html`<p class="small muted">لا توجد تسويات سابقة</p>`}`,
     foot: canSettle ? html`<button class="btn btn-primary" id="sgo">تنفيذ التسوية</button><button class="btn btn-ghost" data-close>إغلاق</button>` : html`<button class="btn btn-ghost" data-close>إغلاق</button>`,
@@ -629,8 +628,8 @@ async function statementDrawer(id) {
         ${p.status === 'rejected' && p.reject_kind ? html`<div class="tiny red" style="margin-top:.3rem">${p.reject_kind === 'not_received' ? 'لم يتم استلام المبلغ' : 'مرفوضة'}${p.reject_note ? ` — ${p.reject_note}` : ''}</div>` : ''}</div>`) : html`<p class="small muted">لا توجد دفعات بعد</p>`}
       ${canPay ? html`<h4 style="margin:1rem 0 .4rem">تسجيل دفعة ${toPlat ? 'من المتجر' : isStore ? 'للمتجر' : 'للمندوب'}</h4><form id="pf" class="grid grid-2">
         <div class="field"><label>المبلغ</label><input class="input" type="number" min="1" max="${Math.abs(s.remaining) - s.pending_payments}" name="amount" data-type="number" value="${Math.abs(s.remaining) - s.pending_payments}" required></div>
-        <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل بنكي / بنكك</option><option value="cash_office">نقداً بالمكتب</option></select></div>
-        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" maxlength="60" placeholder="إلزامي للتحويل"></div>
+        <div class="field"><label>الطريقة</label><select class="input" name="method"><option value="bank_transfer">تحويل عبر حساب زول فود البنكي</option></select></div>
+        <div class="field"><label>رقم المرجع / الإيصال</label><input class="input" name="reference" dir="ltr" minlength="4" maxlength="60" placeholder="رقم العملية من تطبيق البنك" required></div>
         <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="300"></div>
         <p class="tiny muted" style="grid-column:1/-1">تُسجَّل الدفعة «بانتظار التحقق» ولا تُعتبر مكتملة ولا تدخل القيود إلا بعد التحقق من وصول المبلغ فعلياً.</p></form>` : ''}
       <h4 style="margin:1rem 0 .4rem">الطلبات المشمولة (${orders.length})</h4>
@@ -736,19 +735,66 @@ async function adjustmentForm(pre = {}) {
     const b = formData(f);
     const body = { partyType: b.partyType, partyId: Number(b.partyType === 'store' ? b.storeId : b.courierId), amount: b.amount, reason: b.reason, ...(b.orderCode ? { orderCode: b.orderCode } : {}) };
     if (!(await confirmDialog({ title: 'تأكيد التعديل', message: `${moneyText(body.amount)} — ${body.reason}`, confirmText: 'حفظ' }))) return;
-    await api.post('/api/admin/adjustments', body); m.close(); toast('سُجّل التعديل', 'success'); refreshBadges(); router.run();
+    const r = await api.post('/api/admin/adjustments', body); m.close(); toast(r.requested ? 'أُرسل الطلب للمدير العام للموافقة' : 'سُجّل التعديل', 'success'); refreshBadges(); router.run();
   }));
 }
 
 async function pageAdjustments() {
   const c = shell('adjustments', 'التعديلات المالية', can('finance.settle') ? html`<button class="btn btn-primary btn-sm" data-act="new">+ تعديل جديد</button>` : '');
   if (!can('finance.view')) return denied(c);
-  const { adjustments } = await api.get('/api/admin/adjustments');
-  mount(c, html`<div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>التاريخ</th><th>الطرف</th><th>الطلب</th><th>المبلغ</th><th>السبب</th><th>الكشف</th><th>بواسطة</th></tr></thead><tbody>
+  const { adjustments, requests = [] } = await api.get('/api/admin/adjustments');
+  const owner = isGM();
+  const RQ = { pending: ['amber', 'بانتظار المدير'], approved: ['green', 'وافق المدير'], rejected: ['red', 'رفض المدير'] };
+  mount(c, html`<div class="alert info small">🔒 أي تعديل يغيّر رصيد متجر أو مندوب يحتاج موافقة المدير العام — طلبات الموظفين تظهر هنا حتى يبت فيها.</div>
+    ${requests.length ? html`<h3 style="margin:1rem 0 .5rem">طلبات التعديل</h3><div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>الطرف</th><th>الطلب</th><th>المبلغ</th><th>السبب</th><th>طلبها</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${requests.map((r) => html`<tr><td class="num">${r.id}</td><td>${r.party_type === 'store' ? '🏪' : '🛵'} ${r.party_name}</td><td class="num small">${r.order_code || '—'}</td><td><b class="${r.amount < 0 ? 'red' : ''}">${money(r.amount)}</b></td><td class="small">${r.reason}</td>
+        <td class="small">${r.requested_by_name}<div class="tiny muted">${fmtDateTime(r.created_at)}</div></td><td><span class="badge ${RQ[r.status][0]}">${RQ[r.status][1]}</span>${r.decision_note ? html`<div class="tiny muted">${r.decision_note}</div>` : ''}</td>
+        <td>${owner && r.status === 'pending' ? html`<div class="row" style="gap:.3rem"><button class="btn btn-success btn-xs" data-act="rqok" data-id="${r.id}">✓ موافقة</button><button class="btn btn-danger btn-xs" data-act="rqno" data-id="${r.id}">رفض</button></div>` : ''}</td></tr>`)}</tbody></table></div>
+      <h3 style="margin:1rem 0 .5rem">التعديلات المسجّلة</h3>` : ''}
+    <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>التاريخ</th><th>الطرف</th><th>الطلب</th><th>المبلغ</th><th>السبب</th><th>الكشف</th><th>بواسطة</th></tr></thead><tbody>
     ${adjustments.length ? adjustments.map((a) => html`<tr><td class="num">${a.id}</td><td class="small">${fmtDateTime(a.created_at)}</td><td>${a.party_type === 'store' ? '🏪' : '🛵'} ${a.party_name}</td><td class="num small">${a.order_code || '—'}</td>
       <td><b class="${a.amount < 0 ? 'red' : ''}">${money(a.amount)}</b></td><td class="small">${a.reason}</td><td>${a.statement_id ? html`<a class="orange" href="#/statements?open=${a.statement_id}">#${a.statement_id}</a>` : html`<span class="badge amber">الكشف القادم</span>`}</td><td class="small">${a.created_by_name}</td></tr>`)
     : html`<tr><td colspan="8"><div class="empty">لا توجد تعديلات</div></td></tr>`}</tbody></table></div>`);
-  bindActions(c.parentElement, { new: () => adjustmentForm() }, { signal: routeCtl.signal });
+  const decide = async (id, approve) => {
+    const note = await confirmDialog({ title: approve ? 'الموافقة على التعديل' : 'رفض التعديل', message: approve ? 'سيُسجَّل قيد مستقل ويظهر في الكشف القادم للطرف.' : 'يصل الرفض للموظف الذي طلبه.', confirmText: approve ? 'موافقة' : 'رفض', danger: !approve, input: { label: 'ملاحظة (اختياري)', required: false } });
+    if (note === false) return;
+    try { await api.post(`/api/admin/adjustment-requests/${id}/decide`, { approve, note: note || '' }); toast(approve ? 'تم تسجيل التعديل' : 'تم الرفض', 'success'); refreshBadges(); router.run(); } catch (e) { errorToast(e); }
+  };
+  bindActions(c.parentElement, { new: () => adjustmentForm(), rqok: (el) => decide(Number(el.dataset.id), true), rqno: (el) => decide(Number(el.dataset.id), false) }, { signal: routeCtl.signal });
+}
+
+// «الدرع المالي»: every attempt to reuse/fake a transfer or receipt, who is blocked, and the owner's decision.
+/** After a rejection: was it an attempt to cheat (fake receipt / made-up transfer)? Then the person gets a ⛔ strike. */
+const askFake = (who) => confirmDialog({ title: 'هل هي محاولة تزوير؟', message: `لو الإيصال مزيف أو رقم العملية مش حقيقي اضغط «نعم، مزيف»: يُسجَّل ⛔ تحذير على ${who} ويُحجب الحساب لو تكرر. لو المبلغ بس ما وصل لسه، اضغط «لا».`, confirmText: 'نعم، مزيف', cancelText: 'لا', danger: true }).then((x) => x === true);
+
+async function pageFraud() {
+  const c = shell('fraud', '⛔ الدرع المالي');
+  if (!can('finance.view') && !can('orders.view')) return denied(c);
+  const d = await api.get('/api/admin/fraud');
+  const owner = isGM();
+  const ROLE = { customer: '👤 عميل', merchant: '🏪 متجر', courier: '🛵 مندوب' };
+  mount(c, html`<div class="card"><p class="small">كل رقم تحويل وكل صورة إيصال تُستخدم <b>مرة واحدة</b> في كل التطبيق. أي محاولة تكرار أو تزوير ترسل للشخص ⛔ تحذيراً وتصلكم فوراً.
+      بعد <b class="num">${d.config.blockAfter}</b> محاولات خلال <b class="num">${d.config.windowDays}</b> يوم يُحجب الحساب تلقائياً: لا يقدر يطلب أو يدفع أو يستلم طلبات، ويقدر فقط يتواصل مع الإدارة — وتصلكم ⛔ تنبيه لما يكتب. فك الحجب للمدير العام فقط.</p>
+      ${owner ? html`<form id="fcfg" class="row wrap" style="gap:.5rem;margin-top:.6rem"><label class="small">الحجب بعد <input class="input" style="width:5rem" type="number" min="1" max="20" name="blockAfter" value="${d.config.blockAfter}"> محاولات</label><label class="small">خلال <input class="input" style="width:5rem" type="number" min="1" max="365" name="windowDays" value="${d.config.windowDays}"> يوم</label><button class="btn btn-outline btn-sm">حفظ</button></form>` : ''}</div>
+    <h3 style="margin:1rem 0 .5rem">الأشخاص</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الشخص</th><th>الحالة</th><th>المحاولات</th><th>آخر محاولة</th><th></th></tr></thead><tbody>
+      ${d.people.length ? d.people.map((p) => html`<tr><td><b>${p.name}</b> <span class="tiny muted">${ROLE[p.role] || p.role}</span><div class="tiny muted num" dir="ltr">${p.phone}</div></td>
+        <td>${p.fraud_blocked_at ? html`<span class="badge red">⛔ محجوب منذ ${fmtDateTime(p.fraud_blocked_at)}</span><div class="tiny muted">${p.fraud_block_reason || ''}</div>${p.fraud_contact_alert_at ? html`<div class="tiny red">تواصل مع الإدارة ${fmtDateTime(p.fraud_contact_alert_at)}</div>` : ''}` : html`<span class="badge amber">تحذير</span>`}</td>
+        <td class="num">${p.recent} <span class="tiny muted">(الكل ${p.total})</span></td><td class="small">${fmtDateTime(p.last_at)}</td>
+        <td>${owner && p.fraud_blocked_at ? html`<button class="btn btn-sm btn-outline" data-act="unblock" data-id="${p.id}" data-name="${p.name}">فك الحجب</button>` : ''}</td></tr>`)
+      : html`<tr><td colspan="5"><div class="empty">ما في أي محاولة تلاعب ✅</div></td></tr>`}</tbody></table></div>
+    <h3 style="margin:1rem 0 .5rem">سجل المحاولات</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>الوقت</th><th>الشخص</th><th>النوع</th><th>التفاصيل</th><th>بلّغ</th></tr></thead><tbody>
+      ${d.events.length ? d.events.map((e) => html`<tr><td class="small">${fmtDateTime(e.created_at)}</td><td>${e.name} <span class="tiny muted num" dir="ltr">${e.phone}</span></td><td><span class="badge red">${e.kindAr}</span></td><td class="small">${e.detail || '—'}</td><td class="small">${e.reported_by_name || 'النظام'}</td></tr>`)
+      : html`<tr><td colspan="5"><div class="empty">السجل فارغ</div></td></tr>`}</tbody></table></div>`);
+  $('#fcfg', c)?.addEventListener('submit', (e) => { e.preventDefault(); const b = formData(e.target); busy(e.target.querySelector('button'), async () => { await api.put('/api/admin/fraud/config', { blockAfter: Number(b.blockAfter), windowDays: Number(b.windowDays) }); toast('تم الحفظ', 'success'); router.run(); }); });
+  bindActions(c.parentElement, {
+    unblock: async (el) => {
+      const note = await confirmDialog({ title: `فك حجب ${el.dataset.name}`, message: 'السجل يبقى كما هو. أي محاولة جديدة تُحسب من الآن.', confirmText: 'فك الحجب', input: { label: 'سبب فك الحجب (يُحفظ في السجل)', required: true, min: 5 } });
+      if (!note) return;
+      try { await api.post(`/api/admin/fraud/${el.dataset.id}/unblock`, { note }); toast('تم فك الحجب', 'success'); refreshBadges(); router.run(); } catch (e) { errorToast(e); }
+    },
+  }, { signal: routeCtl.signal });
 }
 
 async function pageLedger({ query }) {
@@ -812,7 +858,7 @@ async function pageChats({ query }) {
 async function pageChatThread({ params }) {
   const c = shell('chats', '💬 محادثة دعم');
   const id = Number(params.id);
-  let lastKey = '', cases = [];
+  let lastKey = '', cases = [], fraud = null;
   const WHO = { customer: '👤 العميل', store: '🏪 المتجر', courier: '🛵 المندوب', omar: '⚖️ عمر', maryam: '💰 مريم', khalid: '🛵 خالد', noura: '🏪 نورة', sarah: '🎧 سارة', manager: '🧑🏾‍💼 المدير' };
   const WHAT = { claim: 'قدّم الشكوى', admit: 'اعترف بالخطأ', explain: 'قدّم توضيحاً', reject: 'رفض الشكوى', note: 'كتب', 'remedy:refund': 'اختار إرجاع المبلغ', 'remedy:replace': 'اختار تجهيز بديل', refund_sent: 'أكد التحويل', refund_ref: 'رقم التحويل', replacement_sent: 'أكد إرسال البديل', apology: 'كتب الاعتذار',
     accepted_explanation: 'اقتنع بالتوضيح', objected: 'غير مقتنع', remedy_confirmed: 'أكد استلام التعويض', remedy_not_received: 'قال إن التعويض ما وصل', escalated: 'رفعها للمدير', reminded_store: 'ذكّر المتجر', customer_right: 'قرر: العميل على حق', store_right: 'قرر: المتجر على حق', joint_opened: 'فتح غرفة مشتركة', joint_closed: 'أغلق الغرفة المشتركة', joint_msg: 'في الغرفة المشتركة', resolved: 'أقفل القضية', closed: 'أقفل القضية' };
@@ -843,6 +889,7 @@ async function pageChatThread({ params }) {
       <div class="card" style="margin-top:.6rem"><div class="row between wrap"><div><h3>${{ customer: '👤', merchant: '🏪', courier: '🛵' }[t.role]} ${t.user.name} <span class="tiny muted">${t.roleAr}${t.store ? ` — ${t.store.name}` : ''}</span></h3>
         <div class="small muted"><span class="num" dir="ltr">${t.user.phone}</span> · <span class="num">${t.code}</span> · بدأت ${fmtDateTime(t.createdAt)}</div></div>
         <div class="row wrap"><span class="badge ${CHAT_STAGE_CLS[t.stage]}">${t.stageAr}</span>${t.deptAr ? html`<span class="badge">${t.deptAr} — ${t.with.name}</span>` : ''}</div></div>
+        ${fraud ? html`<div class="alert danger small" style="margin-top:.5rem">⛔ <b>${fraud.blockedAt ? 'حساب محجوب' : 'عليه محاولات تلاعب مالي'}</b> — ${fraud.strikes} محاولة مسجّلة${fraud.reason ? ` · ${fraud.reason}` : ''}. <a href="#/fraud">راجع السجل</a> قبل أي إجراء مالي.</div>` : ''}
         ${t.escalationReason ? html`<div class="alert warn small" style="margin-top:.5rem">⚠️ سبب التحويل للمدير: ${t.escalationReason}</div>` : ''}
         <div class="row wrap small" style="margin-top:.4rem">${t.order ? html`<span>🧾 الطلب <b class="num">${t.order.code}</b> ${statusBadge(t.order.status)}</span>` : ''}${t.complaint ? html`<a href="#/complaints">📝 الشكوى <b class="num">${t.complaint.code}</b> (${t.complaint.status})</a>` : ''}</div></div>
       ${cases.map(casePanel)}
@@ -861,7 +908,7 @@ async function pageChatThread({ params }) {
       try { const r = await api.post(`/api/admin/chats/${id}/reply`, { text: v }); ta.value = ''; draw(r.thread); toast('تم إرسال الرد', 'success'); } catch (er) { errorToast(er); }
     });
   };
-  const load = async () => { const d = await api.get(`/api/admin/chats/${id}`); cases = d.cases || []; draw(d.thread); refreshBadges(); };
+  const load = async () => { const d = await api.get(`/api/admin/chats/${id}`); cases = d.cases || []; fraud = d.fraud || null; draw(d.thread); refreshBadges(); };
   await load();
   bind(c, {
     case: async (el) => {
@@ -1316,7 +1363,8 @@ async function pageAds({ query }) {
       else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'cancel') { note = await confirmDialog({ title: 'إلغاء الحملة', message: 'سيتوقف ظهورها فوراً. أي استرداد يتم خارج التطبيق.', confirmText: 'إلغاء الحملة', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'free') { note = await confirmDialog({ title: 'تفعيل مجاني', message: 'الحملة تتفعّل بدون دفع (مثلاً خلال فترة الإطلاق).', confirmText: 'تفعيل مجاناً', input: { label: 'ملاحظة', required: false } }); if (note === false || note === null) return; }
-      await busy(el, async () => { await api.post(`/api/admin/ads/${id}/decide`, { action: act, note: typeof note === 'string' ? note : '' }); toast('تم', 'success'); refreshBadges(); router.run(); });
+      const fake = act === 'reject' && a.price > 0 && a.status === 'submitted' ? await askFake('المتجر') : false;
+      await busy(el, async () => { await api.post(`/api/admin/ads/${id}/decide`, { action: act, note: typeof note === 'string' ? note : '', fake }); toast('تم', 'success'); refreshBadges(); router.run(); });
     },
   });
   // live pound preview while the owner edits dollar prices or the rate
@@ -1522,7 +1570,8 @@ async function pageErrands() {
       no: async (el) => {
         const reason = await confirmDialog({ title: 'رفض التحويل', message: 'المشوار بيتلغى وبيتبلّغ العميل بالسبب.', confirmText: 'رفض', danger: true, input: { placeholder: 'السبب — مثلاً: المبلغ ما وصل الحساب' } });
         if (reason === false) return;
-        busy(el, async () => { await api.post(`/api/admin/errands/${el.dataset.id}/decide`, { action: 'reject', reason: typeof reason === 'string' ? reason : undefined }); toast('تم الرفض', 'info'); load(); });
+        const fake = await askFake('العميل');
+        busy(el, async () => { await api.post(`/api/admin/errands/${el.dataset.id}/decide`, { action: 'reject', reason: typeof reason === 'string' ? reason : undefined, fake }); toast(fake ? '⛔ تم الرفض وتسجيل محاولة تزوير' : 'تم الرفض', 'info'); load(); });
       },
     });
     $('#ecf').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; busy($('#ecok'), async () => { await api.put('/api/admin/errands/config', { enabled: f.enabled.checked, minFee: Number(f.minFee.value) || 0 }); toast('تم الحفظ', 'success'); }); });
@@ -2018,9 +2067,9 @@ const router = createRouter([
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
   ['/errands', authed(pageErrands)],
-  ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
+  ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile, isGM }))],
   ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
-  ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
+  ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/fraud', authed(pageFraud)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
