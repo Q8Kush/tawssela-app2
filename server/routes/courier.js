@@ -1,10 +1,11 @@
 // Courier endpoints: availability, dispatch requests, active delivery workflow, wallet.
 import { q } from '../db.js';
 import { bad, forbidden, notFound } from '../lib/http.js';
+import { err } from '../lib/security.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
-import { roadKm } from '../lib/geo.js';
+import { roadKm, haversineKm } from '../lib/geo.js';
 import { publish } from '../lib/events.js';
 import { courierPosition, courierEarnings } from '../lib/ledger.js';
 import { getOrder, orderDetail, courierArrived, courierPickup, courierDepart, courierDeliver, courierFail, courierCodLocked, STATUS_AR } from '../lib/orders.js';
@@ -126,9 +127,17 @@ export function registerCourier(r) {
     approved(user);
     const o = getOrder(Number(params.id));
     if (!o) throw notFound('الطلب غير موجود');
-    const b = parse({ photo: v.str({ max: 8_000_000, optional: true }) }, body || {});
+    const b = parse({ photo: v.str({ max: 8_000_000, optional: true }), farReason: v.str({ min: 3, max: 200, optional: true }) }, body || {});
+    // Handing over far from the drop-off (by the courier's last fresh GPS fix) needs a reason, which management sees.
+    const me = q.get('SELECT lat, lng, location_at FROM courier_profiles WHERE user_id = ?', user.id);
+    const fresh = me?.lat != null && me.location_at && Date.now() - Date.parse(String(me.location_at).replace(' ', 'T') + 'Z') < 3 * 60e3;
+    const offKm = fresh && o.lat != null ? Math.round(haversineKm(me.lat, me.lng, o.lat, o.lng) * 10) / 10 : null;
+    const limitKm = Number(getSetting('deliver_max_km', 1)) || 1;
+    if (offKm !== null && offKm > limitKm && !b.farReason) throw err(409, `موقعك بعيد ${offKm} كم عن عنوان التسليم — لو سلّمت الطلب في مكان تاني اكتب السبب`, `You are ${offKm} km from the drop-off — give a reason if you handed it over elsewhere`, { code: 'FAR_FROM_DROPOFF', km: offKm });
     const photo = b.photo ? saveDataUrl(b.photo, { visibility: 'public', field: 'proof' }).url : null;
     courierDeliver(o, user, photo);
+    if (offKm !== null) q.run('UPDATE orders SET delivered_off_km = ?, delivered_off_reason = ?, needs_review = CASE WHEN ? THEN 1 ELSE needs_review END WHERE id = ?', offKm, offKm > limitKm ? b.farReason : null, offKm > limitKm ? 1 : 0, o.id);
+    if (offKm !== null && offKm > limitKm) audit(user, 'order.delivered_far', 'order', o.id, { km: offKm, reason: b.farReason });
     return { order: orderDetail(o.id) };
   });
   r.post('/api/courier/orders/:id/fail', guard, ({ user, params, body }) => {

@@ -689,7 +689,7 @@ async function pageReview() {
   mount(c, html`<p class="small muted" style="margin-bottom:.8rem">طلبات أُلغيت بعد قبول المتجر أو تعثّر توصيلها. راجع كل حالة: إن احتاجت تصحيحاً مالياً (تعويض المتجر أو المندوب) أضف تعديلاً، وإلا علّمها «تمت المراجعة».</p>
     <div class="table-wrap"><table class="table"><thead><tr><th>الطلب</th><th>المتجر</th><th>الحالة</th><th>المرحلة</th><th>السبب</th><th>القيمة</th><th></th></tr></thead><tbody>
     ${orders.length ? orders.map((o) => html`<tr><td class="num click" data-act="order" data-id="${o.id}"><b>${o.code}</b></td><td>${o.store_name}</td><td>${statusBadge(o.status)}</td><td class="small">${CANCEL_STAGE_AR[o.cancel_stage] || '—'}${o.cancelled_by ? html`<div class="tiny muted">بواسطة ${o.cancelled_by}</div>` : ''}</td>
-      <td class="small">${o.cancel_reason || o.failure_reason || '—'}</td><td>${money(o.total)}</td>
+      <td class="small">${o.cancel_reason || o.failure_reason || (o.delivered_off_reason ? `📍 تسليم على بُعد ${o.delivered_off_km} كم: ${o.delivered_off_reason}` : '—')}</td><td>${money(o.total)}</td>
       <td><div class="row">${can('orders.intervene') ? html`<button class="btn btn-sm btn-outline" data-act="ok" data-id="${o.id}">تمت المراجعة</button>` : ''}${can('finance.settle') ? html`<button class="btn btn-sm btn-primary" data-act="adj" data-code="${o.code}" data-store="${o.store_id}" data-courier="${o.courier_id || ''}">تعديل مالي</button>` : ''}</div></td></tr>`)
       : html`<tr><td colspan="7"><div class="empty"><div class="big">✅</div>لا توجد طلبات بانتظار المراجعة</div></td></tr>`}</tbody></table></div>`);
   bind(c, {
@@ -881,6 +881,9 @@ async function orderDrawer(id) {
         ${o.payment_method === 'direct_store' ? html`<dt>الدفع للمتجر</dt><dd>${o.payment_status === 'confirmed' ? html`<span class="badge green">أكّده المتجر</span>` : html`<span class="badge amber">غير مؤكَّد</span>`}</dd>` : ''}
         ${o.cancel_stage ? html`<dt>مرحلة الإلغاء</dt><dd>${CANCEL_STAGE_AR[o.cancel_stage]} · بواسطة ${o.cancelled_by}</dd>` : ''}
         ${o.reject_reason || o.cancel_reason || o.failure_reason ? html`<dt>السبب</dt><dd class="red">${o.reject_reason || o.cancel_reason || o.failure_reason}</dd>` : ''}
+        ${o.delivered_off_reason ? html`<dt>تسليم بعيد</dt><dd class="red">📍 المندوب كان على بُعد <span class="num">${o.delivered_off_km}</span> كم من العنوان — السبب: ${o.delivered_off_reason}</dd>` : o.delivered_off_km != null ? html`<dt>موقع التسليم</dt><dd class="small muted">على بُعد <span class="num">${o.delivered_off_km}</span> كم من العنوان</dd>` : ''}
+        ${o.proof_photo ? html`<dt>صورة التسليم</dt><dd><a href="${o.proof_photo}" target="_blank" rel="noopener">📸 فتح الصورة</a></dd>` : ''}
+        ${o.recipient_name ? html`<dt>المستلم</dt><dd>🎁 ${o.recipient_name} · <span class="num" dir="ltr">${o.recipient_phone}</span>${o.abroad ? ' · مغترب' : ''}</dd>` : ''}
         ${o.needs_review ? html`<dt>مالياً</dt><dd><span class="badge amber">بحاجة لمراجعة</span></dd>` : ''}
         ${o.statement_id ? html`<dt>كشف المتجر</dt><dd><a class="orange bold" href="#/statements?open=${o.statement_id}">#${o.statement_id}</a></dd>` : ''}</dl></div>
       ${disp ? html`<div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.4rem">عروض التوصيل</h4>

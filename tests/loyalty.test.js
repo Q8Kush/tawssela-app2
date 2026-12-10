@@ -32,6 +32,8 @@ const order = (token, extra) => api('POST', '/api/customer/orders', { token, bod
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  // couriers in these flows hand over without moving their GPS to the address
+  setSetting('deliver_max_km', 10000);
   q.run("UPDATE stores SET open_time = '00:00', close_time = '00:00'");
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -142,4 +144,23 @@ test('weekly hours and holiday closure: closed day and holiday shown to customer
   assert.match(card.closedReason, /إجازة العيد/);
   await ok(api('PATCH', '/api/merchant/store', { token: mer, body: { closed_until: null } }));
   assert.equal((await ok(api('GET', `/api/stores/${mine.id}`))).store.open, true);
+});
+
+test('handover far from the address needs a reason (seen by management); one transfer number pays one order', async () => {
+  setSetting('deliver_max_km', 1);
+  const o = (await ok(place(local, localAddr))).order;
+  const courierId = q.get("SELECT id FROM users WHERE phone = '0933000001'").id;
+  q.run("UPDATE orders SET status = 'ON_THE_WAY', courier_id = ?, payment_status = 'confirmed' WHERE id = ?", courierId, o.id);
+  q.run("UPDATE courier_profiles SET lat = ?, lng = ?, location_at = datetime('now') WHERE user_id = ?", o.lat + 0.05, o.lng, courierId);
+  const far = await api('POST', `/api/courier/orders/${o.id}/deliver`, { token: courier, body: {} });
+  assert.equal(far.status, 409);
+  assert.equal(far.data.details.code, 'FAR_FROM_DROPOFF');
+  const d = (await ok(api('POST', `/api/courier/orders/${o.id}/deliver`, { token: courier, body: { farReason: 'استلم في بوابة الحي' } }))).order;
+  assert.equal(d.status, 'DELIVERED');
+  assert.ok(d.delivered_off_km > 1);
+  assert.equal(d.delivered_off_reason, 'استلم في بوابة الحي');
+  setSetting('deliver_max_km', 10000);
+  const body = { storeId: burger.id, addressId: localAddr, items: [item()], paymentMethod: 'direct_store', paymentRef: 'SAMEREF77', receiptDataUrl: PNG };
+  await ok(api('POST', '/api/customer/orders', { token: local, body }));
+  assert.equal((await api('POST', '/api/customer/orders', { token: local, body })).status, 409);
 });

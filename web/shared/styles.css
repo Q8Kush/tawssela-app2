@@ -1,3 +1,4 @@
+[hidden] { display: none !important; } /* the hidden attribute always wins over .row/.col/.grid display rules */
 /* توصيلة — Design system v2 «الأناقة الهادئة»: each app has its own brand colour (see the theme layer at the end), gold accents, light & dark mode. RTL-first. */
 :root {
   --orange: #FF5A00; --orange-600: #E64F00; --orange-50: #FFF1EA; --orange-100: #FFE2D1;

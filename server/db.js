@@ -1109,6 +1109,9 @@ const MIGRATIONS = [
   ['stores', 'week_hours', 'TEXT'],
   ['stores', 'closed_until', 'TEXT'],
   ['stores', 'closed_note', 'TEXT'],
+  // How far from the drop-off the courier was when marking the order delivered (GPS), and the reason when far.
+  ['orders', 'delivered_off_km', 'REAL'],
+  ['orders', 'delivered_off_reason', 'TEXT'],
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

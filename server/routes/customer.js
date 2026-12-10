@@ -144,6 +144,10 @@ export function registerCustomer(r) {
     if (!b.recipient && !isSudanPhone(user.phone)) throw bad('رقمك من خارج السودان: اكتب اسم ورقم الشخص اللي بيستلم الطلب');
     const store = q.get('SELECT bank_account_no FROM stores WHERE id = ?', b.storeId);
     if (!store?.bank_account_no) throw bad('هذا المتجر لم يضف حسابه البنكي بعد، فلا يمكن الدفع له حالياً');
+    // One transfer pays for one order: the same transaction number can't be used again at the same store.
+    if (q.get("SELECT 1 FROM orders WHERE store_id = ? AND payment_ref = ? COLLATE NOCASE AND payment_method = 'direct_store' AND status NOT IN ('CANCELLED','REJECTED') AND COALESCE(payment_status,'') <> 'rejected'", b.storeId, ref)) {
+      throw conflict('رقم العملية ده مستخدم في طلب سابق — كل تحويل لطلب واحد. لو حوّلت تاني اكتب رقم التحويل الجديد');
+    }
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
     const order = placeOrder({ user, input: { ...b, paymentRef: ref }, address: a, rxFile: b.rxFile });
     q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);

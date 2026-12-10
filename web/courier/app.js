@@ -31,8 +31,15 @@ function startTracking() {
   st.watchId = navigator.geolocation.watchPosition((pos) => {
     if (Date.now() - st.lastSent < 15000) return;
     st.lastSent = Date.now();
-    api.post('/api/courier/location', { lat: pos.coords.latitude, lng: pos.coords.longitude }).catch(() => {});
-  }, () => {}, { enableHighAccuracy: true, maximumAge: 10000 });
+    api.post('/api/courier/location', { lat: pos.coords.latitude, lng: pos.coords.longitude }).then(() => {
+      // The home page warning was drawn from the last known position: turn it green as soon as a fresh one is in.
+      const el = document.querySelector('[data-gps]');
+      if (el && !el.classList.contains('ok')) { el.classList.replace('danger', 'ok'); el.textContent = '📡 موقعك محدّث الآن'; }
+    }).catch(() => {});
+  }, () => {
+    const el = document.querySelector('[data-gps]');
+    if (el) { el.classList.replace('ok', 'danger'); el.textContent = '📡 ما قدرنا نحدد موقعك — اسمح للتطبيق بالوصول للموقع (GPS) من إعدادات الجوال، وإلا لن تصلك عروض'; }
+  }, { enableHighAccuracy: true, maximumAge: 10000 });
 }
 function stopTracking() { if (st.watchId !== null) navigator.geolocation.clearWatch(st.watchId); st.watchId = null; }
 
@@ -55,7 +62,7 @@ async function pageHome() {
     <div class="online-card ${shift ? 'on' : ''}"><div class="grow"><h2>${shift ? 'ورديتك مفتوحة' : 'لا توجد وردية مفتوحة'}</h2>
       <p class="small" style="opacity:.85">${shift ? html`منذ ${durationAr(shift.started_at)} · <span class="num">${shift.deliveries}</span> توصيلة · ${money(shift.earnings)}` : 'افتح وردية لتصلك عروض التوصيل في مدينتك'}</p></div>
       <button class="btn ${shift ? 'btn-dark' : 'btn-primary'}" style="${shift ? '' : 'background:var(--gold);color:var(--on-gold)'}" data-act="${shift ? 'close' : 'open'}">${shift ? 'إغلاق الوردية' : 'بدء الوردية'}</button></div>
-    ${shift ? html`<div class="alert ${gpsOk ? 'ok' : 'danger'}" style="margin-top:.8rem">${gpsOk ? html`📡 موقعك محدّث (قبل <span class="num">${eligibility.gpsAgeSec}</span> ث)` : '📡 موقعك غير محدّث — افتح التطبيق واسمح بالوصول للموقع، وإلا لن تصلك عروض'}</div>` : ''}
+    ${shift ? html`<div class="alert ${gpsOk ? 'ok' : 'danger'}" data-gps style="margin-top:.8rem">${gpsOk ? html`📡 موقعك محدّث (قبل <span class="num">${eligibility.gpsAgeSec}</span> ث)` : '📡 موقعك غير محدّث — افتح التطبيق واسمح بالوصول للموقع، وإلا لن تصلك عروض'}</div>` : ''}
     <div id="push-nudge"></div>
     ${position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 لديك نقد من طلبات قديمة: ${money(position.cashHeld)} — سلّمه للإدارة.</div>` : ''}
     ${active ? html`<a class="alert dark" href="#/active" style="margin-top:.8rem;display:flex">🛵 مهمة جارية: <b class="num">#${active.code}</b> — ${active.store.name}<span class="grow"></span>متابعة ←</a>` : ''}

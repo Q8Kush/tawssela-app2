@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+let refSeq = 700000; // one transfer number per order
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-ads-'));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
@@ -195,7 +196,7 @@ test('pay-on-results: fee only for orders from the ad, posted to the ledger and 
   // order from the ad vs. organic order
   const prod = q.get('SELECT id FROM products WHERE store_id = ? AND active = 1 AND in_stock = 1 AND requires_rx = 0 AND id NOT IN (SELECT product_id FROM modifier_groups WHERE min_select > 0) ORDER BY price DESC LIMIT 1', pizza.id);
   const req = [];
-  const place = async (extra) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pizza.id, addressId, items: [{ productId: prod.id, qty: 3, optionIds: req }], paymentMethod: 'direct_store', paymentRef: 'TRX778899', receiptDataUrl: PNG, ...extra } }))).order;
+  const place = async (extra) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pizza.id, addressId, items: [{ productId: prod.id, qty: 3, optionIds: req }], paymentMethod: 'direct_store', paymentRef: `TRX${++refSeq}`, receiptDataUrl: PNG, ...extra } }))).order;
   const noTap = await place({ adCampaignId: perf.id });
   assert.equal(q.get('SELECT ad_campaign_id FROM orders WHERE id = ?', noTap.id).ad_campaign_id, null, 'no fee without a recorded tap by this customer');
   await ok(api('POST', '/api/ads/track', { token: customer, body: { click: perf.id } }));

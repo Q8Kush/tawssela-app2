@@ -8,6 +8,7 @@ import { recordVisit } from '../lib/stats.js';
 import { limit } from '../lib/security.js';
 import { STATUS_AR } from '../lib/orders.js';
 import * as places from '../lib/places.js';
+import { errandConfig, platformBank } from '../lib/errands.js';
 
 export const VERTICALS = [
   { key: 'restaurant', name: 'المطاعم', emoji: '🍽️' },
@@ -76,7 +77,8 @@ export function registerPublic(r) {
     currency: 'ج.س',
     support: supportPhone(),
     whatsapp: waConfigured() ? businessNumber() : '',
-    googleMapsKey: process.env.GOOGLE_MAPS_BROWSER_KEY || '', // browser key (restricted to our site) → Google map in the location picker
+    googleMapsKey: process.env.GOOGLE_MAPS_BROWSER_KEY || '',
+    errands: errandConfig().enabled && !!platformBank()?.accountNo, // «وصّل لي» shown only when on and ZOL FOOD's account is set // browser key (restricted to our site) → Google map in the location picker
   }));
 
   // Address from the map pin, place search, and locations pasted from Google Maps links.

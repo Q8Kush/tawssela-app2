@@ -908,7 +908,7 @@ export function registerAdmin(r) {
   });
   r.get('/api/admin/orders-review', P('orders.view'), ({ user }) => {
     const cs = citySql(user, 'o.city_id');
-    return { orders: q.all(`SELECT o.id, o.code, o.status, o.cancel_stage, o.cancel_reason, o.failure_reason, o.cancelled_by, o.total, o.updated_at, s.name AS store_name, o.store_id, o.courier_id
+    return { orders: q.all(`SELECT o.id, o.code, o.status, o.cancel_stage, o.cancel_reason, o.failure_reason, o.delivered_off_km, o.delivered_off_reason, o.cancelled_by, o.total, o.updated_at, s.name AS store_name, o.store_id, o.courier_id
       FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.needs_review = 1 AND ${cs.sql} ORDER BY o.id DESC LIMIT 200`, ...cs.params) };
   });
   r.post('/api/admin/orders/:id/reviewed', P('orders.intervene'), ({ user, params, body }) => {

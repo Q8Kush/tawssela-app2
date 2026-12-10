@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+let refSeq = 700000; // one transfer number per order
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-om-'));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = 'test-secret';
@@ -13,7 +14,7 @@ process.env.AUTH_RATE_LIMIT = '10000';
 process.env.PUSH_DISABLED = 'true';
 const H = await import('./_helpers.js');
 
-const { openDb, q } = await import('../server/db.js');
+const { openDb, q, setSetting } = await import('../server/db.js');
 const { seed } = await import('../server/seed.js');
 const { createServer } = await import('../server/app.js');
 const { runDispatch } = await import('../server/lib/dispatch.js');
@@ -35,6 +36,8 @@ let admin, customer, merchant, c1, c2, c3, burger, pharmacy, market, addressId, 
 before(async () => {
   openDb(path.join(dir, 'test.db'));
   seed({ demo: true });
+  // couriers in these flows hand over without moving their GPS to the address
+  setSetting('deliver_max_km', 10000);
   q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE role = 'staff'"); // owner-approved demo staff
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -58,7 +61,7 @@ const burgerItem = () => {
   const p = q.get("SELECT * FROM products WHERE store_id = ? AND name = 'كلاسيك برجر'", burger.id);
   return { productId: p.id, qty: 2, optionIds: [q.get("SELECT o.id FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id WHERE g.product_id = ? AND o.name = 'ساندوتش فقط'", p.id).id] };
 };
-const place = async (body = {}) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG, ...body } }))).order;
+const place = async (body = {}) => (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: burger.id, addressId, items: [burgerItem()], paymentMethod: 'direct_store', paymentRef: `TRX${++refSeq}`, receiptDataUrl: PNG, ...body } }))).order;
 const offersOf = async (t) => (await ok(api('GET', '/api/courier/offers', { token: t }))).offers;
 
 test('payment: customer pays the store directly; legacy cod/bankak are refused for new orders', async () => {
@@ -272,7 +275,7 @@ test('17: courier earnings statement and verified payout', async () => {
 
 test('20: pharmacy and supermarket orders stay in their own ledgers and statements', async () => {
   const pr = q.get("SELECT id FROM products WHERE store_id = ? AND name = 'بنادول 500 مجم'", pharmacy.id);
-  const po = (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pharmacy.id, addressId, items: [{ productId: pr.id, qty: 2 }], paymentMethod: 'direct_store', paymentRef: 'TRX123456', receiptDataUrl: PNG } }))).order;
+  const po = (await ok(api('POST', '/api/customer/orders', { token: customer, body: { storeId: pharmacy.id, addressId, items: [{ productId: pr.id, qty: 2 }], paymentMethod: 'direct_store', paymentRef: `TRX${++refSeq}`, receiptDataUrl: PNG } }))).order;
   assert.equal(po.vertical, 'pharmacy');
   const sum = await ok(api('GET', `/api/admin/finance/summary?from=${encodeURIComponent('2000-01-01T00:00:00Z')}`, { token: admin }));
   assert.ok(sum.segments.restaurant.orders > 0 && 'pharmacy' in sum.segments && 'supermarket' in sum.segments);

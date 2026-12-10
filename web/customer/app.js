@@ -233,7 +233,7 @@ async function pageHome() {
       <a class="vtile dark" href="#/v/pharmacy"><span class="e">💊</span><div><h3>الصيدليات</h3><span class="tiny"><span class="num">${d.counts.pharmacy}</span> صيدلية</span></div></a>
       <a class="vtile" href="#/v/supermarket"><span class="e">🛒</span><div><h3>السوبر ماركت</h3><span class="tiny"><span class="num">${d.counts.supermarket}</span> متجر</span></div></a>
     </div>
-    <a class="install-card" href="#/errand" style="text-decoration:none"><span>📦</span><div><b>وصّل لي أي حاجة</b><small>مستندات، مفاتيح، شنطة، أكل من البيت… المندوب يستلم من مكان ويسلّم في مكان</small></div><span class="go">اطلب مشوار</span></a>
+    ${state.meta.errands ? html`<a class="install-card" href="#/errand" style="text-decoration:none"><span>📦</span><div><b>وصّل لي أي حاجة</b><small>مستندات، مفاتيح، شنطة، أكل من البيت… المندوب يستلم من مكان ويسلّم في مكان</small></div><span class="go">اطلب مشوار</span></a>` : ''}
     <button class="install-card" data-act="family"><span>🎁</span><div><b>اطلب لأهلك في السودان</b><small>من السعودية، الخليج أو أي مكان — إنت تدفع، وهم يستلموا لحد البيت</small></div><span class="go">كيف؟</span></button>
     <div id="favrow"></div>
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
@@ -290,6 +290,7 @@ function rotate(id, slideCount) {
 
 // ---------------- Vertical listing ----------------
 async function pageVertical({ params, query }) {
+  if (!state.cityId) return chooseCity(true); // opened from a shared link before choosing a city
   renderTop();
   const v = params.vertical;
   const titles = { restaurant: 'المطاعم 🍽️', pharmacy: 'الصيدليات 💊', supermarket: 'السوبر ماركت 🛒', all: 'كل المتاجر' };
@@ -321,6 +322,7 @@ async function pageSearch({ query }) {
   }
   view.innerHTML = '<div class="center"><div class="spinner"></div></div>';
   let d;
+  if (!state.cityId) return chooseCity(true);
   try { d = await api.cached(`/api/search?cityId=${state.cityId}&q=${encodeURIComponent(query.q)}${pointQs()}`); } catch (e) { mount(view, html`<div class="empty">${e.message}</div>`); return; }
   mount(view, html`
     <div class="section"><h3>المتاجر (<span class="num">${d.stores.length}</span>)</h3>
@@ -371,8 +373,8 @@ async function pageStore({ params, query }) {
       <p class="small muted">${s.description}</p>
       ${s.promoText ? html`<div class="alert info" style="margin-top:.6rem">🏷️ ${s.promoText}</div>` : ''}
       ${!s.open ? html`<div class="alert danger" style="margin-top:.6rem">⛔ ${s.closedReason}. يمكنك تصفح القائمة والطلب لاحقاً.</div>` : ''}
-      ${s.week ? html`<details style="margin-top:.5rem"><summary class="small muted" style="cursor:pointer">🕒 ساعات العمل ${s.week[s.today]?.hours ? html`اليوم <span class="num">${s.week[s.today].hours.from === s.week[s.today].hours.to ? '24 ساعة' : `${s.week[s.today].hours.from} - ${s.week[s.today].hours.to}`}</span>` : 'اليوم: مغلق'}</summary>
-        <div class="card flat" style="margin-top:.4rem">${s.week.map((w, i) => html`<div class="sum-row small ${i === s.today ? 'bold' : ''}"><span>${w.day}</span><span class="num">${!w.hours ? html`<span class="red">مغلق</span>` : w.hours.from === w.hours.to ? '24 ساعة' : `${w.hours.from} - ${w.hours.to}`}</span></div>`)}</div></details>` : ''}
+      ${s.week ? html`<details style="margin-top:.5rem"><summary class="small muted" style="cursor:pointer">🕒 ساعات العمل ${s.week[s.today]?.hours ? html`اليوم ${s.week[s.today].hours.from === s.week[s.today].hours.to ? html`<span class="num">24</span> ساعة` : html`<span class="num" dir="ltr">${s.week[s.today].hours.from} - ${s.week[s.today].hours.to}</span>`}` : 'اليوم: مغلق'}</summary>
+        <div class="card flat" style="margin-top:.4rem">${s.week.map((w, i) => html`<div class="sum-row small ${i === s.today ? 'bold' : ''}"><span>${w.day}</span><span>${!w.hours ? html`<span class="red">مغلق</span>` : w.hours.from === w.hours.to ? html`<span class="num">24</span> ساعة` : html`<span class="num" dir="ltr">${w.hours.from} - ${w.hours.to}</span>`}</span></div>`)}</div></details>` : ''}
       <div class="metrics">
         <div><b>⭐ <span class="num">${s.rating ?? '—'}</span></b><span>${s.ratingCount} تقييم</span></div>
         <div><b class="num">${s.etaMinutes}</b><span>دقيقة</span></div>
