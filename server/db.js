@@ -1128,6 +1128,10 @@ export function arNorm(s) {
     .toLowerCase();
 }
 
+/** A bank transfer number as one canonical string: Arabic digits → 0-9, upper case, letters and digits only
+ *  (so «trx 12-34» and «TRX1234» are the same transfer). */
+export const normRef = (v) => (v == null ? '' : String(v).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).toUpperCase().replace(/[^A-Z0-9]/g, ''));
+
 /** @type {import('node:sqlite').DatabaseSync} */
 let db;
 
@@ -1162,6 +1166,7 @@ export function openDb(file = config.dbFile) {
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
+  db.function('ref_norm', { deterministic: true }, (v) => normRef(v));
   return db;
 }
 

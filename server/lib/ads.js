@@ -17,6 +17,7 @@ import { config } from '../config.js';
 import { bad, conflict, notFound } from './http.js';
 import { notify } from './events.js';
 import { postAdCampaignPaid, postJournal } from './ledger.js';
+import { refUsed } from './payref.js';
 
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
@@ -268,12 +269,7 @@ export function assertCleanBannerText(...texts) {
 }
 /** A transfer number already used for another payment (promotion, registration fee or order) is refused. */
 export function assertRefUnused(ref, { exceptCampaign = 0 } = {}) {
-  const r = String(ref || '').trim();
-  if (!r) return;
-  const used = q.get("SELECT 1 FROM ad_campaigns WHERE pay_ref = ? AND id <> ? AND status NOT IN ('rejected','cancelled')", r, exceptCampaign)
-    || q.get("SELECT 1 FROM stores WHERE reg_fee_ref = ? AND reg_fee_status IN ('submitted','paid')", r)
-    || q.get("SELECT 1 FROM orders WHERE payment_ref = ? AND status NOT IN ('CANCELLED','REJECTED')", r);
-  if (used) throw conflict('رقم العملية مستخدم في دفعة سابقة — أرفق إيصال التحويل الخاص بهذا الطلب');
+  if (refUsed(ref, { exceptCampaign })) throw conflict('رقم العملية مستخدم في دفعة سابقة — أرفق إيصال التحويل الخاص بهذا الطلب');
 }
 
 /** Merchant books a package or slot and sends the payment receipt. */

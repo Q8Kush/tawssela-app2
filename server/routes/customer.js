@@ -9,6 +9,7 @@ import { limit } from '../lib/security.js';
 import * as loyalty from '../lib/loyalty.js';
 import { once } from '../lib/idem.js';
 import { storeCard } from './public.js';
+import { assertFreshRef, normRef } from '../lib/payref.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
@@ -122,7 +123,7 @@ export function registerCustomer(r) {
     limit(`errand:${user.id}`, 10, 3600e3, 'مشاوير كثيرة خلال ساعة، حاول لاحقاً');
     const b = parse({ ...errandShape, paymentRef: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
     if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني');
-    if (q.get("SELECT 1 FROM orders WHERE payment_ref = ? AND payment_method = 'platform_bank' AND payment_status <> 'rejected'", b.paymentRef.trim())) throw conflict('رقم العملية مستخدم في مشوار سابق');
+    assertFreshRef(b.paymentRef);
     const { pickup, dropoff } = places(user, b);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
     const o = placeErrand({ user, b: { ...b, paymentRef: b.paymentRef.trim(), pickupName: b.pickupName || user.name, pickupPhone: b.pickupPhone || user.phone }, pickup, dropoff, receipt: receipt.fileName });
@@ -146,9 +147,9 @@ export function registerCustomer(r) {
     const store = q.get('SELECT bank_account_no FROM stores WHERE id = ?', b.storeId);
     if (!store?.bank_account_no) throw bad('هذا المتجر لم يضف حسابه البنكي بعد، فلا يمكن الدفع له حالياً');
     // One transfer pays for one order: the same transaction number can't be used again at the same store.
-    if (q.get("SELECT 1 FROM orders WHERE store_id = ? AND payment_ref = ? COLLATE NOCASE AND payment_method = 'direct_store' AND status NOT IN ('CANCELLED','REJECTED') AND COALESCE(payment_status,'') <> 'rejected'", b.storeId, ref)) {
-      throw conflict('رقم العملية ده مستخدم في طلب سابق — كل تحويل لطلب واحد. لو حوّلت تاني اكتب رقم التحويل الجديد');
-    }
+    // One transfer pays for one order, once — at any store, by anyone, whatever happened to that order.
+    if (normRef(ref).length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
+    assertFreshRef(ref);
     const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receipt' });
     const order = placeOrder({ user, input: { ...b, paymentRef: ref }, address: a, rxFile: b.rxFile });
     q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);
