@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { q, tx } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
 import { v, parse, phone, password } from '../lib/validate.js';
-import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, canAccessCity, audit, createSession, revokeSessions, trackStream, sessionPolicy } from '../lib/auth.js';
+import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, canAccessCity, audit, createSession, revokeSessions, trackStream, closeUserStreams, sessionPolicy } from '../lib/auth.js';
 import { err, needsRehash, burnPasswordCheck, limit } from '../lib/security.js';
 import { consumePhoneTicket } from './otp.js';
 import { logAuth } from '../lib/authlog.js';
@@ -59,6 +59,23 @@ export function notifyAdmins(title, body, link) {
   publish('admin', 'badges', {});
 }
 
+/**
+ * A courier account works from one device at a time: signing in retires every earlier token (other phone signed out,
+ * its live offer stream closed). Signing in on a new phone during an open shift alerts the courier and the admins.
+ */
+function oneCourierDevice(u, { ip, ua }) {
+  const tv = (u.token_version || 0) + 1;
+  q.run('UPDATE users SET token_version = ? WHERE id = ?', tv, u.id);
+  logAuth(u.id, 'device_switch', { ip, ua, tv });
+  closeUserStreams(u.id);
+  q.run('DELETE FROM push_subscriptions WHERE user_id = ?', u.id); // offers must not ring on the old phone; the new one re-subscribes
+  const shift = q.get('SELECT shift_id FROM courier_profiles WHERE user_id = ? AND shift_id IS NOT NULL', u.id);
+  if (shift) {
+    notify(u.id, '📱 تم فتح حسابك من جهاز جديد', 'ورديتك مستمرة في الجهاز ده، والجهاز القديم اتقفل. لو ما إنت اللي دخلت غيّر كلمة السر فوراً وكلّم الإدارة', '#/account');
+    notifyAdmins('📱 مندوب دخل من جهاز جديد أثناء الوردية', `${u.name} (${u.phone}) — الجهاز القديم اتقفل تلقائياً`, '#/couriers');
+  }
+}
+
 export function registerAuth(r) {
   r.post('/api/auth/login', ({ body, ip, ua }) => {
     const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)) }, body);
@@ -84,7 +101,8 @@ export function registerAuth(r) {
       logAuth(u.id, 'login_success', { ip, ua });
       return { token, user: publicUser(loadUser(token)), session: { idleMin: sessionPolicy().idleMin } };
     }
-    const token = signToken(u);
+    if (u.role === 'courier') oneCourierDevice(u, { ip, ua });
+    const token = signToken(q.get('SELECT * FROM users WHERE id = ?', u.id));
     return { token, user: publicUser(loadUser(token)) };
   });
 
@@ -342,6 +360,7 @@ export function registerAuth(r) {
     if (user.role === 'courier') {
       const c = q.get("SELECT city_id FROM courier_profiles WHERE user_id = ? AND approval_status = 'approved'", user.id);
       if (c) chans.push(`couriers:${c.city_id}`);
+      trackStream(user.id, null, res);
     }
     if (user.role === 'staff' || user.role === 'super_admin') { chans.push('admin'); trackStream(user.id, user.session?.id, res); }
     if (user.role === 'customer' && query.orderId) {

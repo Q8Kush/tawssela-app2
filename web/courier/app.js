@@ -351,7 +351,10 @@ function wireDocs(onSubmit, extra = () => ({})) {
 
 function pageLogin() {
   top.classList.add('hidden'); $('#nav').classList.add('hidden');
+  let kicked = ''; try { kicked = sessionStorage.getItem('tw_signed_out_msg') || ''; sessionStorage.removeItem('tw_signed_out_msg'); } catch { /* storage off */ }
   mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">تطبيق المندوب</h2><p class="muted small" style="margin-bottom:1rem">وصّل الطلبات واكسب دخلاً إضافياً</p>
+    ${kicked ? html`<div class="alert warn small" id="kicked" style="margin-bottom:1rem">📱 ${kicked}</div>` : ''}
+    <p class="muted small" style="margin:-.4rem 0 1rem">🔒 حسابك يشتغل في جهاز واحد بس — الدخول هنا يقفل أي جهاز تاني فاتح الحساب.</p>
     <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
     <p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>

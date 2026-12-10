@@ -54,7 +54,11 @@ export function createApi(portal) {
       }
       let data = {};
       try { data = await res.json(); } catch { /* non-JSON */ }
-      if (res.status === 401 && session) { api.setSession(null); location.hash = '#/login'; }
+      if (res.status === 401 && session) {
+        api.setSession(null);
+        if (data.details?.code === 'OTHER_DEVICE') { try { sessionStorage.setItem('tw_signed_out_msg', data.error); } catch { /* storage off */ } }
+        location.hash = '#/login';
+      }
       // Sensitive admin actions: ask the user to confirm identity, then retry once.
       if (res.status === 403 && data.details?.code === 'REAUTH_REQUIRED' && api.onReauth && !retried) {
         if (await api.onReauth()) return api.request(method, path, body, true);
@@ -121,7 +125,8 @@ export function createApi(portal) {
       for (const ev of ['order', 'dispatch', 'notification', 'courier_location', 'badges', 'store', 'courier', 'offer', 'ai', 'chat']) {
         es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch { /* ignore */ } listeners.forEach((l) => l(ev, d)); });
       }
-      es.onerror = () => { /* EventSource retries automatically */ };
+      // EventSource retries by itself; once the server refuses it for good (e.g. signed in on another phone), ask once so the 401 handler signs this device out.
+      es.onerror = () => { if (es?.readyState === 2 && session?.token) api.request('GET', '/api/me').catch(() => {}); };
     },
   };
   return api;

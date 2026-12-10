@@ -82,7 +82,7 @@ export function trackStream(userId, sessionId, res) {
   streamRegistry.get(userId).add(e);
   res.on('close', () => streamRegistry.get(userId)?.delete(e));
 }
-function closeUserStreams(userId, exceptSessionId = null) {
+export function closeUserStreams(userId, exceptSessionId = null) {
   for (const e of streamRegistry.get(userId) || []) if (e.sessionId !== exceptSessionId) e.res.end();
 }
 
@@ -104,7 +104,13 @@ export function loadUser(token) {
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
-  if (!session && (u.token_version || 0) !== tv) return null;
+  if (!session && (u.token_version || 0) !== tv) {
+    // Couriers work from one device only: a newer sign-in elsewhere retires this token, and the old device is told why.
+    if (u.role === 'courier' && q.get("SELECT 1 FROM auth_events WHERE user_id = ? AND kind = 'device_switch' AND json_extract(details, '$.tv') = ? LIMIT 1", u.id, u.token_version || 0)) {
+      throw new HttpError(401, 'تم فتح حسابك من جهاز آخر، فاتقفل هنا. حساب المندوب يشتغل في جهاز واحد بس — لو ده جهازك سجّل دخول من جديد', { code: 'OTHER_DEVICE' });
+    }
+    return null;
+  }
   if (u.role === 'super_admin' && !q.get('SELECT 1 FROM owner_auth WHERE user_id = ?', u.id)) return null;
   // Staff sessions die immediately if the owner's approval is missing or withdrawn.
   if (u.role === 'staff' && !u.owner_approved_at) return null;
