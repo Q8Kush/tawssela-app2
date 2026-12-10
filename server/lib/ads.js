@@ -21,7 +21,7 @@ import { postAdCampaignPaid, postJournal } from './ledger.js';
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
   gold: { ar: 'الباقة الذهبية', icon: '🥈', placements: ['section_top', 'home_featured'], perks: ['كل مزايا الفضية', 'ظهور في صف «مميز في زول فود» بالصفحة الرئيسية'] },
-  platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك'] },
+  platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك', '🛡️ شارة «متجر موثّق» هدية لمدة شهر'] },
 };
 export const PLACEMENTS = {
   banner: { ar: 'بانر أعلى الواجهة الرئيسية', icon: '🖼️' },
@@ -33,6 +33,16 @@ export const STATUS_AR = {
   submitted: 'بانتظار تأكيد الدفع', renewal_due: 'فاتورة تجديد — بانتظار الدفع', scheduled: 'مدفوع — يبدأ قريباً', active: 'نشط', paused: 'موقوف مؤقتاً',
   rejected: 'مرفوض', expired: 'منتهي', cancelled: 'ملغي',
 };
+/** Each kind of store sees promotions in its own words (a pharmacy is never offered «fast food» banners). */
+export const WORDS = {
+  restaurant: { store: 'مطعمك', storeOf: 'المطعم', section: 'قسم المطاعم', badge: 'مطعم موثّق', themes: ['orange', 'black', 'sudanese', 'fastfood'], titleEx: 'خصم 20% على كل الوجبات', subEx: 'لفترة محدودة — اطلب الآن', items: 'الوجبات' },
+  pharmacy: { store: 'صيدليتك', storeOf: 'الصيدلية', section: 'قسم الصيدليات', badge: 'صيدلية موثّقة', themes: ['pharmacy', 'orange', 'black'], titleEx: 'أدويتك توصلك لحد البيت', subEx: 'صيدلي مرخّص — اطلب الآن', items: 'الأدوية والمنتجات' },
+  supermarket: { store: 'متجرك', storeOf: 'المتجر', section: 'قسم السوبر ماركت', badge: 'سوبر ماركت موثّق', themes: ['supermarket', 'orange', 'black'], titleEx: 'عروض الأسبوع على المواد الغذائية', subEx: 'خضار وفواكه طازجة — اطلب الآن', items: 'المنتجات' },
+};
+export const wordsFor = (vertical) => WORDS[vertical] || WORDS.supermarket;
+/** Package perks / placement names in the store's own words. */
+export const localize = (text, vertical) => { const w = wordsFor(vertical); return String(text).replace('أعلى قسمك', `أعلى ${w.section}`).replace('قسم متجرك', w.section).replace('«متجر موثّق»', `«${w.badge}»`).replace('على متجرك', `على ${w.store}`).replace('مدينتك', 'مدينتك'); };
+
 export const KIND_AR = { package: 'باقة', slot: 'حجز مساحة', performance: 'ادفع على النتيجة', badge: 'شارة متجر موثّق' };
 export const MONTH_PLANS = [1, 3, 6]; // monthly subscriptions: 1, 3 or 6 months (30 days each)
 export const THEMES = ['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 'supermarket'];
@@ -290,6 +300,8 @@ export function createPaidCampaign(store, input, { ref, receiptFile }) {
   });
 }
 
+/** Last day of the store's current badge (gift or paid), so a subscription can start right after it. */
+export const badgeUntil = (storeId) => q.get(`SELECT MAX(ends_at) AS d FROM ad_campaigns WHERE store_id = ? AND kind = 'badge' AND status IN ('submitted','renewal_due','scheduled','active','paused') AND ends_at >= ?`, storeId, today())?.d || null;
 function assertNoBadge(store, cmp) {
   if (q.get(`SELECT 1 FROM ad_campaigns WHERE store_id = ? AND kind = 'badge' AND status IN (${LIVE.map(() => '?').join(',')}) AND starts_at <= ? AND ends_at >= ?`, store.id, ...LIVE, cmp.ends_at, cmp.starts_at)) {
     throw conflict('متجرك عنده شارة توثيق (أو طلب توثيق) في نفس الفترة');
@@ -356,6 +368,7 @@ export function decideCampaign(id, action, actorId, note = '') {
       q.run("UPDATE ad_campaigns SET status = ?, decided_at = datetime('now'), decided_by = ?, note = ?, price = CASE WHEN ? = 'free' THEN 0 ELSE price END WHERE id = ?",
         startStatus(), actorId, note || (action === 'free' ? 'تفعيل مجاني من الإدارة' : null), action, id);
       if (action === 'approve') postAdCampaignPaid(q.get('SELECT * FROM ad_campaigns WHERE id = ?', id), actorId); // paid campaign → ad revenue in the ledger
+      if (a.kind === 'package' && a.package === 'platinum') giftBadge(a, actorId);
     });
   } else if (action === 'reject') {
     if (a.status !== 'submitted') throw conflict('الحملة ليست بانتظار التأكيد');
@@ -375,6 +388,19 @@ export function decideCampaign(id, action, actorId, note = '') {
   } else throw bad('إجراء غير معروف');
   verifiedCache = null;
   return getCampaign(id);
+}
+
+/** Platinum includes the verified badge free for one month (30 days from the campaign start). Skipped when the store
+ *  already has a badge (paid or gift) covering that start. After the month the store subscribes to the badge itself. */
+export const GIFT_DAYS = 30;
+function giftBadge(a, actorId) {
+  const ends = addDays(a.starts_at, GIFT_DAYS - 1);
+  if (q.get(`SELECT 1 FROM ad_campaigns WHERE store_id = ? AND kind = 'badge' AND status IN (${LIVE.map(() => '?').join(',')}) AND starts_at <= ? AND ends_at >= ?`, a.store_id, ...LIVE, a.starts_at, a.starts_at)) return null;
+  const id = Number(q.run(`INSERT INTO ad_campaigns(store_id, city_id, kind, weeks, months, auto_renew, gift_of, starts_at, ends_at, price, status, submitted_at, decided_at, decided_by, note)
+    VALUES (?,?, 'badge', 4, 1, 0, ?, ?, ?, 0, ?, datetime('now'), datetime('now'), ?, 'هدية مع الباقة البلاتينية')`,
+  a.store_id, a.city_id, a.id, a.starts_at, ends, a.starts_at <= today() ? 'active' : 'scheduled', actorId).lastInsertRowid);
+  verifiedCache = null;
+  return id;
 }
 
 /** Daily lifecycle: start scheduled campaigns, expire finished ones, remind stores before the end, send platinum pushes. */
@@ -401,13 +427,20 @@ export function adsHousekeeping() {
     q.run("UPDATE ad_campaigns SET status = 'cancelled', note = 'انتهت مهلة دفع التجديد' WHERE id = ?", a.id);
     notify(a.owner_id, 'انتهت مهلة التجديد', a.kind === 'badge' ? 'شارة «متجر موثّق» اتوقفت — تقدر تطلبها من جديد من «روّج متجرك»' : 'مكانك الإعلاني رجع متاح للمتاجر التانية — تقدر تشترك من جديد', '#/promote');
   }
-  for (const a of q.all("SELECT a.id, a.store_id, s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status IN ('active','paused','scheduled') AND a.ends_at < ?", d)) {
+  for (const a of q.all("SELECT a.id, a.store_id, a.kind, a.gift_of, a.auto_renew, s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status IN ('active','paused','scheduled') AND a.ends_at < ?", d)) {
     q.run("UPDATE ad_campaigns SET status = 'expired' WHERE id = ?", a.id);
-    notify(a.owner_id, 'انتهت حملة الترويج', 'شوف نتائج حملتك واحجز حملة جديدة من «روّج متجرك»', '#/promote');
+    const continues = q.get("SELECT 1 FROM ad_campaigns WHERE store_id = ? AND kind = 'badge' AND status IN ('scheduled','active') AND starts_at <= ? AND ends_at >= ?", a.store_id, d, d);
+    if (a.kind === 'badge' && continues) continue; // the store already subscribed to the badge after the gift month
+    if (a.kind === 'badge') notify(a.owner_id, 'انتهت شارة «متجر موثّق» 🛡️', a.gift_of ? 'شهر الهدية مع الباقة البلاتينية انتهى — اشترك في التوثيق عشان الشارة ترجع جنب اسم متجرك' : 'اشترك من جديد عشان الشارة ترجع جنب اسم متجرك', '#/promote?tab=verified');
+    else notify(a.owner_id, 'انتهت حملة الترويج', 'شوف نتائج حملتك واحجز حملة جديدة من «روّج متجرك»', '#/promote');
   }
-  for (const a of q.all("SELECT a.id, s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status = 'active' AND a.kind <> 'performance' AND a.ends_at = ? AND a.reminded_at IS NULL", addDays(d, 2))) {
+  for (const a of q.all("SELECT a.id, a.store_id, a.kind, a.gift_of, s.owner_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.status = 'active' AND a.kind <> 'performance' AND a.ends_at = ? AND a.reminded_at IS NULL", addDays(d, 2))) {
     q.run("UPDATE ad_campaigns SET reminded_at = datetime('now') WHERE id = ?", a.id);
-    notify(a.owner_id, 'حملتك تنتهي بعد يومين ⏳', 'جدّد من «روّج متجرك» عشان تحافظ على مكانك', '#/promote');
+    if (a.kind === 'badge' && a.gift_of) {
+      if (!q.get("SELECT 1 FROM ad_campaigns WHERE store_id = ? AND kind = 'badge' AND id <> ? AND status IN ('submitted','scheduled','active')", a.store_id, a.id)) {
+        notify(a.owner_id, 'هدية التوثيق تنتهي بعد يومين 🛡️', 'اشترك في شارة «متجر موثّق» من «روّج متجرك» عشان الشارة ما تختفي من جنب اسم متجرك', '#/promote?tab=verified');
+      }
+    } else notify(a.owner_id, 'حملتك تنتهي بعد يومين ⏳', 'جدّد من «روّج متجرك» عشان تحافظ على مكانك', '#/promote');
   }
   verifiedCache = null;
   // A store that is suspended / no longer approved loses its live placements until reinstated.
@@ -545,7 +578,7 @@ export function shape(a) {
   return {
     id: a.id, storeId: a.store_id, storeName: a.store_name, cityId: a.city_id, kind: a.kind, kindAr: KIND_AR[a.kind],
     package: a.package, packageAr: a.package ? PACKAGES[a.package].ar : a.kind === 'badge' ? '🛡️ متجر موثّق' : null, placement: a.placement, placementAr: a.placement ? PLACEMENTS[a.placement].ar : null, position: a.position,
-    weeks: a.weeks, months: a.months || 0, autoRenew: !!a.auto_renew, renewalOf: a.renewal_of || null, startsAt: a.starts_at, endsAt: a.kind === 'performance' ? null : a.ends_at, price: a.price, pct: a.pct,
+    weeks: a.weeks, months: a.months || 0, giftOf: a.gift_of || null, autoRenew: !!a.auto_renew, renewalOf: a.renewal_of || null, startsAt: a.starts_at, endsAt: a.kind === 'performance' ? null : a.ends_at, price: a.price, pct: a.pct,
     status: a.status, statusAr: STATUS_AR[a.status], ref: a.pay_ref, receipt: a.pay_receipt, submittedAt: a.submitted_at, decidedAt: a.decided_at, note: a.note,
     banner: a.banner_title ? { title: a.banner_title, subtitle: a.banner_subtitle, theme: a.banner_theme, image: a.banner_image } : null,
     impressions: a.impressions, clicks: a.clicks, ctr: a.impressions ? Math.round((a.clicks / a.impressions) * 1000) / 10 : 0,

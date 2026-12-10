@@ -633,7 +633,7 @@ async function pagePromote({ query }) {
   const seasonsNote = (d.seasons?.length || d.payday?.on) ? html`<div class="alert small" style="margin-bottom:.8rem">📅 <b>أسعار المواسم</b> (للحجز بالأسبوع فقط — الاشتراك الشهري سعره ثابت):
     ${d.seasons.map((x) => html` <span class="season-tag">${x.name} +${x.pct}% · <span class="num">${x.from}</span></span>`)}${d.payday?.on ? html` <span class="season-tag">أول ${d.payday.days} أيام من كل شهر +${d.payday.pct}%</span>` : ''}</div>` : '';
   const tot = d.campaigns.reduce((a, x) => ({ v: a.v + x.impressions, k: a.k + x.clicks, o: a.o + x.orders, val: a.val + x.ordersValue }), { v: 0, k: 0, o: 0, val: 0 });
-  const tabs = [['packages', '🎁 الباقات'], ['verified', '🛡️ متجر موثّق'], ['slots', '📅 احجز مساحة'], ['performance', '🎯 ادفع على النتيجة'], ['mine', `📊 حملاتي${dueN ? ` 🔴${dueN}` : live.length ? ` (${live.length})` : ''}`]];
+  const tabs = [['packages', '🎁 الباقات'], ['verified', `🛡️ ${d.words.badge}`], ['slots', '📅 احجز مساحة'], ['performance', '🎯 ادفع على النتيجة'], ['mine', `📊 حملاتي${dueN ? ` 🔴${dueN}` : live.length ? ` (${live.length})` : ''}`]];
   const launchNote = d.enabled && d.launch ? html`<div class="alert ok" style="margin-bottom:.8rem">🎉 <b>خصم الإطلاق ${d.launch.pct}%</b> على كل الباقات والمساحات — احجز قبل نهاية يوم <b class="num">${d.launch.until}</b> واحتفظ بالسعر المخفّض لكامل مدة حملتك.</div>` : '';
   const body = {
     packages: () => d.enabled ? html`${launchNote}
@@ -650,21 +650,24 @@ async function pagePromote({ query }) {
       : html`<div class="alert info">الباقات وحجز المساحات ستكون متاحة قريباً. جرّب الآن «ادفع على النتيجة» إن كانت مفعّلة.</div>`,
     verified: () => {
       const b = d.badge;
-      const pending = d.campaigns.find((a) => a.kind === 'badge' && ['submitted', 'scheduled', 'renewal_due'].includes(a.status));
+      const pending = d.campaigns.find((a) => a.kind === 'badge' && !a.giftOf && ['submitted', 'scheduled', 'renewal_due'].includes(a.status));
+      const nextDay = b.until ? new Date(Date.parse(`${b.until}T00:00:00Z`) + 864e5).toISOString().slice(0, 10) : null;
+      const plansHtml = (start) => html`<div class="zv-plans">${plans.map((m) => html`<button type="button" class="zv-plan ${m === 1 ? 'on' : ''}" data-act="zvplan" data-m="${m}"><small>${m === 1 ? 'شهر' : `${m} شهور`}</small><b>${money(b.prices[m])}</b><small>${offOf(m, true) ? `خصم ${offOf(m, true)}%` : 'شهرياً'}</small></button>`)}</div>
+          <button class="btn btn-primary btn-lg btn-block" data-act="buy" data-kind="badge" data-months="1" ${start ? raw(`data-start="${start}"`) : ''} id="zv-buy" ${d.enabled && d.approved ? '' : 'disabled'}>${seal(20)} ${start ? `اشترك — يبدأ ${start}` : 'اطلب التوثيق'}</button>`;
       return html`<div class="card zv-card">
         <div class="zv-hero">${seal(70)}</div>
-        <h3 style="margin-top:.2rem">🛡️ شارة «متجر موثّق»</h3>
-        <p class="small" style="margin:.4rem 0">شارة برتقالية ذهبية بتظهر جنب اسم متجرك في كل مكان: في الصفحة الرئيسية، القوائم، البحث، وصفحة متجرك — ومعاها شريط «متجر موثّق من زول فود». العميل لما يضغط عليها يشوف إن زول فود راجعت متجرك بنفسها.</p>
+        <h3 style="margin-top:.2rem">🛡️ شارة «${d.words.badge}»</h3>
+        <p class="small" style="margin:.4rem 0">شارة برتقالية ذهبية بتظهر جنب اسم ${d.words.store} في كل مكان: في الصفحة الرئيسية، ${d.words.section}، البحث، وصفحة ${d.words.store} — ومعاها شريط «${d.words.badge} — من زول فود». العميل لما يضغط عليها يشوف إن زول فود راجعت ${d.words.store} بنفسها.</p>
         <div style="clear:both"></div>
         <ul class="zv-checks" style="margin:.6rem 0">
-          <li>${seal(16)}<span>العميل يثق فيك أكثر ويطلب منك بدل متجر ما يعرفه — خصوصاً المغتربين اللي بيطلبوا لأهلهم</span></li>
-          <li>${seal(16)}<span>الإدارة تراجع: السجل التجاري والرخصة، موقع المتجر الحقيقي، حساب التحويل باسم المتجر، والتزامك بالتسويات</span></li>
-          <li>${seal(16)}<span>تقييمك لازم يكون 3.5 ⭐ أو أكثر، والشارة بتسقط تلقائياً لو المتجر أُوقف</span></li></ul>
-        ${b.verified ? html`<div class="alert ok">${seal(18)} متجرك موثّق${b.since ? html` منذ <b class="num">${b.since}</b>` : ''} — جدّد اشتراكك من «حملاتي» لما تجيك الفاتورة.</div>`
+          <li>${seal(16)}<span>العميل يثق فيك أكثر ويطلب منك بدل ${d.vertical === 'pharmacy' ? 'صيدلية' : d.vertical === 'restaurant' ? 'مطعم' : 'متجر'} ما يعرفه — خصوصاً المغتربين اللي بيطلبوا لأهلهم</span></li>
+          <li>${seal(16)}<span>الإدارة تراجع: السجل التجاري والرخصة${d.vertical === 'pharmacy' ? ' وترخيص الصيدلي' : ''}، موقع ${d.words.storeOf} الحقيقي، حساب التحويل باسم ${d.words.storeOf}، والتزامك بالتسويات</span></li>
+          <li>${seal(16)}<span>تقييمك لازم يكون 3.5 ⭐ أو أكثر، والشارة بتسقط تلقائياً لو ${d.words.storeOf} ${d.vertical === 'pharmacy' ? 'أُوقفت' : 'أُوقف'}</span></li></ul>
+        ${b.gift && !pending ? html`<div class="alert ok">🎁 ${seal(18)} شارتك <b>هدية مع الباقة البلاتينية</b> حتى <b class="num">${b.until}</b>. اشترك في التوثيق الآن عشان الشارة تستمر بدون انقطاع.</div>${plansHtml(nextDay)}`
+        : b.verified ? html`<div class="alert ok">${seal(18)} ${d.words.store} ${d.vertical === 'pharmacy' ? 'موثّقة' : 'موثّق'}${b.since ? html` منذ <b class="num">${b.since}</b>` : ''} — جدّد اشتراكك من «حملاتي» لما تجيك الفاتورة.</div>`
         : pending ? html`<div class="alert warn">⏳ طلب التوثيق ${pending.statusAr}</div>`
         : !b.ratingOk ? html`<div class="alert danger">التوثيق يحتاج تقييم 3.5 ⭐ أو أكثر.</div>`
-        : html`<div class="zv-plans">${plans.map((m) => html`<button type="button" class="zv-plan ${m === 1 ? 'on' : ''}" data-act="zvplan" data-m="${m}"><small>${m === 1 ? 'شهر' : `${m} شهور`}</small><b>${money(b.prices[m])}</b><small>${offOf(m, true) ? `خصم ${offOf(m, true)}%` : 'شهرياً'}</small></button>`)}</div>
-          <button class="btn btn-primary btn-lg btn-block" data-act="buy" data-kind="badge" data-months="1" id="zv-buy" ${d.enabled && d.approved ? '' : 'disabled'}>${seal(20)} اطلب التوثيق</button>`}
+        : plansHtml(null)}
       </div>`;
     },
     slots: () => d.enabled ? html`${launchNote}${seasonsNote}<p class="muted small" style="margin-bottom:.8rem">مساحات محدودة في مدينتك. المركز الأول أغلى والأكثر ظهوراً. اضغط على خانة متاحة لحجزها.</p>
@@ -678,7 +681,7 @@ async function pagePromote({ query }) {
       return html`<div class="card perf">
         <h3>🎯 ادفع على النتيجة — لا طلب = لا دفع</h3>
         <ul class="pkg-perks" style="margin:.7rem 0">
-          <li>✓ متجرك يظهر مجاناً في صف «مقترح لك 🔥» بالصفحة الرئيسية وفي أعلى قائمة قسمك</li>
+          <li>✓ ${d.words.store} يظهر مجاناً في صف «مقترح لك 🔥» بالصفحة الرئيسية وفي أعلى ${d.words.section}</li>
           <li>✓ تدفع <b class="orange">${pf.active?.pct ?? pf.pct}%</b> من قيمة الأصناف <b>فقط</b> عن الطلبات التي جاءت من الإعلان وتم توصيلها</li>
           <li>✓ المبلغ يُضاف تلقائياً لكشف التسوية اليومي — بدون تحويل منفصل</li>
           <li>✓ تقدر توقف الخدمة في أي وقت بضغطة</li></ul>
@@ -689,7 +692,7 @@ async function pagePromote({ query }) {
         : html`<button class="btn btn-primary btn-lg" style="margin-top:.8rem" data-act="perf" data-on="1" ${d.approved ? '' : 'disabled'}>🚀 تفعيل «ادفع على النتيجة»</button>`}</div>`;
     },
     mine: () => d.campaigns.length ? html`<div class="col gap-lg">${d.campaigns.map((a) => html`<div class="card">
-        <div class="row between wrap"><b>${a.kind === 'badge' ? html`${seal(18)} متجر موثّق` : a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? `${a.placementAr} — المركز ${a.position}` : 'ادفع على النتيجة'}${a.renewalOf ? ' — تجديد' : ''}</b><span class="badge ${AD_STATUS_CLS[a.status]}">${a.statusAr}</span></div>
+        <div class="row between wrap"><b>${a.kind === 'badge' ? html`${seal(18)} ${d.words.badge}${a.giftOf ? ' 🎁 هدية البلاتينية' : ''}` : a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? `${a.placementAr} — المركز ${a.position}` : 'ادفع على النتيجة'}${a.renewalOf ? ' — تجديد' : ''}</b><span class="badge ${AD_STATUS_CLS[a.status]}">${a.statusAr}</span></div>
         <div class="small muted" style="margin-top:.2rem">${a.kind === 'performance' ? `منذ ${a.startsAt} · ${a.pct}% عن طلبات الإعلان` : html`<span class="num">${a.startsAt}</span> ← <span class="num">${a.endsAt}</span> · ${a.months ? html`اشتراك <span class="num">${a.months}</span> شهر` : html`<span class="num">${a.weeks}</span> أسبوع`} · ${money(a.price)}`}</div>
         ${a.status === 'renewal_due' ? html`<div class="alert warn small" style="margin-top:.5rem">🔁 فاتورة التجديد: حوّل <b>${money(a.price)}</b> قبل <b class="num">${a.startsAt}</b> عشان ${a.kind === 'badge' ? 'الشارة ما تقيف' : 'تحافظ على مكانك'} — مهلة إضافية ${d.subscription.off.graceDays} أيام بعدها.</div>
           <div class="row" style="margin-top:.4rem"><button class="btn btn-sm btn-primary" data-act="payren" data-id="${a.id}">💳 ادفع التجديد</button><button class="btn btn-sm btn-ghost" data-act="cancel" data-id="${a.id}">ما عايز أجدّد</button></div>` : ''}
@@ -730,7 +733,7 @@ async function pagePromote({ query }) {
     },
     perf: async (el) => {
       const on = el.dataset.on === '1';
-      if (!on && !(await confirmDialog({ title: 'إيقاف «ادفع على النتيجة»', message: 'متجرك سيختفي من صف «مقترح لك». الطلبات السابقة تظل محسوبة.', confirmText: 'إيقاف', danger: true }))) return;
+      if (!on && !(await confirmDialog({ title: 'إيقاف «ادفع على النتيجة»', message: `${d.words.store} سيختفي من صف «مقترح لك». الطلبات السابقة تظل محسوبة.`, confirmText: 'إيقاف', danger: true }))) return;
       await busy(el, async () => { await api.post('/api/merchant/promote/performance', { on }); toast(on ? 'تم التفعيل — متجرك ظاهر الآن في «مقترح لك» 🚀' : 'تم الإيقاف', 'success'); router.run(); });
     },
     cancel: async (el) => { if (await confirmDialog({ title: d.campaigns.find((a) => a.id === Number(el.dataset.id))?.status === 'renewal_due' ? 'إلغاء التجديد' : 'إلغاء طلب الترويج', message: 'إذا حوّلت المبلغ، تواصل مع الإدارة لاسترداده.', confirmText: 'إلغاء الطلب', danger: true })) { await api.post(`/api/merchant/promote/${el.dataset.id}/cancel`).catch(errorToast); router.run(); } },
@@ -739,7 +742,7 @@ async function pagePromote({ query }) {
 
 function promoCheckout(d, sel) {
   const st0 = { weeks: 1, months: sel.months || 0, autoRenew: true, startsAt: sel.startsAt || d.today, title: '', subtitle: '', theme: 'orange', cover: false, receipt: null, quote: null };
-  const title = sel.kind === 'badge' ? 'شارة «متجر موثّق» 🛡️' : sel.kind === 'package' ? `${d.packages.find((p) => p.key === sel.package).ar}${st0.months ? ' — اشتراك شهري' : ''}` : `${d.placements.find((p) => p.key === sel.placement).ar} — المركز ${sel.position}`;
+  const title = sel.kind === 'badge' ? `شارة «${d.words.badge}» 🛡️` : sel.kind === 'package' ? `${d.packages.find((p) => p.key === sel.package).ar}${st0.months ? ' — اشتراك شهري' : ''}` : `${d.placements.find((p) => p.key === sel.placement).ar} — المركز ${sel.position}`;
   const m = modal({
     title: `📣 ${title}`, wide: true,
     body: html`<div id="pc"></div>`,
@@ -755,10 +758,10 @@ function promoCheckout(d, sel) {
           : html`<select class="input" id="pc-weeks">${[1, 2, 3, 4, 6, 8, 12].filter((w) => w <= d.maxWeeks).map((w) => html`<option value="${w}" ${st0.weeks === w ? 'selected' : ''}>${w === 1 ? 'أسبوع' : w === 2 ? 'أسبوعين' : `${w} أسابيع`}</option>`)}</select>`}</div></div>
       ${st0.months ? html`<label class="check small"><input type="checkbox" id="pc-auto" ${st0.autoRenew ? 'checked' : ''}> 🔁 تجديد تلقائي — تجيك فاتورة قبل النهاية بأيام ومكانك محجوز ليك</label>` : ''}
       ${needsBanner() ? html`<h4 style="margin:.6rem 0 .4rem">🎨 صمّم البانر</h4>
-        <div class="grid grid-2 stack-sm"><div class="field"><label>العنوان (حتى 40 حرف)</label><input class="input" id="pc-title" maxlength="40" value="${st0.title}" placeholder="مثال: خصم 20% على كل الوجبات"></div>
-          <div class="field"><label>سطر إضافي (اختياري)</label><input class="input" id="pc-sub" maxlength="70" value="${st0.subtitle}" placeholder="مثال: لفترة محدودة — اطلب الآن"></div></div>
+        <div class="grid grid-2 stack-sm"><div class="field"><label>العنوان (حتى 40 حرف)</label><input class="input" id="pc-title" maxlength="40" value="${st0.title}" placeholder="مثال: ${d.words.titleEx}"></div>
+          <div class="field"><label>سطر إضافي (اختياري)</label><input class="input" id="pc-sub" maxlength="70" value="${st0.subtitle}" placeholder="مثال: ${d.words.subEx}"></div></div>
         <div class="row wrap" style="margin-bottom:.5rem">${d.themes.map((t) => html`<button type="button" class="theme-dot grad-${t} ${st0.theme === t && !st0.cover ? 'on' : ''}" data-theme="${t}" title="${THEME_AR[t]}"></button>`)}
-          ${d.cover ? html`<label class="check small"><input type="checkbox" id="pc-cover" ${st0.cover ? 'checked' : ''}> استخدم صورة غلاف متجري</label>` : ''}</div>
+          ${d.cover ? html`<label class="check small"><input type="checkbox" id="pc-cover" ${st0.cover ? 'checked' : ''}> استخدم صورة الغلاف</label>` : ''}</div>
         <div id="pc-prev">${adBanner({ title: st0.title, subtitle: st0.subtitle, theme: st0.theme, image: st0.cover ? d.cover : '' }, d.logo)}</div>` : ''}
       <div class="card flat" style="margin-top:.8rem">${qt ? html`<dl class="kv"><dt>الفترة</dt><dd><span class="num">${qt.starts_at}</span> ← <span class="num">${qt.ends_at}</span></dd>${qt.months ? html`<dt>شهرياً</dt><dd>${money(qt.monthPrice)}${qt.off ? html` <span class="badge green">خصم ${qt.off}%</span>` : ''}</dd>` : html`<dt>السعر الأسبوعي</dt><dd>${money(qt.weekPrice)}</dd>`}${qt.seasons?.length ? html`<dt>أسابيع المواسم</dt><dd>${qt.seasons.map((x) => html`<span class="season-tag">${x.name} +${x.pct}%</span> `)}</dd>` : ''}<dt>الإجمالي</dt><dd><b class="orange">${money(qt.price)}</b></dd></dl>` : html`<div class="small muted" id="pc-err">جاري حساب السعر…</div>`}</div>
       ${qt && qt.price > 0 ? html`${d.bank ? html`<div class="alert info small" style="margin-top:.6rem">حوّل <b>${money(qt.price)}</b> إلى حساب زول فود: <b>${d.bank.name}</b> — <b class="num" dir="ltr">${d.bank.accountNo}</b> باسم <b>${d.bank.accountName}</b></div>` : ''}
@@ -793,7 +796,7 @@ function promoCheckout(d, sel) {
       if (!st0.receipt) throw new Error('ارفع صورة إيصال التحويل');
     }
     await api.post('/api/merchant/promote', { ...payload(), ref: st0.ref || '', receiptDataUrl: st0.receipt || '' });
-    m.close(); toast(sel.kind === 'badge' ? 'تم إرسال طلب التوثيق — الإدارة بتراجع متجرك وتفعّل الشارة 🛡️' : 'تم إرسال طلب الترويج — سنفعّله بعد تأكيد الدفع ✅', 'success'); router.go('#/promote?tab=mine');
+    m.close(); toast(sel.kind === 'badge' ? `تم إرسال طلب التوثيق — الإدارة بتراجع ${d.words.store} وتفعّل الشارة 🛡️` : 'تم إرسال طلب الترويج — سنفعّله بعد تأكيد الدفع ✅', 'success'); router.go('#/promote?tab=mine');
   }));
 }
 
@@ -803,7 +806,7 @@ function payRenewalDialog(d, a) {
   let receipt = null;
   const m = modal({
     title: '🔁 دفع التجديد',
-    body: html`<p class="small">${a.kind === 'badge' ? 'شارة «متجر موثّق»' : a.packageAr || a.placementAr} — <span class="num">${a.startsAt}</span> ← <span class="num">${a.endsAt}</span></p>
+    body: html`<p class="small">${a.kind === 'badge' ? `شارة «${d.words.badge}»` : a.packageAr || a.placementAr} — <span class="num">${a.startsAt}</span> ← <span class="num">${a.endsAt}</span></p>
       ${d.bank ? html`<div class="alert info small" style="margin:.6rem 0">حوّل <b>${money(a.price)}</b> إلى حساب زول فود: <b>${d.bank.name}</b> — <b class="num" dir="ltr">${d.bank.accountNo}</b> باسم <b>${d.bank.accountName}</b></div>` : ''}
       <div class="grid grid-2 stack-sm"><div class="field"><label>رقم العملية</label><input class="input" id="rn-ref" dir="ltr" maxlength="40"></div>
       <div class="field"><label>صورة الإيصال</label><label class="btn btn-outline"><input type="file" accept="image/*,application/pdf" class="sr-only" id="rn-rec"><span id="rn-lbl">📎 رفع الإيصال</span></label></div></div>`,

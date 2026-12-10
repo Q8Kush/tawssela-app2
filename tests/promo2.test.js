@@ -199,3 +199,39 @@ test('prices are typed in Sudanese pounds; an old dollar config converts once an
   assert.equal((await api('PUT', '/api/admin/ads/config', { token: admin, body: { sdg: { badge: 5 } } })).status, 400, 'too low');
   setSetting('ads_config', { ...keep });
 });
+
+test('platinum includes the verified badge free for a month; after it the store subscribes to the badge itself', async () => {
+  q.run("UPDATE ad_campaigns SET status = 'expired' WHERE store_id = ?", burger.id);
+  ads.setAdsConfig({ slots: { banner: { capacity: 5 }, home_featured: { capacity: 6 } } });
+  const p = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, startsAt: ads.today(), bannerTitle: 'عرض البلاتينية', ...pay() } }))).campaign;
+  assert.equal(ads.isVerified(burger.id), false);
+  await approve(p.id);
+  const gift = q.get("SELECT * FROM ad_campaigns WHERE gift_of = ?", p.id);
+  assert.deepEqual([gift.kind, gift.price, gift.status, gift.starts_at, gift.ends_at, gift.auto_renew], ['badge', 0, 'active', ads.today(), ads.addDays(ads.today(), 29), 0]);
+  assert.equal(ads.isVerified(burger.id), true);
+  assert.equal(q.get("SELECT COUNT(*) AS n FROM ledger_journals WHERE ref_type = 'ad_campaign' AND ref_id = ?", gift.id).n, 0, 'a gift is not revenue');
+  const pr = await ok(api('GET', '/api/merchant/promote', { token: mBurger }));
+  assert.deepEqual([pr.badge.gift, pr.badge.until], [true, gift.ends_at]);
+  assert.match(pr.packages.find((x) => x.key === 'platinum').perks.join(' '), /مطعم موثّق/, 'in the restaurant\'s own words');
+  // buying the badge to start right after the gift month is allowed; overlapping it is not
+  assert.equal((await api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'badge', months: 1, ...pay() } })).status, 409);
+  const sub = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'badge', months: 1, startsAt: ads.addDays(gift.ends_at, 1), ...pay() } }))).campaign;
+  await approve(sub.id);
+  // a second platinum while verified gives no second gift
+  q.run("UPDATE ad_campaigns SET status = 'expired' WHERE id = ?", p.id);
+  const p2 = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, startsAt: ads.today(), bannerTitle: 'عرض تاني', ...pay() } }))).campaign;
+  await approve(p2.id);
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM ad_campaigns WHERE gift_of = ?', p2.id).n, 0);
+});
+
+test('each kind of store sees promotions in its own words', async () => {
+  const pharm = q.get("SELECT * FROM stores WHERE vertical = 'pharmacy' AND approval_status = 'approved' LIMIT 1");
+  const t = await login(q.get('SELECT phone FROM users WHERE id = ?', pharm.owner_id).phone, 'merchant');
+  const p = await ok(api('GET', '/api/merchant/promote', { token: t }));
+  assert.equal(p.words.badge, 'صيدلية موثّقة');
+  assert.deepEqual(p.themes, ['pharmacy', 'orange', 'black'], 'no fast-food banner themes for a pharmacy');
+  assert.equal(p.placements.find((x) => x.key === 'section_top').ar, 'أعلى قسم الصيدليات');
+  assert.ok(!JSON.stringify(p.packages).includes('مطعم'));
+  const r = await ok(api('GET', '/api/merchant/promote', { token: mPizza }));
+  assert.equal(r.placements.find((x) => x.key === 'section_top').ar, 'أعلى قسم المطاعم');
+});

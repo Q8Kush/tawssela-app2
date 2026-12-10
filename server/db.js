@@ -1117,6 +1117,7 @@ const MIGRATIONS = [
   ['ad_campaigns', 'months', 'INTEGER NOT NULL DEFAULT 0'], // monthly subscription (0 = booked by the week)
   ['ad_campaigns', 'auto_renew', 'INTEGER NOT NULL DEFAULT 0'], // a renewal invoice is issued before the end
   ['ad_campaigns', 'renewal_of', 'INTEGER'], // the subscription this renewal continues
+  ['ad_campaigns', 'gift_of', 'INTEGER'], // a free verified badge given with this (platinum) campaign
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

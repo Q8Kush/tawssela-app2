@@ -309,9 +309,9 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'a.city_id');
     const status = query.status || 'submitted';
     const where = status === 'all' ? '1=1' : status === 'live' ? "a.status IN ('active','scheduled','paused')" : 'a.status = ?';
-    const rows = status === 'sponsors' ? [] : q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
+    const rows = status === 'sponsors' ? [] : q.all(`SELECT a.*, s.name AS store_name, s.vertical FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
       ...(['all', 'live'].includes(status) ? [] : [status]), ...cs.params);
-    return { config: ads.adsConfig(), launch: ads.launchOffer(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id) })),
+    return { config: ads.adsConfig(), launch: ads.launchOffer(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id), vertical: a.vertical, packageAr: a.kind === 'badge' ? `🛡️ ${ads.wordsFor(a.vertical).badge}` : ads.shape(a).packageAr })),
       packages: ads.PACKAGES, placements: ads.PLACEMENTS, statusAr: ads.STATUS_AR, sponsors: user.role === 'super_admin' || status === 'sponsors' ? ads.listSponsors() : [] };
   });
   // Sponsors: advertisers that are not stores (telecoms, banks, wallets, airlines…) — a contract the owner records here.

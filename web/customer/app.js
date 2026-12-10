@@ -3,7 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { qrSvg } from '/shared/qr.js';
-import { seal, ribbon, verifiedInfo } from '/shared/verified.js';
+import { seal, ribbon, verifiedInfo, badgeName } from '/shared/verified.js';
 import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
@@ -177,7 +177,7 @@ document.addEventListener('click', (e) => {
     else if (t === 'url' && /^https:\/\//i.test(v)) window.open(v, '_blank', 'noopener');
     if (b.dataset.sponsor) api.post('/api/ads/track', { sponsorClick: Number(b.dataset.sponsor) }).catch(() => {});
   }
-  if (e.target.closest?.('[data-act="zv-info"]')) { const s0 = state.store; if (s0) verifiedInfo(s0.name, s0.verifiedSince); return; }
+  if (e.target.closest?.('[data-act="zv-info"]')) { const s0 = state.store; if (s0) verifiedInfo(s0.name, s0.verifiedSince, s0.vertical); return; }
 }, true);
 
 /** «اطلب لأهلك»: how ordering for family in Sudan works, and a start that turns the recipient form on at checkout. */
@@ -211,7 +211,7 @@ function storeCard(s) {
     ${!s.open ? html`<div class="closed">${s.closedReason || 'مغلق'}</div>` : ''}
     ${logo(s.logo)}
     <div class="body with-logo">
-      <div class="row between"><h4 class="ellipsis grow">${s.name}${s.verified ? seal(15) : ''}</h4>${s.rating ? html`<span class="small bold">⭐ <span class="num">${s.rating}</span></span>` : html`<span class="badge">جديد</span>`}</div>
+      <div class="row between"><h4 class="ellipsis grow">${s.name}${s.verified ? seal(15, { title: badgeName(s.vertical) }) : ''}</h4>${s.rating ? html`<span class="small bold">⭐ <span class="num">${s.rating}</span></span>` : html`<span class="badge">جديد</span>`}</div>
       <div class="meta"><span>🕒 <span class="num">${s.etaMinutes}</span> د</span><span>🛵 ${s.deliveryFee ? money(s.deliveryFee) : html`<b class="green">توصيل مجاني</b>`}</span>${s.busy ? html`<span class="badge amber">مزدحم</span>` : ''}</div>
       <div class="meta"><span class="ellipsis">${s.tags.join(' · ')}</span></div>
     </div></a>`;
@@ -377,7 +377,7 @@ async function pageStore({ params, query }) {
     <div class="st-head">
       ${logo(s.logo)}
       <div class="row between" style="margin-top:.5rem"><h1 style="font-size:1.35rem">${s.name}</h1>${s.open ? (s.busy ? html`<span class="badge amber">مزدحم — قد يتأخر الطلب</span>` : html`<span class="badge green">مفتوح</span>`) : html`<span class="badge red">مغلق</span>`}</div>
-      ${s.verified ? ribbon() : ''}
+      ${s.verified ? ribbon(s.vertical) : ''}
       <p class="small muted">${s.description}</p>
       ${s.promoText ? html`<div class="alert info" style="margin-top:.6rem">🏷️ ${s.promoText}</div>` : ''}
       ${!s.open ? html`<div class="alert danger" style="margin-top:.6rem">⛔ ${s.closedReason}. يمكنك تصفح القائمة والطلب لاحقاً.</div>` : ''}
