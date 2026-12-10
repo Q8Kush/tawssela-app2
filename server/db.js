@@ -562,7 +562,7 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (
   id INTEGER PRIMARY KEY,
   store_id INTEGER NOT NULL REFERENCES stores(id),
   city_id INTEGER NOT NULL REFERENCES cities(id),
-  kind TEXT NOT NULL CHECK (kind IN ('package','slot','performance')),
+  kind TEXT NOT NULL CHECK (kind IN ('package','slot','performance','badge')),
   package TEXT CHECK (package IS NULL OR package IN ('silver','gold','platinum')),
   placement TEXT CHECK (placement IS NULL OR placement IN ('banner','banner_mid','home_featured','section_top')),
   position INTEGER,
@@ -571,7 +571,7 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (
   ends_at TEXT NOT NULL,
   price INTEGER NOT NULL DEFAULT 0,
   pct REAL,
-  status TEXT NOT NULL CHECK (status IN ('submitted','scheduled','active','paused','rejected','expired','cancelled')),
+  status TEXT NOT NULL CHECK (status IN ('submitted','renewal_due','scheduled','active','paused','rejected','expired','cancelled')),
   pay_ref TEXT,
   pay_receipt TEXT,
   submitted_at TEXT,
@@ -1114,6 +1114,9 @@ const MIGRATIONS = [
   ['orders', 'delivered_off_reason', 'TEXT'],
   ['orders', 'handover_fails', 'INTEGER NOT NULL DEFAULT 0'], // wrong handover-code tries by the courier
   ['orders', 'handover_by', 'TEXT'], // how the handover was confirmed: qr / code / admin
+  ['ad_campaigns', 'months', 'INTEGER NOT NULL DEFAULT 0'], // monthly subscription (0 = booked by the week)
+  ['ad_campaigns', 'auto_renew', 'INTEGER NOT NULL DEFAULT 0'], // a renewal invoice is issued before the end
+  ['ad_campaigns', 'renewal_of', 'INTEGER'], // the subscription this renewal continues
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */
@@ -1143,12 +1146,18 @@ export function openDb(file = config.dbFile) {
   applyDuesPolicyV2();
   replaceNewEmoji(db);
   allowMidBanner(db);
+  adsV3(db);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_track ON orders(track_token)');
   canonicalPhones(db);
   db.exec(`CREATE TABLE IF NOT EXISTS loyalty_points (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, points INTEGER NOT NULL, reason TEXT NOT NULL, order_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE INDEX IF NOT EXISTS idx_loyalty_user ON loyalty_points(user_id);
     CREATE TABLE IF NOT EXISTS favorites (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, store_id));
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref ON users(ref_code);
+    CREATE TABLE IF NOT EXISTS sponsor_ads (id INTEGER PRIMARY KEY, advertiser TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', city_id INTEGER REFERENCES cities(id),
+      placement TEXT NOT NULL CHECK (placement IN ('banner','banner_mid')), title TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '',
+      theme TEXT NOT NULL DEFAULT 'black', starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, pay_ref TEXT, paid_at TEXT,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','cancelled')), impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0,
+      note TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
@@ -1183,6 +1192,27 @@ function allowMidBanner(d) {
   d.exec('BEGIN');
   try {
     d.exec(`CREATE TABLE ad_campaigns__new ${row.sql.slice(row.sql.indexOf('(')).replace(old, "placement IN ('banner','banner_mid','home_featured','section_top')")}`);
+    d.exec('INSERT INTO ad_campaigns__new SELECT * FROM ad_campaigns');
+    d.exec('DROP TABLE ad_campaigns');
+    d.exec('ALTER TABLE ad_campaigns__new RENAME TO ad_campaigns');
+    d.exec(`CREATE INDEX IF NOT EXISTS idx_ads_city_status ON ad_campaigns(city_id, status, starts_at, ends_at);
+      CREATE INDEX IF NOT EXISTS idx_ads_store ON ad_campaigns(store_id, status);
+      CREATE INDEX IF NOT EXISTS idx_ads_receipt ON ad_campaigns(pay_receipt);`);
+    d.exec('COMMIT');
+  } catch (e) { d.exec('ROLLBACK'); throw e; } finally { d.exec('PRAGMA foreign_keys = ON'); }
+}
+
+/** Subscriptions + verified badge: widen ad_campaigns' kind / status checks (rebuild keeps every row). */
+function adsV3(d) {
+  const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ad_campaigns'").get();
+  if (!row || row.sql.includes("'badge'")) return;
+  const sql = row.sql.slice(row.sql.indexOf('('))
+    .replace("kind IN ('package','slot','performance')", "kind IN ('package','slot','performance','badge')")
+    .replace("status IN ('submitted','scheduled'", "status IN ('submitted','renewal_due','scheduled'");
+  d.exec('PRAGMA foreign_keys = OFF');
+  d.exec('BEGIN');
+  try {
+    d.exec(`CREATE TABLE ad_campaigns__new ${sql}`);
     d.exec('INSERT INTO ad_campaigns__new SELECT * FROM ad_campaigns');
     d.exec('DROP TABLE ad_campaigns');
     d.exec('ALTER TABLE ad_campaigns__new RENAME TO ad_campaigns');

@@ -1,6 +1,6 @@
 // Merchant partner endpoints: store ops, order queue, catalog CRUD, analytics, document resubmission.
 import { q, tx } from '../db.js';
-import { bad, notFound, forbidden } from '../lib/http.js';
+import { bad, notFound, forbidden, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, imageRef, fail } from '../lib/validate.js';
 import { requireRole, audit, verifyPassword } from '../lib/auth.js';
 import { limit } from '../lib/security.js';
@@ -171,6 +171,11 @@ export function registerMerchant(r) {
       placements: Object.entries(ads.PLACEMENTS).map(([k, p]) => ({ key: k, ...p, capacity: c.slots[k].capacity, fromPrice: price({ kind: 'slot', placement: k, position: c.slots[k].capacity }), topPrice: price({ kind: 'slot', placement: k, position: 1 }) })),
       performance: { enabled: c.performance.enabled, pct: c.performance.pct, active: ads.storeCampaigns(s.id).find((a) => a.kind === 'performance' && ['active', 'submitted', 'paused'].includes(a.status)) || null },
       themes: ads.THEMES, campaigns: ads.storeCampaigns(s.id),
+      // Monthly subscriptions (price locked, auto-renewal invoice) and the verified badge.
+      subscription: { off: c.subscription, plans: ads.MONTH_PLANS, packages: Object.keys(ads.PACKAGES).map((k) => ({ key: k, prices: Object.fromEntries(ads.MONTH_PLANS.map((m) => [m, ads.subscriptionPrice({ kind: 'package', pkg: k }, m, s.city_id, c)])) })) },
+      badge: { prices: Object.fromEntries(ads.MONTH_PLANS.map((m) => [m, ads.subscriptionPrice({ kind: 'badge' }, m, s.city_id, c)])), monthly: c.badgeMonth, verified: ads.isVerified(s.id), since: ads.verifiedSince(s.id),
+        ratingOk: !s.rating_count || s.rating_sum / s.rating_count >= 3.5 },
+      seasons: c.seasons.filter((x) => x.on && x.to >= ads.today()), payday: c.payday,
     };
   });
   r.get('/api/merchant/promote/availability', guard, ({ user, query }) => {
@@ -178,8 +183,8 @@ export function registerMerchant(r) {
     return ads.availability(myStore(user), query.placement, 8);
   });
   const promoShape = {
-    kind: v.oneOf(['package', 'slot']), package: v.oneOf(['silver', 'gold', 'platinum'], { optional: true }), placement: v.oneOf(['banner', 'banner_mid', 'home_featured', 'section_top'], { optional: true }),
-    position: v.int({ min: 1, max: 20, optional: true }), weeks: v.int({ min: 1, max: 52 }), startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
+    kind: v.oneOf(['package', 'slot', 'badge']), months: v.int({ min: 1, max: 6, optional: true }), autoRenew: v.bool({ optional: true }), package: v.oneOf(['silver', 'gold', 'platinum'], { optional: true }), placement: v.oneOf(['banner', 'banner_mid', 'home_featured', 'section_top'], { optional: true }),
+    position: v.int({ min: 1, max: 20, optional: true }), weeks: v.int({ min: 1, max: 52, optional: true }), startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
     bannerTitle: v.str({ max: 40, optional: true }), bannerSubtitle: v.str({ max: 70, optional: true }), bannerTheme: v.str({ max: 20, optional: true }), bannerUseCover: v.bool({ optional: true }),
   };
   r.post('/api/merchant/promote/quote', guard, ({ user, body }) => ads.quoteCampaign(myStore(user), parse(promoShape, body)));
@@ -192,7 +197,7 @@ export function registerMerchant(r) {
     const receipt = qt.price > 0 ? saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' }).fileName : null;
     const a = ads.createPaidCampaign(s, b, { ref: qt.price > 0 ? String(b.ref).trim() : null, receiptFile: receipt });
     audit(user, 'ads.submitted', 'ad_campaign', a.id, { kind: a.kind, package: a.package, placement: a.placement, position: a.position, weeks: a.weeks, price: a.price, ref: a.ref });
-    notifyAdmins('طلب ترويج بانتظار التأكيد 📣', `${s.name}: ${a.packageAr || a.placementAr} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
+    notifyAdmins(a.kind === 'badge' ? 'طلب شارة «متجر موثّق» 🛡️' : 'طلب ترويج بانتظار التأكيد 📣', `${s.name}: ${a.packageAr || a.placementAr}${a.months ? ` — اشتراك ${a.months} شهر` : ''} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
     publish('admin', 'badges', {});
     return { campaign: a };
   });
@@ -202,6 +207,26 @@ export function registerMerchant(r) {
     const a = ads.setPerformance(s, b.on);
     audit(user, b.on ? 'ads.performance_on' : 'ads.performance_off', 'ad_campaign', a.id, { pct: a.pct });
     if (b.on && a.status === 'submitted') { notifyAdmins('متجر طلب «ادفع على النتيجة»', s.name, '#/ads'); publish('admin', 'badges', {}); }
+    return { campaign: a };
+  });
+  r.post('/api/merchant/promote/:id/pay', guard, ({ user, params, body }) => {
+    limit(`promote:${user.id}`, 20, 3600e3);
+    const b = parse({ ref: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    const s = myStore(user);
+    const a0 = q.get("SELECT id FROM ad_campaigns WHERE id = ? AND store_id = ? AND status = 'renewal_due'", Number(params.id), s.id);
+    if (!a0) throw conflict('لا توجد فاتورة تجديد بانتظار الدفع');
+    ads.assertRefUnused(b.ref.trim(), { exceptCampaign: a0.id });
+    const receipt = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' }).fileName;
+    const a = ads.payRenewal(s, a0.id, { ref: b.ref.trim(), receiptFile: receipt });
+    audit(user, 'ads.renewal_paid', 'ad_campaign', a.id, { price: a.price, ref: a.ref });
+    notifyAdmins('دفع تجديد اشتراك 🔁', `${s.name}: ${a.packageAr || a.placementAr} — ${a.price.toLocaleString('en-US')} ج.س`, '#/ads');
+    publish('admin', 'badges', {});
+    return { campaign: a };
+  });
+  r.post('/api/merchant/promote/:id/autorenew', guard, ({ user, params, body }) => {
+    const b = parse({ on: v.bool() }, body);
+    const a = ads.setAutoRenew(myStore(user), Number(params.id), b.on);
+    audit(user, b.on ? 'ads.autorenew_on' : 'ads.autorenew_off', 'ad_campaign', a.id, {});
     return { campaign: a };
   });
   r.post('/api/merchant/promote/:id/cancel', guard, ({ user, params }) => {

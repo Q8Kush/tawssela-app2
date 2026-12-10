@@ -2,6 +2,7 @@
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
   createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
+import { seal } from '/shared/verified.js';
 import { prefButtons } from '/shared/prefs.js';
 import { changePasswordDialog, pushRow, wirePushToggle, syncPush } from '/shared/account.js';
 import { createAiOffice } from './ai-office.js';
@@ -1193,7 +1194,7 @@ async function pageSupportTickets(c, query) {
 }
 
 // ---------------- Promotions (packages, slots, pay-on-results) ----------------
-const ADS_CLS = { submitted: 'amber', scheduled: 'orange', active: 'green', paused: '', rejected: 'red', expired: '', cancelled: '' };
+const ADS_CLS = { renewal_due: 'red', submitted: 'amber', scheduled: 'orange', active: 'green', paused: '', rejected: 'red', expired: '', cancelled: '' };
 const adPreview = (b) => html`<div class="adprev ${b.image ? 'has-img' : `grad-${b.theme || 'orange'}`}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}"><span class="chip">إعلان</span><div><h3>${b.title}</h3><p>${b.subtitle || ''}</p></div><span class="cta">اطلب الآن ←</span></div>`;
 
 async function pageAds({ query }) {
@@ -1204,7 +1205,7 @@ async function pageAds({ query }) {
   const d = await api.get(`/api/admin/ads?status=${status}`);
   const cfg = d.config, sm = d.summary, cnt = sm.counts;
   const manage = can('content.manage');
-  const tabs = [['submitted', 'بانتظار التأكيد', cnt.submitted || 0], ['live', 'الجارية', (cnt.active || 0) + (cnt.scheduled || 0) + (cnt.paused || 0)], ['all', 'الكل', null]];
+  const tabs = [['submitted', 'بانتظار التأكيد', cnt.submitted || 0], ['live', 'الجارية', (cnt.active || 0) + (cnt.scheduled || 0) + (cnt.paused || 0)], ['renewal_due', 'فواتير تجديد', cnt.renewal_due || 0], ['all', 'الكل', null], ...(gm ? [['sponsors', '🤝 الرعاة والمعلنين', d.sponsors.length]] : [])];
   const dis = gm ? '' : 'disabled';
   mount(c, html`
     <div class="alert info small">📣 ثلاث طرق للترويج: <b>باقات</b> (سعر أسبوعي ثابت) · <b>حجز مساحات</b> (عدد محدود لكل مدينة، والمركز الأول أغلى) · <b>ادفع على النتيجة</b> (نسبة من الطلبات القادمة من الإعلان، تُضاف لكشف التسوية). كل إعلان يظهر للعميل بعلامة «مميز» أو «إعلان».</div>
@@ -1213,11 +1214,15 @@ async function pageAds({ query }) {
       <div class="stat"><span class="k">باقات ومساحات مدفوعة</span><span class="v">${money(sm.paidRevenue)}</span><span class="tiny muted"><span class="num">${sm.paidCampaigns}</span> حملة</span></div>
       <div class="stat"><span class="k">رسوم «ادفع على النتيجة»</span><span class="v">${money(sm.performanceFees)}</span><span class="tiny muted"><span class="num">${sm.performanceOrders}</span> طلب</span></div>
       <div class="stat dark"><span class="k">حملات نشطة الآن</span><span class="v num">${cnt.active || 0}</span></div></div>
+    <div class="grid grid-3 stack-sm" style="margin-top:.6rem">
+      <div class="stat"><span class="k">🤝 الرعاة (30 يوم)</span><span class="v">${money(sm.sponsorRevenue)}</span><span class="tiny muted"><span class="num">${sm.sponsorDeals}</span> عقد</span></div>
+      <div class="stat"><span class="k">🔁 اشتراكات شهرية جارية</span><span class="v num">${sm.activeSubscriptions}</span></div>
+      <div class="stat"><span class="k">${seal(16)} متاجر موثّقة</span><span class="v num">${sm.verifiedStores}</span></div></div>
     <div class="tabs" style="margin-top:1rem">${tabs.map(([k, t, n]) => html`<a href="#/ads?status=${k}" class="${status === k ? 'active' : ''}">${t} ${n !== null ? html`<span class="n num">${n}</span>` : ''}</a>`)}</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>النوع</th><th>الفترة</th><th>المبلغ</th><th>الحالة</th><th>الأداء</th><th></th></tr></thead><tbody>
+    ${status === 'sponsors' ? sponsorsTable(d.sponsors, gm) : html`<div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>النوع</th><th>الفترة</th><th>المبلغ</th><th>الحالة</th><th>الأداء</th><th></th></tr></thead><tbody>
       ${d.campaigns.length ? d.campaigns.map((a) => html`<tr>
         <td><b>${a.storeName}</b><div class="tiny muted">${a.cityName}</div></td>
-        <td>${a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? html`${a.placementAr}<div class="tiny muted">المركز <span class="num">${a.position}</span></div>` : html`🎯 ادفع على النتيجة <span class="tiny muted num">${a.pct}%</span>`}</td>
+        <td>${a.kind === 'badge' ? html`${seal(16)} متجر موثّق` : a.kind === 'package' ? a.packageAr : a.kind === 'slot' ? html`${a.placementAr}<div class="tiny muted">المركز <span class="num">${a.position}</span></div>` : html`🎯 ادفع على النتيجة <span class="tiny muted num">${a.pct}%</span>`}${a.months ? html`<div class="tiny muted">🔁 اشتراك <span class="num">${a.months}</span> شهر${a.renewalOf ? ' — تجديد' : ''}${a.autoRenew ? ' · تجديد تلقائي' : ''}</div>` : ''}</td>
         <td class="small">${a.kind === 'performance' ? html`منذ <span class="num">${a.startsAt}</span>` : html`<span class="num">${a.startsAt}</span><div class="tiny muted">حتى <span class="num">${a.endsAt}</span></div>`}</td>
         <td>${a.kind === 'performance' ? html`<span class="tiny muted">رسوم: </span>${money(a.fees)}` : html`${money(a.price)}${a.ref ? html`<div class="tiny muted num" dir="ltr">${a.ref}</div>` : ''}`}</td>
         <td><span class="badge ${ADS_CLS[a.status]}">${a.statusAr}</span>${a.note ? html`<div class="tiny muted">${a.note}</div>` : ''}</td>
@@ -1229,7 +1234,7 @@ async function pageAds({ query }) {
           ${manage && ['active', 'scheduled'].includes(a.status) ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="pause" data-id="${a.id}">⏸ إيقاف</button>` : ''}
           ${manage && a.status === 'paused' ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="resume" data-id="${a.id}">▶ استئناف</button>` : ''}
           ${gm && ['active', 'scheduled', 'paused'].includes(a.status) ? html`<button class="btn btn-sm btn-ghost" data-act="decide" data-a="cancel" data-id="${a.id}">🗑 إلغاء</button>` : ''}</div></td></tr>`)
-      : html`<tr><td colspan="7"><div class="empty">لا توجد حملات في هذا القسم</div></td></tr>`}</tbody></table></div>
+      : html`<tr><td colspan="7"><div class="empty">لا توجد حملات في هذا القسم</div></td></tr>`}</tbody></table></div>`}
 
     <h3 style="margin:1.4rem 0 .6rem">⚙️ إعدادات الإعلانات ${gm ? '' : html`<span class="tiny muted">(للمدير العام فقط)</span>`}</h3>
     <form id="adf" class="card" style="max-width:900px">
@@ -1261,18 +1266,42 @@ async function pageAds({ query }) {
         <div class="field"><label>النسبة من قيمة الأصناف %</label><input class="input" type="number" step="0.5" min="0.5" max="30" name="perf_pct" value="${cfg.performance.pct}" ${dis}></div>
         <div class="field"><label>أقصى عدد متاجر في «مقترح لك»</label><input class="input" type="number" min="1" max="20" name="perf_homeMax" value="${cfg.performance.homeMax}" ${dis}></div></div>
       <label class="check"><input type="checkbox" name="perf_auto" ${cfg.performance.autoApprove ? 'checked' : ''} ${dis}> تفعيل تلقائي بدون مراجعة (المتجر يبدأ فوراً)</label>
+      <h4 style="margin:.8rem 0 .4rem">🔁 الاشتراك الشهري (دخل ثابت)</h4>
+      <p class="hint" style="margin-bottom:.4rem">الشهر = 4 أسابيع بسعر الباقة الأسبوعي ناقص الخصم. سعر الاشتراك ثابت حتى في المواسم، والمتجر المشترك مكانه محجوز ليه طول ما التجديد التلقائي شغّال.</p>
+      <div class="grid grid-3 stack-sm">
+        <div class="field"><label>خصم شهر واحد %</label><input class="input" type="number" min="0" max="60" name="sub_monthOff" value="${cfg.subscription.monthOff}" ${dis}></div>
+        <div class="field"><label>خصم 3 شهور %</label><input class="input" type="number" min="0" max="60" name="sub_m3Off" value="${cfg.subscription.m3Off}" ${dis}></div>
+        <div class="field"><label>خصم 6 شهور %</label><input class="input" type="number" min="0" max="60" name="sub_m6Off" value="${cfg.subscription.m6Off}" ${dis}></div>
+        <div class="field"><label>فاتورة التجديد قبل النهاية بـ (أيام)</label><input class="input" type="number" min="1" max="14" name="sub_renewDays" value="${cfg.subscription.renewDays}" ${dis}></div>
+        <div class="field"><label>مهلة الدفع بعد البداية (أيام)</label><input class="input" type="number" min="1" max="14" name="sub_graceDays" value="${cfg.subscription.graceDays}" ${dis}></div></div>
+      <h4 style="margin:.8rem 0 .4rem">${seal(18)} شارة «متجر موثّق»</h4>
+      <div class="grid grid-2 stack-sm"><div class="field"><label>السعر الشهري ($)</label><input class="input" type="number" step="0.5" min="0.5" name="badge_usd" value="${cfg.usd.badge}" ${dis}><span class="hint">= <b class="num" data-sdg="badge_usd">${moneyText(cfg.badgeMonth)}</b> شهرياً · 3 و6 شهور بنفس خصومات الاشتراك</span></div>
+        <div class="small muted" style="padding-top:1.4rem">قبل التفعيل بتراجع: السجل/الرخصة، الموقع، حساب التحويل باسم المتجر، والتزامه بالتسويات.</div></div>
+      <h4 style="margin:.8rem 0 .4rem">🌙 أسعار المواسم (للحجز الأسبوعي)</h4>
+      <p class="hint" style="margin-bottom:.4rem">أي أسبوع يلمس موسم بيزيد سعره بالنسبة دي (الأعلى بس لو اتنين). التواريخ الهجرية تقريبية — عدّلها لما تتأكد.</p>
+      <div id="seasons">${cfg.seasons.map((x, i) => seasonRow(x, i, dis))}</div>
+      ${gm ? html`<button type="button" class="btn btn-sm btn-outline" data-act="addseason">+ موسم</button>` : ''}
+      <div class="grid grid-3 stack-sm" style="margin-top:.6rem">
+        <label class="check"><input type="checkbox" name="pay_on" ${cfg.payday.on ? 'checked' : ''} ${dis}> 💵 أول الشهر (المرتبات)</label>
+        <div class="field"><label>أول كم يوم</label><input class="input" type="number" min="1" max="15" name="pay_days" value="${cfg.payday.days}" ${dis}></div>
+        <div class="field"><label>الزيادة %</label><input class="input" type="number" min="0" max="200" name="pay_pct" value="${cfg.payday.pct}" ${dis}></div></div>
       <h4 style="margin:.8rem 0 .4rem">🏙️ معامل السعر حسب المدينة</h4>
       <p class="hint" style="margin-bottom:.4rem">1 = السعر الأساسي. مثال: الخرطوم 1.5 (أغلى 50%)، المدن الصغيرة 0.6.</p>
       <div class="grid grid-4 stack-sm">${st.meta.cities.filter((x) => x.active).map((x) => html`<div class="field"><label>${x.name_ar}</label><input class="input" type="number" step="0.1" min="0.2" max="5" name="cf_${x.id}" value="${cfg.cityFactors[x.id] ?? 1}" ${dis}></div>`)}</div>
       ${gm ? html`<button class="btn btn-primary" style="margin-top:.8rem" id="adsave">حفظ إعدادات الإعلانات</button>` : ''}</form>`);
   bind(c, {
+    addseason: () => { const box = $('#seasons'); box.insertAdjacentHTML('beforeend', String(seasonRow({ name: '', from: '', to: '', pct: 30, on: true }, box.children.length, ''))); },
+    delseason: (el) => el.closest('.season-row').remove(),
+    sponsor: (el) => sponsorDialog(d.sponsors.find((x) => x.id === Number(el.dataset.id)) || null),
+    simg: (el) => modal({ title: 'صورة الإعلان', body: html`<img src="${el.dataset.src}" alt="" style="width:100%;border-radius:12px">` }),
     rcpt: (el) => viewFile(el.dataset.file, /\.pdf$/i.test(el.dataset.file) ? 'application/pdf' : 'image/*'),
     prev: (el) => { const a = d.campaigns.find((x) => x.id === Number(el.dataset.id)); modal({ title: `بانر ${a.storeName}`, body: adPreview(a.banner) }); },
     decide: async (el) => {
       const act = el.dataset.a, id = el.dataset.id;
       const a = d.campaigns.find((x) => x.id === Number(id));
       let note = '';
-      if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب زول فود ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
+      if (act === 'approve' && a.kind === 'badge') { if (!(await badgeChecklist(a))) return; }
+      else if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب زول فود ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
       else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'cancel') { note = await confirmDialog({ title: 'إلغاء الحملة', message: 'سيتوقف ظهورها فوراً. أي استرداد يتم خارج التطبيق.', confirmText: 'إلغاء الحملة', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'free') { note = await confirmDialog({ title: 'تفعيل مجاني', message: 'الحملة تتفعّل بدون دفع (مثلاً خلال فترة الإطلاق).', confirmText: 'تفعيل مجاناً', input: { label: 'ملاحظة', required: false } }); if (note === false || note === null) return; }
@@ -1297,10 +1326,81 @@ async function pageAds({ query }) {
         slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, { capacity: num(`cap_${k}`) }])),
         performance: { enabled: g('perf_enabled').checked, pct: num('perf_pct'), homeMax: num('perf_homeMax'), autoApprove: g('perf_auto').checked },
         cityFactors: Object.fromEntries(st.meta.cities.filter((x) => x.active).map((x) => [x.id, num(`cf_${x.id}`) || 1])),
+        subscription: { monthOff: num('sub_monthOff'), m3Off: num('sub_m3Off'), m6Off: num('sub_m6Off'), renewDays: num('sub_renewDays') || 5, graceDays: num('sub_graceDays') || 3 },
+        payday: { on: g('pay_on').checked, days: num('pay_days') || 7, pct: num('pay_pct') },
+        seasons: [...f.querySelectorAll('.season-row')].map((r) => ({ id: r.dataset.id || undefined, name: r.querySelector('[data-f=name]').value.trim(), from: r.querySelector('[data-f=from]').value, to: r.querySelector('[data-f=to]').value, pct: Number(r.querySelector('[data-f=pct]').value) || 0, on: r.querySelector('[data-f=on]').checked })).filter((x) => x.name && x.from && x.to),
       };
+      body.usd.badge = num('badge_usd');
       await api.put('/api/admin/ads/config', body); toast('تم حفظ إعدادات الإعلانات', 'success'); router.run();
     });
   });
+}
+
+const seasonRow = (x, i, dis) => html`<div class="season-row row wrap" data-id="${x.id || ''}" style="gap:.4rem;align-items:end;margin-bottom:.4rem">
+  <label class="check"><input type="checkbox" data-f="on" ${x.on !== false ? 'checked' : ''} ${dis}></label>
+  <div class="field grow" style="min-width:120px"><label>الموسم</label><input class="input" data-f="name" maxlength="30" value="${x.name}" placeholder="مثلاً: رمضان" ${dis}></div>
+  <div class="field"><label>من</label><input class="input" type="date" data-f="from" value="${x.from}" ${dis}></div>
+  <div class="field"><label>إلى</label><input class="input" type="date" data-f="to" value="${x.to}" ${dis}></div>
+  <div class="field" style="width:90px"><label>زيادة %</label><input class="input" type="number" min="0" max="200" data-f="pct" value="${x.pct}" ${dis}></div>
+  ${dis ? '' : html`<button type="button" class="btn btn-sm btn-ghost" data-act="delseason">✕</button>`}</div>`;
+
+/** Before switching the verified badge on, the reviewer ticks every check the customer is told about. */
+function badgeChecklist(a) {
+  return new Promise((resolve) => {
+    let done = false;
+    const items = ['السجل التجاري / الرخصة سارية وباسم المتجر', 'موقع المتجر الحقيقي ورقم التواصل صحيحين', 'حساب التحويل باسم المتجر نفسه', 'المتجر ملتزم بالتسويات وما عليه مخالفات', `المبلغ ${a.price ? moneyText(a.price) : ''} وصل لحساب زول فود ورقم العملية مطابق`];
+    const m = modal({ title: html`${seal(20)} توثيق ${a.storeName}`, body: html`<p class="small muted" style="margin-bottom:.6rem">العميل بيشوف إن زول فود راجعت النقاط دي — علّم عليها كلها بعد ما تتأكد.</p>
+      ${items.map((t, i) => html`<label class="check" style="margin:.35rem 0"><input type="checkbox" data-ck="${i}"> ${t}</label>`)}`,
+    foot: html`<button class="btn btn-primary" id="bk-ok" disabled>✓ وثّق المتجر</button><button class="btn btn-ghost" data-close>إلغاء</button>`, onClose: () => { if (!done) resolve(false); } });
+    const ok = m.el.querySelector('#bk-ok');
+    m.el.querySelectorAll('[data-ck]').forEach((c) => c.addEventListener('change', () => { ok.disabled = ![...m.el.querySelectorAll('[data-ck]')].every((x) => x.checked); }));
+    ok.addEventListener('click', () => { done = true; m.close(); resolve(true); });
+  });
+}
+
+/** 🤝 Sponsors that are not stores: contracts, banners, results. */
+function sponsorsTable(list, gm) {
+  return html`<div class="alert info small">🤝 معلنين من خارج المتاجر (شركات الاتصالات، البنوك، المحافظ، الطيران، شركات التحويل…). سجّل العقد هنا: البانر يظهر في المدة المحددة بعلامة «إعلان»، والمبلغ يدخل إيراد الإعلانات في الحسابات مرة واحدة.</div>
+    ${gm ? html`<button class="btn btn-primary" style="margin:.6rem 0" data-act="sponsor" data-id="0">+ إضافة معلن / عقد رعاية</button>` : ''}
+    <div class="table-wrap"><table class="table"><thead><tr><th>المعلن</th><th>المكان</th><th>الفترة</th><th>المبلغ</th><th>الحالة</th><th>الأداء</th><th></th></tr></thead><tbody>
+    ${list.length ? list.map((x) => html`<tr><td><b>${x.advertiser}</b><div class="tiny muted">${x.contact || ''} · ${x.cityName}</div></td>
+      <td class="small">${x.placement === 'banner' ? '🖼️ البانر العلوي' : '🎞️ بانر الوسط'}<div class="tiny muted">${x.title}</div></td>
+      <td class="small"><span class="num">${x.starts_at}</span><div class="tiny muted">حتى <span class="num">${x.ends_at}</span></div></td>
+      <td>${money(x.amount)}${x.pay_ref ? html`<div class="tiny muted num" dir="ltr">${x.pay_ref}</div>` : ''}${x.amount && !x.paid_at ? html`<div class="tiny red">بانتظار الدفع</div>` : ''}</td>
+      <td>${x.live ? html`<span class="badge green">ظاهر الآن</span>` : html`<span class="badge">${{ active: 'مجدول / منتهي', paused: 'موقوف', cancelled: 'ملغي' }[x.status]}</span>`}</td>
+      <td class="small">👁 <span class="num">${x.impressions}</span> · 👆 <span class="num">${x.clicks}</span> <span class="tiny muted">(${x.ctr}%)</span></td>
+      <td><div class="row wrap gap-xs">${x.image ? html`<button class="btn btn-sm btn-ghost" data-act="simg" data-src="${x.image}">🖼️</button>` : ''}${gm ? html`<button class="btn btn-sm btn-outline" data-act="sponsor" data-id="${x.id}">تعديل</button>` : ''}</div></td></tr>`)
+    : html`<tr><td colspan="7"><div class="empty">لا يوجد رعاة بعد — أول عقد مع شركة اتصالات أو بنك ممكن يعادل دخل عشرات المتاجر</div></td></tr>`}</tbody></table></div>`;
+}
+function sponsorDialog(x) {
+  const today = new Date().toISOString().slice(0, 10);
+  let img = null;
+  const v = x || { advertiser: '', contact: '', city_id: null, placement: 'banner', title: '', subtitle: '', link: '', theme: 'black', starts_at: today, ends_at: '', amount: 0, pay_ref: '', status: 'active', note: '' };
+  const m = modal({ title: x ? `تعديل — ${x.advertiser}` : '🤝 معلن / عقد رعاية جديد', wide: true, body: html`<form id="spf" class="grid grid-2 stack-sm">
+    <div class="field"><label>اسم المعلن</label><input class="input" name="advertiser" maxlength="60" value="${v.advertiser}" required></div>
+    <div class="field"><label>جهة التواصل (اختياري)</label><input class="input" name="contact" maxlength="80" value="${v.contact}"></div>
+    <div class="field"><label>المدينة</label><select class="input" name="cityId"><option value="">كل المدن</option>${st.meta.cities.map((c) => html`<option value="${c.id}" ${v.city_id === c.id ? 'selected' : ''}>${c.name_ar}</option>`)}</select></div>
+    <div class="field"><label>المكان</label><select class="input" name="placement"><option value="banner" ${v.placement === 'banner' ? 'selected' : ''}>🖼️ البانر العلوي</option><option value="banner_mid" ${v.placement === 'banner_mid' ? 'selected' : ''}>🎞️ بانر الوسط</option></select></div>
+    <div class="field"><label>عنوان الإعلان</label><input class="input" name="title" maxlength="40" value="${v.title}" required></div>
+    <div class="field"><label>سطر إضافي</label><input class="input" name="subtitle" maxlength="70" value="${v.subtitle}"></div>
+    <div class="field"><label>رابط (اختياري، https فقط)</label><input class="input" name="link" dir="ltr" maxlength="300" value="${v.link}" placeholder="https://"></div>
+    <div class="field"><label>صورة البانر (اختياري)</label><label class="btn btn-outline"><input type="file" accept="image/*" class="sr-only" id="sp-img"><span id="sp-lbl">${v.image ? '✅ عنده صورة — غيّرها' : '📎 رفع صورة'}</span></label></div>
+    <div class="field"><label>من</label><input class="input" type="date" name="startsAt" value="${v.starts_at}" required></div>
+    <div class="field"><label>إلى</label><input class="input" type="date" name="endsAt" value="${v.ends_at}" required></div>
+    <div class="field"><label>قيمة العقد (ج.س)</label><input class="input" type="number" min="0" name="amount" value="${v.amount}" ${x?.paid_at ? 'disabled' : ''}><span class="hint">${x?.paid_at ? 'اتسجّلت في الحسابات' : 'يدخل الحسابات لما تكتب رقم العملية'}</span></div>
+    <div class="field"><label>رقم عملية التحويل</label><input class="input" name="payRef" dir="ltr" maxlength="40" value="${v.pay_ref || ''}"></div>
+    ${x ? html`<div class="field"><label>الحالة</label><select class="input" name="status">${[['active', 'شغّال'], ['paused', 'موقوف'], ['cancelled', 'ملغي']].map(([k, t]) => html`<option value="${k}" ${v.status === k ? 'selected' : ''}>${t}</option>`)}</select></div>` : ''}
+    <div class="field"><label>ملاحظة</label><input class="input" name="note" maxlength="200" value="${v.note || ''}"></div></form>`,
+  foot: html`<button class="btn btn-primary" id="sp-go">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+  m.el.querySelector('#sp-img').addEventListener('change', async (e) => { try { img = await fileToDataUrl(e.target.files[0], { maxDim: 1600, quality: 0.82 }); m.el.querySelector('#sp-lbl').textContent = '✅ تم اختيار الصورة'; } catch (err) { errorToast(err); } });
+  m.el.querySelector('#sp-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = m.el.querySelector('#spf'); const g = (n) => f.querySelector(`[name="${n}"]`)?.value?.trim() ?? '';
+    const body = { advertiser: g('advertiser'), contact: g('contact') || undefined, cityId: Number(g('cityId')) || undefined, placement: g('placement'), title: g('title'), subtitle: g('subtitle') || undefined,
+      link: g('link') || undefined, startsAt: g('startsAt'), endsAt: g('endsAt'), amount: x?.paid_at ? x.amount : Number(g('amount')) || 0, payRef: g('payRef') || undefined, note: g('note') || undefined,
+      ...(x ? { status: g('status') } : {}), ...(img ? { imageDataUrl: img } : {}) };
+    if (x) await api.put(`/api/admin/sponsors/${x.id}`, body); else await api.post('/api/admin/sponsors', body);
+    m.close(); toast('تم حفظ المعلن', 'success'); router.go('#/ads?status=sponsors');
+  }));
 }
 
 // ---------------- Settings ----------------

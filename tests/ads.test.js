@@ -45,6 +45,7 @@ before(async () => {
   mBurger = await login(q.get('SELECT phone FROM users WHERE id = ?', burger.owner_id).phone, 'merchant');
   mPizza = await login(q.get('SELECT phone FROM users WHERE id = ?', pizza.owner_id).phone, 'merchant');
   addressId = (await ok(api('GET', '/api/customer/addresses', { token: customer }))).addresses[0].id;
+  ads.setAdsConfig({ seasons: [], payday: { on: false } }); // prices in these tests must not depend on the calendar (season tests live in promo2.test.js)
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 

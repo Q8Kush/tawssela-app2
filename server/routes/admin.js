@@ -26,6 +26,7 @@ import { REQUIRED_DOCS } from './auth.js';
 import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
 import * as ads from '../lib/ads.js';
+import { saveDataUrl } from '../lib/files.js';
 import { statsReport } from '../lib/stats.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
@@ -308,10 +309,32 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'a.city_id');
     const status = query.status || 'submitted';
     const where = status === 'all' ? '1=1' : status === 'live' ? "a.status IN ('active','scheduled','paused')" : 'a.status = ?';
-    const rows = q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
+    const rows = status === 'sponsors' ? [] : q.all(`SELECT a.*, s.name AS store_name FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE ${where} AND ${cs.sql} ORDER BY a.id DESC LIMIT 200`,
       ...(['all', 'live'].includes(status) ? [] : [status]), ...cs.params);
     return { config: ads.adsConfig(), launch: ads.launchOffer(), bank: ads.adsBank(), summary: ads.adsSummary(), campaigns: rows.map((a) => ({ ...ads.shape(a), cityName: cityName0(a.city_id) })),
-      packages: ads.PACKAGES, placements: ads.PLACEMENTS, statusAr: ads.STATUS_AR };
+      packages: ads.PACKAGES, placements: ads.PLACEMENTS, statusAr: ads.STATUS_AR, sponsors: user.role === 'super_admin' || status === 'sponsors' ? ads.listSponsors() : [] };
+  });
+  // Sponsors: advertisers that are not stores (telecoms, banks, wallets, airlines…) — a contract the owner records here.
+  const sponsorShape = {
+    advertiser: v.str({ min: 2, max: 60 }), contact: v.str({ max: 80, optional: true }), cityId: v.int({ min: 1, optional: true }), placement: v.oneOf(['banner', 'banner_mid']),
+    title: v.str({ min: 2, max: 40 }), subtitle: v.str({ max: 70, optional: true }), link: v.str({ max: 300, optional: true }), theme: v.str({ max: 20, optional: true }),
+    startsAt: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/ }), endsAt: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/ }), amount: v.int({ min: 0, max: 10_000_000_000, optional: true }),
+    payRef: v.str({ max: 40, optional: true }), imageDataUrl: v.str({ max: 8_000_000, optional: true }), status: v.oneOf(['active', 'paused', 'cancelled'], { optional: true }), note: v.str({ max: 200, optional: true }),
+  };
+  const sponsorInput = (b) => ({ advertiser: b.advertiser, contact: b.contact, city_id: b.cityId || null, placement: b.placement, title: b.title, subtitle: b.subtitle, link: b.link || '', theme: b.theme,
+    starts_at: b.startsAt, ends_at: b.endsAt, amount: b.amount || 0, pay_ref: b.payRef ? b.payRef.trim() : null, status: b.status, note: b.note,
+    ...(b.imageDataUrl ? { image: saveDataUrl(b.imageDataUrl, { visibility: 'public', field: 'imageDataUrl' }).url } : {}) });
+  r.post('/api/admin/sponsors', P('content.manage'), ownerOnly, ({ user, body }) => {
+    const b = parse(sponsorShape, body);
+    const x = ads.saveSponsor(sponsorInput(b), user.id);
+    audit(user, 'ads.sponsor_created', 'sponsor_ad', x.id, { advertiser: x.advertiser, amount: x.amount, from: x.starts_at, to: x.ends_at });
+    return { sponsor: x };
+  });
+  r.put('/api/admin/sponsors/:id', P('content.manage'), ownerOnly, ({ user, params, body }) => {
+    const b = parse(sponsorShape, body);
+    const x = ads.saveSponsor(sponsorInput(b), user.id, Number(params.id));
+    audit(user, 'ads.sponsor_updated', 'sponsor_ad', x.id, { advertiser: x.advertiser, amount: x.amount, status: x.status });
+    return { sponsor: x };
   });
   const cityName0 = (id) => q.get('SELECT name_ar FROM cities WHERE id = ?', id)?.name_ar || '';
   r.put('/api/admin/ads/config', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
@@ -324,11 +347,18 @@ export function registerAdmin(r) {
       usd: v.obj({
         packages: v.obj({ silver: usd0, gold: usd0, platinum: usd0 }, { optional: true }),
         slots: v.obj({ banner: usd0, banner_mid: usd0, home_featured: usd0, section_top: usd0 }, { optional: true }),
+        badge: usd0,
       }, { optional: true }),
+      subscription: v.obj({ monthOff: v.int({ min: 0, max: 60, optional: true }), m3Off: v.int({ min: 0, max: 60, optional: true }), m6Off: v.int({ min: 0, max: 60, optional: true }),
+        renewDays: v.int({ min: 1, max: 14, optional: true }), graceDays: v.int({ min: 1, max: 14, optional: true }) }, { optional: true }),
+      payday: v.obj({ on: v.bool({ optional: true }), days: v.int({ min: 1, max: 15, optional: true }), pct: v.int({ min: 0, max: 200, optional: true }) }, { optional: true }),
+      seasons: v.arr(v.obj({ id: v.str({ max: 30, optional: true }), name: v.str({ min: 2, max: 30 }), from: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/ }), to: v.str({ pattern: /^\d{4}-\d{2}-\d{2}$/ }),
+        pct: v.int({ min: 0, max: 200 }), on: v.bool({ optional: true }) }), { max: 30, optional: true }),
       slots: v.obj({ banner: cap(12), banner_mid: cap(12), home_featured: cap(20), section_top: cap(10) }, { optional: true }),
       performance: v.obj({ enabled: v.bool({ optional: true }), pct: v.num({ min: 0.5, max: 30, optional: true }), autoApprove: v.bool({ optional: true }), homeMax: v.int({ min: 1, max: 20, optional: true }) }, { optional: true }),
       cityFactors: (val) => val ?? null,
     }, body);
+    if (!Array.isArray(body?.seasons)) delete b.seasons; // an omitted list keeps the saved seasons (the validator turns «missing» into [])
     if (b.cityFactors && (typeof b.cityFactors !== 'object' || Object.entries(b.cityFactors).some(([k, f]) => !/^\d+$/.test(k) || !(Number(f) >= 0.2 && Number(f) <= 5)))) throw bad('معامل سعر المدينة بين 0.2 و 5');
     if (b.enabled && !ads.adsBank()) throw bad('أضف حساب زول فود البنكي أولاً من صفحة «رسوم التسجيل والأكواد» — المتاجر بتحوّل له قيمة الإعلان');
     const before = ads.adsConfig();

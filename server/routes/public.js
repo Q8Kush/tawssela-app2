@@ -3,7 +3,7 @@ import { handoverPayload, handoverCode, handoverVisible, handoverRequired } from
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability, surgeNow, hoursOn, localDay, DAYS_AR } from '../lib/geo.js';
-import { cityPromotions, adLabel, track, adsConfig } from '../lib/ads.js';
+import { cityPromotions, adLabel, track, adsConfig, isVerified, citySponsors, trackSponsors, verifiedSince } from '../lib/ads.js';
 import { waConfigured, businessNumber } from '../lib/whatsapp.js';
 import { recordVisit } from '../lib/stats.js';
 import { limit } from '../lib/security.js';
@@ -27,7 +27,7 @@ export function storeCard(s, city, point) {
     id: s.id, name: s.name, vertical: s.vertical, description: s.description, logo: s.logo, cover: s.cover, tags: s.tags ? s.tags.split(',') : [],
     rating: s.rating_count ? Math.round((s.rating_sum / s.rating_count) * 10) / 10 : null, ratingCount: s.rating_count,
     etaMinutes: etaMinutes(s.prep_minutes, km), deliveryFee: fee, freeDelivery: !!s.free_delivery, minOrder: Math.max(s.min_order, city.min_order),
-    distanceKm: km, open: avail.open, busy: !!avail.busy, closedReason: avail.open ? null : avail.reason, promoText: s.promo_text, featured: !!s.featured,
+    distanceKm: km, verified: isVerified(s.id), open: avail.open, busy: !!avail.busy, closedReason: avail.open ? null : avail.reason, promoText: s.promo_text, featured: !!s.featured,
     address: s.address, lat: s.lat, lng: s.lng, cityId: s.city_id, openTime: s.open_time, closeTime: s.close_time, opensAt: avail.opensAt || null,
     week: DAYS_AR.map((day, i) => ({ day, hours: hoursOn(s, i) })), today: localDay(), paymentInfo: s.payment_info, bank: s.bank_account_no ? { name: s.bank_name, accountNo: s.bank_account_no, accountName: s.bank_account_name } : null,
   };
@@ -105,6 +105,7 @@ export function registerPublic(r) {
     const customer = user?.role === 'customer' ? user : null;
     if (customer && body?.click) limit(`adclick:${customer.id}`, 60, 3600e3);
     track({ impressions: Array.isArray(body?.impressions) ? body.impressions : [], click: body?.click || null }, { viewer: customer ? `u${customer.id}` : `ip${ip}`, userId: customer?.id || null });
+    trackSponsors(Array.isArray(body?.sponsors) ? body.sponsors : [], body?.sponsorClick || null, customer ? `u${customer.id}` : `ip${ip}`);
     return { ok: true };
   });
 
@@ -120,8 +121,11 @@ export function registerPublic(r) {
     for (const s of stores) { const a = badge.get(s.id); if (a) { s.ad = a.id; s.adLabel = adLabel(a); s.featured = true; } }
     // Sponsored banners first (clearly marked), then Tawseela's own banners.
     const adBanner = (a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) });
-    const midBanners = promo.banner_mid.filter((a) => byId.has(a.store_id)).map(adBanner);
+    const sponsors = citySponsors(city.id);
+    const spBanner = (x) => ({ id: `sp${x.id}`, sponsor: x.id, sponsored: true, advertiser: x.advertiser, title: x.title, subtitle: x.subtitle, image: x.image, theme: x.theme, target_type: x.link ? 'url' : 'none', target_value: x.link || '' });
+    const midBanners = [...promo.banner_mid.filter((a) => byId.has(a.store_id)).map(adBanner), ...sponsors.filter((x) => x.placement === 'banner_mid').map(spBanner)];
     const banners = [
+      ...sponsors.filter((x) => x.placement === 'banner').map(spBanner),
       ...promo.banner.filter((a) => byId.has(a.store_id)).map((a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) })),
       ...q.all('SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) ORDER BY sort, id', city.id),
     ];
@@ -192,7 +196,9 @@ export function registerPublic(r) {
       p.modifierGroups = groups.filter((g) => g.product_id === p.id).map((g) => ({ ...g, options: options.filter((o) => o.group_id === g.id) }));
     }
     const reviews = q.all("SELECT r.rating, r.comment, r.created_at, u.name FROM reviews r JOIN users u ON u.id = r.customer_id WHERE r.target_type = 'store' AND r.target_id = ? ORDER BY r.id DESC LIMIT 10", s.id);
-    return { store: storeCard(s, city, pointFrom(query)), categories, products, reviews };
+    const card = storeCard(s, city, pointFrom(query));
+    if (card.verified) card.verifiedSince = verifiedSince(s.id);
+    return { store: card, categories, products, reviews };
   });
 
   r.get('/api/search', ({ query }) => {

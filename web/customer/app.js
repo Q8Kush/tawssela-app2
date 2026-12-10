@@ -3,6 +3,7 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
   createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { qrSvg } from '/shared/qr.js';
+import { seal, ribbon, verifiedInfo } from '/shared/verified.js';
 import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
@@ -141,10 +142,11 @@ function adCampaignFor(storeId) {
 function trackAds(rootEl) {
   let seen; try { seen = new Set(JSON.parse(sessionStorage.getItem('tw_ad_seen') || '[]')); } catch { seen = new Set(); }
   const ids = [...new Set([...rootEl.querySelectorAll('[data-ad]')].map((e) => Number(e.dataset.ad)))].filter((id) => id && !seen.has(id));
-  if (!ids.length) return;
-  ids.forEach((id) => seen.add(id));
+  const sps = [...new Set([...rootEl.querySelectorAll('[data-sponsor]')].map((e) => Number(e.dataset.sponsor)))].filter((id) => id && !seen.has(`s${id}`));
+  if (!ids.length && !sps.length) return;
+  ids.forEach((id) => seen.add(id)); sps.forEach((id) => seen.add(`s${id}`));
   try { sessionStorage.setItem('tw_ad_seen', JSON.stringify([...seen].slice(-200))); } catch { /* private mode */ }
-  api.post('/api/ads/track', { impressions: ids }).catch(() => {});
+  api.post('/api/ads/track', { impressions: ids, sponsors: sps }).catch(() => {});
 }
 document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-ad]');
@@ -172,7 +174,10 @@ document.addEventListener('click', (e) => {
     if (t === 'store' && v) location.hash = `#/store/${v}`;
     else if (t === 'vertical' && v) location.hash = `#/v/${v}`;
     else if (t === 'search' && v) location.hash = `#/search?q=${encodeURIComponent(v)}`;
+    else if (t === 'url' && /^https:\/\//i.test(v)) window.open(v, '_blank', 'noopener');
+    if (b.dataset.sponsor) api.post('/api/ads/track', { sponsorClick: Number(b.dataset.sponsor) }).catch(() => {});
   }
+  if (e.target.closest?.('[data-act="zv-info"]')) { const s0 = state.store; if (s0) verifiedInfo(s0.name, s0.verifiedSince); return; }
 }, true);
 
 /** «اطلب لأهلك»: how ordering for family in Sudan works, and a start that turns the recipient form on at checkout. */
@@ -206,7 +211,7 @@ function storeCard(s) {
     ${!s.open ? html`<div class="closed">${s.closedReason || 'مغلق'}</div>` : ''}
     ${logo(s.logo)}
     <div class="body with-logo">
-      <div class="row between"><h4 class="ellipsis grow">${s.name}</h4>${s.rating ? html`<span class="small bold">⭐ <span class="num">${s.rating}</span></span>` : html`<span class="badge">جديد</span>`}</div>
+      <div class="row between"><h4 class="ellipsis grow">${s.name}${s.verified ? seal(15) : ''}</h4>${s.rating ? html`<span class="small bold">⭐ <span class="num">${s.rating}</span></span>` : html`<span class="badge">جديد</span>`}</div>
       <div class="meta"><span>🕒 <span class="num">${s.etaMinutes}</span> د</span><span>🛵 ${s.deliveryFee ? money(s.deliveryFee) : html`<b class="green">توصيل مجاني</b>`}</span>${s.busy ? html`<span class="badge amber">مزدحم</span>` : ''}</div>
       <div class="meta"><span class="ellipsis">${s.tags.join(' · ')}</span></div>
     </div></a>`;
@@ -261,10 +266,10 @@ async function pageHome() {
 function slider(id, list, free, pitch, cls = '') {
   if (!list.length && !free) return '';
   return html`<div class="hero-slider ${cls}"><div class="slides" id="${id}">${list.map((b) => html`
-      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''}>
+      <div class="slide ${b.image ? 'has-img' : THEME_BG[b.theme]}" style="${b.image ? raw(`background-image:url('${encodeURI(b.image)}')`) : ''}" data-act="banner" data-type="${b.target_type}" data-value="${b.target_value}" ${b.ad ? raw(`data-ad="${Number(b.ad)}" data-store="${Number(b.target_value)}"`) : ''} ${b.sponsor ? raw(`data-sponsor="${Number(b.sponsor)}"`) : ''}>
         ${b.sponsored ? html`<span class="ad-chip">إعلان</span>` : ''}
         <div><h2>${b.title}</h2><p>${b.subtitle}</p></div>
-        ${b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
+        ${b.target_type === 'url' ? html`<span class="cta">اعرف أكثر ←</span>` : b.target_type !== 'none' ? html`<span class="cta">اطلب الآن ←</span>` : html`<span></span>`}
         ${!b.image && b.emoji ? html`<span class="art">${b.emoji}</span>` : ''}
       </div>`)}${free ? html`<a class="slide ad-space" href="/merchant/#/promote"><div><h2>مساحتك الإعلانية هنا 📣</h2><p>${pitch}</p></div><span class="cta">أعلن معنا ←</span></a>` : ''}</div><div class="dots" data-dots="${id}">${[...list, ...(free ? [1] : [])].map((_, i) => html`<i class="${i === 0 ? 'on' : ''}"></i>`)}</div></div>`;
 }
@@ -342,6 +347,7 @@ async function pageStore({ params, query }) {
   view.innerHTML = '<div class="skeleton" style="height:190px;margin:0 -1rem"></div>';
   const [d] = await Promise.all([api.cached(`/api/stores/${params.id}?x=1${pointQs()}`), favIds()]);
   const s = d.store;
+  state.store = s; // the verified ribbon explains itself from here
   const byCat = d.categories.map((c) => ({ ...c, products: d.products.filter((p) => p.category_id === c.id) })).filter((c) => c.products.length);
   const uncategorized = d.products.filter((p) => !d.categories.some((c) => c.id === p.category_id));
   if (uncategorized.length) byCat.push({ id: 0, name: 'أخرى', products: uncategorized });
@@ -371,6 +377,7 @@ async function pageStore({ params, query }) {
     <div class="st-head">
       ${logo(s.logo)}
       <div class="row between" style="margin-top:.5rem"><h1 style="font-size:1.35rem">${s.name}</h1>${s.open ? (s.busy ? html`<span class="badge amber">مزدحم — قد يتأخر الطلب</span>` : html`<span class="badge green">مفتوح</span>`) : html`<span class="badge red">مغلق</span>`}</div>
+      ${s.verified ? ribbon() : ''}
       <p class="small muted">${s.description}</p>
       ${s.promoText ? html`<div class="alert info" style="margin-top:.6rem">🏷️ ${s.promoText}</div>` : ''}
       ${!s.open ? html`<div class="alert danger" style="margin-top:.6rem">⛔ ${s.closedReason}. يمكنك تصفح القائمة والطلب لاحقاً.</div>` : ''}
