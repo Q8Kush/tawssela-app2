@@ -183,3 +183,19 @@ test('sponsors (not stores): banner on the home page, labelled, revenue in the l
   assert.equal(sum.sponsorRevenue, 3_000_000);
   assert.equal((await api('POST', '/api/admin/sponsors', { token: mBurger, body })).status, 403);
 });
+
+test('prices are typed in Sudanese pounds; an old dollar config converts once and keeps today\'s prices', async () => {
+  const { setSetting } = await import('../server/db.js');
+  const keep = ads.adsConfig();
+  setSetting('ads_config', { v: 2, enabled: true, rate: 12000, round: 1000, usd: { packages: { gold: 10 }, slots: { banner: 20 }, badge: 4 } });
+  const m = ads.adsConfig();
+  assert.equal(m.v, 3);
+  assert.deepEqual([m.packages.gold, m.slots.banner.price, m.badgeMonth], [120000, 240000, 48000], 'same prices as before, now in pounds');
+  assert.deepEqual(ads.adsConfig().sdg.packages.gold, 120000, 'converted only once');
+  const c = (await ok(api('PUT', '/api/admin/ads/config', { token: admin, body: { sdg: { packages: { gold: 150000 }, slots: { banner: 200000 }, badge: 40000 } } }))).config;
+  assert.deepEqual([c.packages.gold, c.slots.banner.price, c.badgeMonth, c.packages.silver], [150000, 200000, 40000, m.packages.silver]);
+  const p = await ok(api('GET', '/api/merchant/promote', { token: mPizza }));
+  assert.equal(p.badge.monthly, 40000);
+  assert.equal((await api('PUT', '/api/admin/ads/config', { token: admin, body: { sdg: { badge: 5 } } })).status, 400, 'too low');
+  setSetting('ads_config', { ...keep });
+});

@@ -1247,16 +1247,19 @@ async function pageAds({ query }) {
         <div class="field"><label>الحالة</label><div class="small" style="padding-top:.5rem">${d.launch ? html`✅ ساري حتى نهاية <b class="num">${d.launch.until}</b>` : cfg.launch.from ? html`انتهى العرض` : html`يبدأ تلقائياً يوم تفعيل الإعلانات`}</div>
           ${cfg.launch.from ? html`<label class="check tiny"><input type="checkbox" name="launch_restart" ${dis}> ابدأ العرض من جديد اليوم</label>` : ''}</div></div>
       <p class="hint">الخصم يُحسب على أي حجز يتم خلال فترة العرض، والمتجر يحتفظ بالسعر المخفّض لكامل مدة الحملة.</p>
-      <h4 style="margin:.8rem 0 .4rem">💱 سعر الصرف المرجعي</h4>
-      <div class="grid grid-2 stack-sm">
-        <div class="field"><label>جنيه سوداني مقابل 1 دولار</label><input class="input" type="number" min="100" name="rate" value="${cfg.rate}" ${dis}><span class="hint">الأسعار محددة بالدولار وتظهر للمتاجر بالجنيه. حدّث الرقم مع تغيّر السوق وكل الأسعار تتعدّل تلقائياً (الحملات المحجوزة تحتفظ بسعرها).</span></div>
-        <div class="field"><label>تقريب السعر لأقرب (جنيه)</label><input class="input" type="number" min="100" name="round" value="${cfg.round}" ${dis}></div></div>
-      <h4 style="margin:.8rem 0 .4rem">🎁 أسعار الباقات (لكل أسبوع، بالدولار)</h4>
-      <div class="grid grid-3 stack-sm">${Object.entries(d.packages).map(([k, p]) => html`<div class="field"><label>${p.icon} ${p.ar}</label><input class="input" type="number" step="0.5" min="0.5" name="pkg_${k}" value="${cfg.usd.packages[k]}" ${dis}><span class="hint">= <b class="num" data-sdg="pkg_${k}">${moneyText(cfg.packages[k])}</b> · ${p.perks.slice(-1)[0]}</span></div>`)}</div>
+      <div class="card flat" style="margin-top:.8rem;border:1.5px solid var(--orange)">
+      <h4 style="margin:0 0 .3rem">💰 الأسعار بالجنيه السوداني</h4>
+      <p class="hint" style="margin-bottom:.6rem">اكتب السعر بالجنيه مباشرة. الحملات المحجوزة تحتفظ بسعرها، والسعر الجديد للحجوزات والتجديدات الجاية. خصم الإطلاق وخصومات الاشتراك تنطبق على الأسعار دي.</p>
+      <b class="small">🎁 الباقات — لكل أسبوع</b>
+      <div class="grid grid-3 stack-sm" style="margin:.3rem 0 .6rem">${Object.entries(d.packages).map(([k, p]) => html`<div class="field"><label>${p.icon} ${p.ar}</label><input class="input num" type="number" step="any" min="100" name="pkg_${k}" value="${cfg.sdg.packages[k]}" ${dis}><span class="hint">الشهر ≈ <b data-month="pkg_${k}">${moneyText(Math.round(cfg.sdg.packages[k] * 4 * (1 - cfg.subscription.monthOff / 100) / 100) * 100)}</b> (بعد خصم الاشتراك)</span></div>`)}</div>
+      <b class="small">📅 المساحات — المركز الأول لكل أسبوع</b>
+      <div class="grid grid-4 stack-sm" style="margin:.3rem 0 .6rem">${Object.entries(d.placements).map(([k, p]) => html`<div class="field"><label>${p.icon} ${p.ar}</label><input class="input num" type="number" step="any" min="100" name="price_${k}" value="${cfg.sdg.slots[k]}" ${dis}></div>`)}</div>
+      <b class="small">${seal(16)} شارة «متجر موثّق» — لكل شهر</b>
+      <div class="grid grid-3 stack-sm" style="margin-top:.3rem"><div class="field"><label>سعر التوثيق الشهري (ج.س)</label><input class="input num" type="number" step="any" min="100" name="badge_sdg" value="${cfg.sdg.badge}" ${dis}>
+        <span class="hint">3 شهور = <b data-badge="3"></b> · 6 شهور = <b data-badge="6"></b></span></div></div></div>
       <h4 style="margin:.8rem 0 .4rem">📅 المساحات (لكل مدينة)</h4>
       <div class="grid grid-4 stack-sm">${Object.entries(d.placements).map(([k, p]) => html`<div class="card flat"><b>${p.icon} ${p.ar}</b>
-        <div class="field" style="margin-top:.4rem"><label>عدد الأماكن</label><input class="input" type="number" min="1" max="20" name="cap_${k}" value="${cfg.slots[k].capacity}" ${dis}></div>
-        <div class="field"><label>سعر المركز الأول / أسبوع ($)</label><input class="input" type="number" step="0.5" min="0.5" name="price_${k}" value="${cfg.usd.slots[k]}" ${dis}><span class="hint">= <b class="num" data-sdg="price_${k}">${moneyText(cfg.slots[k].price)}</b></span></div></div>`)}</div>
+        <div class="field" style="margin-top:.4rem"><label>عدد الأماكن</label><input class="input" type="number" min="1" max="20" name="cap_${k}" value="${cfg.slots[k].capacity}" ${dis}></div></div>`)}</div>
       <div class="grid grid-2 stack-sm" style="margin-top:.6rem">
         <div class="field"><label>تخفيض كل مركز أقل %</label><input class="input" type="number" min="0" max="30" name="positionStep" value="${cfg.positionStep}" ${dis}><span class="hint">مثال 15: المركز الثاني أرخص 15%، والثالث 30%… (الحد الأدنى نصف السعر)</span></div>
         <div class="field"><label>أقصى مدة حجز (أسابيع)</label><input class="input" type="number" min="1" max="52" name="maxWeeks" value="${cfg.maxWeeks}" ${dis}></div></div>
@@ -1275,8 +1278,7 @@ async function pageAds({ query }) {
         <div class="field"><label>فاتورة التجديد قبل النهاية بـ (أيام)</label><input class="input" type="number" min="1" max="14" name="sub_renewDays" value="${cfg.subscription.renewDays}" ${dis}></div>
         <div class="field"><label>مهلة الدفع بعد البداية (أيام)</label><input class="input" type="number" min="1" max="14" name="sub_graceDays" value="${cfg.subscription.graceDays}" ${dis}></div></div>
       <h4 style="margin:.8rem 0 .4rem">${seal(18)} شارة «متجر موثّق»</h4>
-      <div class="grid grid-2 stack-sm"><div class="field"><label>السعر الشهري ($)</label><input class="input" type="number" step="0.5" min="0.5" name="badge_usd" value="${cfg.usd.badge}" ${dis}><span class="hint">= <b class="num" data-sdg="badge_usd">${moneyText(cfg.badgeMonth)}</b> شهرياً · 3 و6 شهور بنفس خصومات الاشتراك</span></div>
-        <div class="small muted" style="padding-top:1.4rem">قبل التفعيل بتراجع: السجل/الرخصة، الموقع، حساب التحويل باسم المتجر، والتزامه بالتسويات.</div></div>
+      <p class="small muted">السعر في «💰 الأسعار بالجنيه» فوق. قبل التفعيل بتراجع: السجل/الرخصة، الموقع، حساب التحويل باسم المتجر، والتزامه بالتسويات.</p>
       <h4 style="margin:.8rem 0 .4rem">🌙 أسعار المواسم (للحجز الأسبوعي)</h4>
       <p class="hint" style="margin-bottom:.4rem">أي أسبوع يلمس موسم بيزيد سعره بالنسبة دي (الأعلى بس لو اتنين). التواريخ الهجرية تقريبية — عدّلها لما تتأكد.</p>
       <div id="seasons">${cfg.seasons.map((x, i) => seasonRow(x, i, dis))}</div>
@@ -1309,11 +1311,14 @@ async function pageAds({ query }) {
     },
   });
   // live pound preview while the owner edits dollar prices or the rate
-  $('#adf').addEventListener('input', () => {
+  const preview = () => {
     const f = $('#adf'), val = (n) => Number(f.querySelector(`[name="${n}"]`)?.value) || 0;
-    const rate = val('rate'), r = Math.max(100, val('round') || 5000);
-    f.querySelectorAll('[data-sdg]').forEach((b) => { b.textContent = moneyText(Math.max(r, Math.round((val(b.dataset.sdg) * rate) / r) * r)); });
-  });
+    const r100 = (n) => Math.round(n / 100) * 100;
+    f.querySelectorAll('[data-month]').forEach((b) => { b.textContent = moneyText(r100(val(b.dataset.month) * 4 * (1 - val('sub_monthOff') / 100))); });
+    f.querySelectorAll('[data-badge]').forEach((b) => { const m = Number(b.dataset.badge); b.textContent = moneyText(r100(val('badge_sdg') * m * (1 - val(m >= 6 ? 'sub_m6Off' : 'sub_m3Off') / 100))); });
+  };
+  $('#adf').addEventListener('input', preview);
+  preview();
   $('#adf').addEventListener('submit', (e) => {
     e.preventDefault();
     busy($('#adsave'), async () => {
@@ -1321,8 +1326,8 @@ async function pageAds({ query }) {
       const num = (n) => Number(g(n).value);
       const body = {
         launch: { pct: num('launch_pct'), days: num('launch_days') || 30, restart: !!g('launch_restart')?.checked },
-        enabled: g('enabled').checked, positionStep: num('positionStep'), maxWeeks: num('maxWeeks'), rate: num('rate'), round: num('round'),
-        usd: { packages: Object.fromEntries(Object.keys(d.packages).map((k) => [k, num(`pkg_${k}`)])), slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, num(`price_${k}`)])) },
+        enabled: g('enabled').checked, positionStep: num('positionStep'), maxWeeks: num('maxWeeks'),
+        sdg: { packages: Object.fromEntries(Object.keys(d.packages).map((k) => [k, Math.round(num(`pkg_${k}`))])), slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, Math.round(num(`price_${k}`))])), badge: Math.round(num('badge_sdg')) },
         slots: Object.fromEntries(Object.keys(d.placements).map((k) => [k, { capacity: num(`cap_${k}`) }])),
         performance: { enabled: g('perf_enabled').checked, pct: num('perf_pct'), homeMax: num('perf_homeMax'), autoApprove: g('perf_auto').checked },
         cityFactors: Object.fromEntries(st.meta.cities.filter((x) => x.active).map((x) => [x.id, num(`cf_${x.id}`) || 1])),
@@ -1330,7 +1335,6 @@ async function pageAds({ query }) {
         payday: { on: g('pay_on').checked, days: num('pay_days') || 7, pct: num('pay_pct') },
         seasons: [...f.querySelectorAll('.season-row')].map((r) => ({ id: r.dataset.id || undefined, name: r.querySelector('[data-f=name]').value.trim(), from: r.querySelector('[data-f=from]').value, to: r.querySelector('[data-f=to]').value, pct: Number(r.querySelector('[data-f=pct]').value) || 0, on: r.querySelector('[data-f=on]').checked })).filter((x) => x.name && x.from && x.to),
       };
-      body.usd.badge = num('badge_usd');
       await api.put('/api/admin/ads/config', body); toast('تم حفظ إعدادات الإعلانات', 'success'); router.run();
     });
   });

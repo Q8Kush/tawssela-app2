@@ -39,7 +39,9 @@ export const THEMES = ['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 's
 const LIVE = ['submitted', 'renewal_due', 'scheduled', 'active', 'paused']; // statuses that hold capacity
 const SHOWN = ['active'];
 
-// Prices are set in US dollars and shown in pounds at the owner's reference exchange rate (the pound moves fast, so one
+// Prices are set by the owner directly in Sudanese pounds (sdg). Older configs priced in dollars × a reference rate are
+// converted once (v3); a dollar price sent to the API is still accepted and converted at the saved rate.
+// (History: prices were set in US dollars and shown in pounds at the owner's reference exchange rate — the pound moves fast, so one
 // number keeps every price current). Campaigns already booked keep the price they were sold at.
 const DEFAULTS = {
   enabled: false, // paid packages + slots (owner turns on after setting prices)
@@ -55,7 +57,8 @@ const DEFAULTS = {
     { id: 'adha27', name: 'عيد الأضحى', from: '2027-05-15', to: '2027-05-20', pct: 50, on: true },
   ],
   payday: { on: true, days: 7, pct: 20 }, // the first days of every month (salaries)
-  packages: { silver: 55000, gold: 130000, platinum: 275000 }, // derived from usd × rate
+  packages: { silver: 55000, gold: 130000, platinum: 275000 }, // derived from sdg
+  sdg: { packages: { silver: 55000, gold: 130000, platinum: 275000 }, slots: { banner: 165000, banner_mid: 145000, home_featured: 100000, section_top: 55000 }, badge: 35000 },
   slots: { banner: { capacity: 5, price: 165000 }, banner_mid: { capacity: 5, price: 145000 }, home_featured: { capacity: 6, price: 100000 }, section_top: { capacity: 5, price: 55000 } },
   launch: { pct: 50, days: 30, from: null }, // launch discount: starts the day paid promotions are first switched on
   positionStep: 15, // each lower position is 15% cheaper (floor 50%)
@@ -71,23 +74,30 @@ export const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864
 export const toSdg = (usd, rate, round) => { const r = Math.max(100, Number(round) || 5000); return Math.max(r, Math.round((Number(usd) * Number(rate)) / r) * r); };
 export function adsConfig() {
   let c = getSetting('ads_config', null) || {};
-  if (c.v !== 2) { // pricing v2: dollar prices + reference rate, middle banner strip, 5 places at the top of each section
+  if (!(Number(c.v) >= 2)) { // pricing v2: dollar prices + reference rate, middle banner strip, 5 places at the top of each section
     c = { ...c, v: 2, performance: { ...(c.performance || {}), pct: Number(c.performance?.pct) && Number(c.performance.pct) !== 5 ? Number(c.performance.pct) : 7 }, slots: { ...(c.slots || {}), section_top: { ...(c.slots?.section_top || {}), capacity: Math.max(5, Number(c.slots?.section_top?.capacity) || 0) } } };
     setSetting('ads_config', c);
   }
   const rate = Number(c.rate) || DEFAULTS.rate, round = Number(c.round) || DEFAULTS.round;
   const usd = { packages: { ...DEFAULTS.usd.packages, ...(c.usd?.packages || {}) }, slots: { ...DEFAULTS.usd.slots, ...(c.usd?.slots || {}) }, badge: Number(c.usd?.badge) > 0 ? Number(c.usd.badge) : DEFAULTS.usd.badge };
+  if (c.v === 2) { // pricing v3: the owner types pound prices; keep today's prices exactly as they are
+    c = { ...c, v: 3, sdg: {
+      packages: Object.fromEntries(Object.keys(DEFAULTS.packages).map((k) => [k, toSdg(usd.packages[k], rate, round)])),
+      slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, toSdg(usd.slots[k], rate, round)])), badge: toSdg(usd.badge, rate, round) } };
+    setSetting('ads_config', c);
+  }
+  const sdg = { packages: { ...DEFAULTS.sdg.packages, ...(c.sdg?.packages || {}) }, slots: { ...DEFAULTS.sdg.slots, ...(c.sdg?.slots || {}) }, badge: Number(c.sdg?.badge) > 0 ? Number(c.sdg.badge) : DEFAULTS.sdg.badge };
   return {
-    ...DEFAULTS, ...c, rate, round, usd,
-    packages: Object.fromEntries(Object.keys(DEFAULTS.packages).map((k) => [k, toSdg(usd.packages[k], rate, round)])),
-    slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, { capacity: Number(c.slots?.[k]?.capacity) || DEFAULTS.slots[k].capacity, price: toSdg(usd.slots[k], rate, round) }])),
+    ...DEFAULTS, ...c, rate, round, usd, sdg,
+    packages: { ...sdg.packages },
+    slots: Object.fromEntries(Object.keys(DEFAULTS.slots).map((k) => [k, { capacity: Number(c.slots?.[k]?.capacity) || DEFAULTS.slots[k].capacity, price: sdg.slots[k] }])),
     performance: { ...DEFAULTS.performance, ...(c.performance || {}) },
     cityFactors: { ...(c.cityFactors || {}) },
     launch: { ...DEFAULTS.launch, ...(c.launch || {}) },
     subscription: { ...DEFAULTS.subscription, ...(c.subscription || {}) },
     seasons: Array.isArray(c.seasons) ? c.seasons : DEFAULTS.seasons,
     payday: { ...DEFAULTS.payday, ...(c.payday || {}) },
-    badgeMonth: toSdg(usd.badge, rate, round),
+    badgeMonth: sdg.badge,
   };
 }
 /** The launch discount, if it applies today: { pct, until } (until = last discounted day). */
@@ -103,8 +113,14 @@ export function setAdsConfig(next0) {
   const next = clean(next0);
   const cur = adsConfig();
   const merged = {
-    ...cur, ...next, v: 2,
+    ...cur, ...next,
+    v: 3,
     usd: { packages: { ...cur.usd.packages, ...(next.usd?.packages || {}) }, slots: { ...cur.usd.slots, ...(next.usd?.slots || {}) }, badge: next.usd?.badge ?? cur.usd.badge },
+    sdg: (() => { // pound prices typed by the owner; a dollar price (API) is converted at the saved rate
+      const r = Number(next.rate) || cur.rate, rd = Number(next.round) || cur.round, conv = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [k, toSdg(x, r, rd)]));
+      return { packages: { ...cur.sdg.packages, ...conv(next.usd?.packages), ...(next.sdg?.packages || {}) }, slots: { ...cur.sdg.slots, ...conv(next.usd?.slots), ...(next.sdg?.slots || {}) },
+        badge: next.sdg?.badge ?? (next.usd?.badge ? toSdg(next.usd.badge, r, rd) : cur.sdg.badge) };
+    })(),
     subscription: { ...cur.subscription, ...(next.subscription || {}) },
     payday: { ...cur.payday, ...(next.payday || {}) },
     seasons: Array.isArray(next0?.seasons) ? next0.seasons.map((x, i) => ({ id: String(x.id || `s${Date.now()}${i}`).slice(0, 30), name: String(x.name || '').trim().slice(0, 30), from: x.from, to: x.to, pct: Math.max(0, Math.min(200, Number(x.pct) || 0)), on: x.on !== false }))

@@ -339,6 +339,7 @@ export function registerAdmin(r) {
   const cityName0 = (id) => q.get('SELECT name_ar FROM cities WHERE id = ?', id)?.name_ar || '';
   r.put('/api/admin/ads/config', P('content.manage'), ownerOnly, requireFreshAuth, ({ user, body }) => {
     const usd0 = v.num({ min: 0.5, max: 10_000, optional: true });
+    const sdg0 = v.int({ min: 100, max: 1_000_000_000, optional: true }); // pound prices
     const cap = (max) => v.obj({ capacity: v.int({ min: 1, max, optional: true }) }, { optional: true });
     const b = parse({
       enabled: v.bool({ optional: true }), maxWeeks: v.int({ min: 1, max: 52, optional: true }), positionStep: v.int({ min: 0, max: 30, optional: true }),
@@ -348,6 +349,11 @@ export function registerAdmin(r) {
         packages: v.obj({ silver: usd0, gold: usd0, platinum: usd0 }, { optional: true }),
         slots: v.obj({ banner: usd0, banner_mid: usd0, home_featured: usd0, section_top: usd0 }, { optional: true }),
         badge: usd0,
+      }, { optional: true }),
+      sdg: v.obj({
+        packages: v.obj({ silver: sdg0, gold: sdg0, platinum: sdg0 }, { optional: true }),
+        slots: v.obj({ banner: sdg0, banner_mid: sdg0, home_featured: sdg0, section_top: sdg0 }, { optional: true }),
+        badge: sdg0,
       }, { optional: true }),
       subscription: v.obj({ monthOff: v.int({ min: 0, max: 60, optional: true }), m3Off: v.int({ min: 0, max: 60, optional: true }), m6Off: v.int({ min: 0, max: 60, optional: true }),
         renewDays: v.int({ min: 1, max: 14, optional: true }), graceDays: v.int({ min: 1, max: 14, optional: true }) }, { optional: true }),
