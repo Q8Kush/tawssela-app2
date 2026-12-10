@@ -1117,7 +1117,10 @@ const MIGRATIONS = [
   ['ad_campaigns', 'months', 'INTEGER NOT NULL DEFAULT 0'], // monthly subscription (0 = booked by the week)
   ['ad_campaigns', 'auto_renew', 'INTEGER NOT NULL DEFAULT 0'], // a renewal invoice is issued before the end
   ['ad_campaigns', 'renewal_of', 'INTEGER'], // the subscription this renewal continues
-  ['ad_campaigns', 'gift_of', 'INTEGER'], // a free verified badge given with this (platinum) campaign
+  ['ad_campaigns', 'gift_of', 'INTEGER'],
+  ['statements', 'requested_at', 'TEXT'], // the courier closed the shift and asked for the day's settlement
+  ['statements', 'party_ack_at', 'TEXT'], // the courier confirmed the transfer arrived
+  ['statements', 'party_ack_issue', 'TEXT'], // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

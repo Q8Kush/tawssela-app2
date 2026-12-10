@@ -142,7 +142,8 @@ export function openShift(courier, { lat, lng }) {
     if (!p || p.approval_status !== 'approved') throw forbidden('حسابك غير مفعل');
     if (p.shift_id) throw conflict('لديك وردية مفتوحة بالفعل');
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('يجب تفعيل الموقع (GPS) لبدء الوردية');
-    const r = q.run('INSERT INTO courier_shifts(courier_id, city_id) VALUES (?,?)', courier.id, p.city_id);
+    // Millisecond start: a delivery finished the same second the previous shift closed must not count in this one.
+    const r = q.run("INSERT INTO courier_shifts(courier_id, city_id, started_at) VALUES (?,?, strftime('%Y-%m-%d %H:%M:%f','now'))", courier.id, p.city_id);
     const shiftId = Number(r.lastInsertRowid);
     q.run("UPDATE courier_profiles SET shift_id = ?, online = 1, lat = ?, lng = ?, location_at = datetime('now') WHERE user_id = ?", shiftId, lat, lng, courier.id);
     publish('admin', 'courier', { id: courier.id, online: true });
@@ -153,7 +154,7 @@ export function openShift(courier, { lat, lng }) {
 /** Earnings & deliveries completed by a courier inside a time window (both payment models). */
 export function shiftSummary(courierId, startedAt, endedAt = null) {
   return q.get(`SELECT COUNT(*) AS deliveries, COALESCE(SUM(COALESCE(courier_share, courier_fee) + tip), 0) AS earnings FROM orders
-    WHERE courier_id = ? AND status = 'DELIVERED' AND julianday(delivered_at) >= julianday(?) AND (? IS NULL OR julianday(delivered_at) <= julianday(?))`,
+    WHERE courier_id = ? AND status = 'DELIVERED' AND julianday(delivered_at) > julianday(?) AND (? IS NULL OR julianday(delivered_at) <= julianday(?))`,
   courierId, startedAt, endedAt, endedAt);
 }
 
@@ -168,7 +169,7 @@ export function closeShift(courier, { force = false } = {}) {
       q.run('UPDATE orders SET courier_status = NULL WHERE id = ? AND courier_id IS NULL', o.order_id);
     }
     const shift = q.get('SELECT * FROM courier_shifts WHERE id = ?', p.shift_id);
-    q.run("UPDATE courier_shifts SET ended_at = datetime('now') WHERE id = ?", shift.id);
+    q.run("UPDATE courier_shifts SET ended_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE id = ?", shift.id);
     const sum = shiftSummary(courier.id, shift.started_at, q.get('SELECT ended_at FROM courier_shifts WHERE id = ?', shift.id).ended_at);
     q.run('UPDATE courier_shifts SET deliveries = ?, earnings = ? WHERE id = ?', sum.deliveries, sum.earnings, shift.id);
     q.run('UPDATE courier_profiles SET shift_id = NULL, online = 0 WHERE user_id = ?', courier.id);

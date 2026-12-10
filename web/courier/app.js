@@ -106,12 +106,18 @@ async function pageHome() {
     reload: () => loadOffers(),
     open: (el) => busy(el, async () => { const g = await getGps(); await api.post('/api/courier/shift/open', g); startTracking(); toast('بدأت ورديتك ✓', 'success'); pageHome(); }),
     close: async (el) => {
-      if (!(await confirmDialog({ title: 'إغلاق الوردية', message: 'لن تصلك عروض بعد الإغلاق.', confirmText: 'إغلاق الوردية' }))) return;
+      const [w, po] = await Promise.all([api.get('/api/courier/wallet'), api.get('/api/courier/payout')]);
+      const owed = w.earnings;
+      if (!(await confirmDialog({ title: '🌙 إقفال الوردية وطلب التسوية',
+        message: `${shift.deliveries} توصيلة في الوردية دي — ${moneyText(shift.earnings)}.${owed > 0 ? ` بعد الإقفال بنطلب تسوية أرباحك (${moneyText(owed)}) والإدارة بتحوّلها لحسابك${po.account ? ` (${po.methods[po.method] || ''} …${String(po.account).slice(-4)})` : ''}.` : ''}${owed > 0 && !po.account ? ' ⚠️ ما أضفت حساب استلام — أضفه من «أرباحي» عشان التحويل يوصلك.' : ''} لن تصلك عروض بعد الإقفال.`,
+        confirmText: owed > 0 ? 'إقفال وطلب التسوية' : 'إقفال الوردية' }))) return;
       busy(el, async () => {
-        const r = await api.post('/api/courier/shift/close');
+        const r = await api.post('/api/courier/shift/close', { settle: true });
         stopTracking();
-        toast(`انتهت الوردية: ${r.shift.deliveries} توصيلة — ${moneyText(r.shift.earnings)}`, 'success');
-        pageHome();
+        if (r.statement) {
+          toast(`✅ انتهت الوردية وطلبت التسوية: ${moneyText(Math.abs(r.statement.closing_balance))} — بيوصلك إشعار برقم العملية`, 'success');
+          location.hash = '#/wallet';
+        } else { toast(`انتهت الوردية: ${r.shift.deliveries} توصيلة — ${moneyText(r.shift.earnings)}`, 'success'); pageHome(); }
       });
     },
     accept: (el) => busy(el, async () => { await api.post(`/api/courier/offers/${el.dataset.id}/accept`); toast('تم قبول الطلب — توجّه إلى المتجر', 'success'); location.hash = '#/active'; }),
@@ -209,13 +215,34 @@ async function pageActive() {
 }
 
 // ---------------- Wallet ----------------
+/** Where today's settlement stands: requested → transferred (confirm or report) → nothing pending. */
+function settleCard(w) {
+  const open = w.statements.find((s) => s.requested_at && !['settled', 'cancelled'].includes(s.status));
+  const paid = w.statements.find((s) => s.status === 'settled' && s.closing_balance > 0 && !s.party_ack_at && !s.party_ack_issue && s.payments.some((p) => p.status === 'verified'));
+  const shiftOpen = !!st.me?.shift;
+  if (paid) {
+    const p = paid.payments.filter((x) => x.status === 'verified').at(-1);
+    return html`<div class="card" style="margin-top:1rem;border:2px solid var(--green,#16a34a)"><b>💸 تم تحويل أرباحك</b>
+      <div class="small" style="margin:.35rem 0">${money(p.amount)}${p.reference ? html` — رقم العملية <b class="num" dir="ltr">${p.reference}</b>` : ''} · كشف #${paid.id}</div>
+      <p class="tiny muted">افتح تطبيق البنك وتأكد إن المبلغ وصل.</p>
+      <div class="row" style="margin-top:.5rem"><button class="btn btn-success grow" data-act="gotpay" data-id="${paid.id}">✅ استلمت</button><button class="btn btn-ghost" data-act="nopay" data-id="${paid.id}">⚠️ ما وصلني</button></div></div>`;
+  }
+  if (open) return html`<div class="card" style="margin-top:1rem;border:2px solid var(--amber,#f59e0b)"><b>⏳ طلبت التسوية — بانتظار التحويل</b>
+    <div class="small" style="margin-top:.3rem">${money(Math.abs(open.remaining))} · ${open.orders_count} توصيلة · طلبتها ${fmtDateTime(open.requested_at)}</div>
+    <p class="tiny muted" style="margin-top:.3rem">الإدارة اتبلّغت، وأول ما تحوّل بيجيك إشعار برقم العملية.</p></div>`;
+  if (w.unstated && !shiftOpen) return html`<div class="card" style="margin-top:1rem"><b>💰 عندك ${w.unstated} توصيلة ما اتسوّت</b>
+    <button class="btn btn-primary btn-block" style="margin-top:.5rem" data-act="reqsettle">اطلب التسوية الآن</button></div>`;
+  return '';
+}
 const STMT = { pending_review: ['قيد مراجعة الإدارة', 'amber'], approved: ['معتمد — بانتظار الصرف', 'orange'], partially_settled: ['صُرف جزئياً', 'amber'], settled: ['تم الصرف', 'green'], cancelled: ['ملغي', 'dark'] };
 async function pageWallet() {
   header('أرباحي');
+  await refreshMe();
   const [w, po] = await Promise.all([api.get('/api/courier/wallet'), api.get('/api/courier/payout')]);
   mount(view, html`
     <div class="card card-dark" style="margin-top:1rem"><div class="small" style="opacity:.85">أرباح مستحقة لك من زول فود</div><div style="font-size:2rem;font-weight:800">${money(w.earnings)}</div>
-      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. كل يوم بعد إقفال اليوم (الساعة 1 صباحاً) تُحوَّل أرباحك لحسابك، ويصلك إشعار «تم صرف» برقم العملية. حقك ما مربوط بتحويلات المتاجر — بيصلك في موعده دائماً.</div></div>
+      <div class="small" style="opacity:.85">أجرتك = ${w.sharePct}% من رسوم التوصيل + الإكرامية كاملة. لما تقفل ورديتك بتطلب التسوية، والإدارة بتحوّل أرباحك لحسابك ويصلك إشعار برقم العملية — ورصيدك يرجع صفر لورديتك الجاية. لو نسيت، التسوية بتتعمل تلقائياً عند إقفال اليوم (1 صباحاً). حقك ما مربوط بتحويلات المتاجر.</div></div>
+    ${settleCard(w)}
     <div class="card" style="margin-top:1rem">
       <div class="row between"><b>🏦 حساب استلام أرباحك</b>${po.account ? html`<span class="badge green">مضاف</span>` : html`<span class="badge amber">مطلوب</span>`}</div>
       ${po.account && !st.editPayout ? html`<div class="small" style="margin-top:.4rem">${po.methods[po.method] || ''}: <b class="num">${po.account}</b> · ${po.name}</div><button class="btn btn-sm btn-outline" style="margin-top:.5rem" data-act="editpo">تعديل الحساب</button>`
@@ -223,18 +250,30 @@ async function pageWallet() {
         <form id="pof" class="stack"><div class="field"><label>نوع الحساب</label><select class="input" name="method" required>${Object.entries(po.methods).map(([k, t]) => html`<option value="${k}" ${po.method === k ? 'selected' : ''}>${t}</option>`)}</select></div>
           <div class="field"><label>رقم الحساب</label><input class="input num" name="account" inputmode="numeric" dir="ltr" required minlength="4" maxlength="34" value="${po.account}"></div>
           <div class="field"><label>الاسم كما في البنك</label><input class="input" name="name" required minlength="3" maxlength="60" value="${po.name}"></div>
+          ${po.account ? html`<div class="field"><label>كلمة المرور (لتغيير الحساب)</label><input class="input" type="password" name="password" autocomplete="current-password" required><span class="hint">حماية لك: ما في زول يقدر يحوّل أرباحك لحساب تاني بدون كلمة مرورك.</span></div>` : ''}
           <button class="btn btn-primary btn-block">حفظ الحساب</button></form>`}</div>
     ${w.position.cashHeld > 0 ? html`<div class="alert warn" style="margin-top:.8rem">💵 نقد بحوزتك من طلبات بالنظام القديم: ${money(w.position.cashHeld)} — يُسلَّم للإدارة.</div>` : ''}
-    <div class="section"><h3>كشوف الأرباح</h3>${w.statements.length ? w.statements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>كشف #${s.id}</b><span class="badge ${(STMT[s.status] || ['', ''])[1]}">${(STMT[s.status] || [s.status])[0]}</span></div>
+    <div class="section"><h3>كشوف الأرباح (التسويات)</h3>${w.statements.length ? w.statements.map((s) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b>كشف #${s.id}</b><span class="badge ${(STMT[s.status] || ['', ''])[1]}">${(STMT[s.status] || [s.status])[0]}</span></div>
       <div class="row between small" style="margin-top:.3rem"><span><span class="num">${s.orders_count}</span> توصيلة</span><b>${money(s.closing_balance)}</b></div>
-      ${s.payments.map((p) => html`<div class="tiny muted">${fmtDateTime(p.recorded_at)} · ${money(p.amount)} · ${p.status === 'verified' ? '✓ مؤكَّد' : p.status === 'rejected' ? 'مرفوض' : 'قيد التحقق'}</div>`)}</div>`) : html`<p class="muted small">لا توجد كشوف بعد${w.unstated ? ` — لديك ${w.unstated} توصيلة بانتظار الكشف القادم` : ''}</p>`}</div>
+      ${s.requested_at ? html`<div class="tiny muted">🛵 طلبت التسوية ${fmtDateTime(s.requested_at)}</div>` : ''}
+      ${s.payments.map((p) => html`<div class="tiny muted">${fmtDateTime(p.recorded_at)} · ${money(p.amount)} · ${p.status === 'verified' ? html`✓ تم التحويل${p.reference ? html` — رقم العملية <b class="num" dir="ltr">${p.reference}</b>` : ''}` : p.status === 'rejected' ? 'مرفوض' : 'قيد التحقق'}</div>`)}
+      ${s.party_ack_at ? html`<div class="tiny green">✅ أكدت الاستلام</div>` : s.party_ack_issue ? html`<div class="tiny red">⚠️ بلّغت: ${s.party_ack_issue}</div>` : ''}</div>`) : html`<p class="muted small">لا توجد كشوف بعد${w.unstated ? ` — لديك ${w.unstated} توصيلة بانتظار الكشف القادم` : ''}</p>`}</div>
     <div class="section"><h3>التوصيلات</h3>${w.trips.length ? w.trips.map((t) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="num">#${t.code}</b>${t.courier_statement_id ? html`<span class="badge">ضمن كشف #${t.courier_statement_id}</span>` : t.settlement_id ? html`<span class="badge green">مسوّاة (قديم)</span>` : html`<span class="badge amber">بانتظار الكشف</span>`}</div>
       <div class="row between small"><span>${t.store_name} · ${fmtDateTime(t.delivered_at)}</span><b class="green">+${money(t.earning)}</b></div></div>`) : html`<p class="muted small">لا توجد توصيلات بعد</p>`}</div>`);
-  bind({ editpo: () => { st.editPayout = true; pageWallet(); } });
+  bind({
+    editpo: () => { st.editPayout = true; pageWallet(); },
+    reqsettle: (el) => busy(el, async () => { const r = await api.post('/api/courier/settlement/request'); toast(`✅ طلبت التسوية: ${moneyText(Math.abs(r.statement.closing_balance))}`, 'success'); pageWallet(); }),
+    gotpay: (el) => busy(el, async () => { await api.post(`/api/courier/statements/${el.dataset.id}/ack`, { received: true }); toast('شكراً — تم تأكيد الاستلام ✅', 'success'); pageWallet(); }),
+    nopay: async (el) => {
+      const note = await confirmDialog({ title: '⚠️ التحويل ما وصل؟', message: 'بنبلّغ الإدارة فوراً عشان يراجعوا التحويل.', confirmText: 'إرسال البلاغ', danger: true,
+        choices: ['المبلغ ما وصل حسابي', 'المبلغ وصل ناقص', 'وصل لحساب غلط'], input: { label: 'التفاصيل', required: true, min: 3 } });
+      if (note) { try { await api.post(`/api/courier/statements/${el.dataset.id}/ack`, { received: false, note }); toast('تم إرسال البلاغ للإدارة', 'success'); pageWallet(); } catch (e) { errorToast(e); } }
+    },
+  });
   view.querySelector('#pof')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.currentTarget;
-    busy(f.querySelector('button'), async () => { await api.put('/api/courier/payout', { method: f.method.value, account: f.account.value, name: f.name.value }); st.editPayout = false; toast('تم حفظ حساب الاستلام ✅', 'success'); pageWallet(); });
+    busy(f.querySelector('button'), async () => { await api.put('/api/courier/payout', { method: f.method.value, account: f.account.value, name: f.name.value, password: f.password?.value || undefined }); st.editPayout = false; toast('تم حفظ حساب الاستلام ✅', 'success'); pageWallet(); });
   });
 }
 

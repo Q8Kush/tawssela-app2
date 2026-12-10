@@ -52,9 +52,11 @@ export async function pagePayouts(_ctx, D) {
 
     <section class="fin-sec"><h3>② أرباح المناديب — حوّل ثم أدخل رقم العملية</h3>
       <p class="tiny muted">انسخ رقم الحساب والمبلغ، حوّل من تطبيق البنك، ثم اكتب رقم العملية واضغط «تم التحويل». يُسجَّل في الدفاتر فوراً ويصل للمندوب إشعار.</p>
+      <p class="tiny" style="margin:.2rem 0 .5rem">المندوب لما يقفل ورديته بيطلب التسوية، وبيظهر هنا أول القائمة بعلامة «طلب التسوية». أي مندوب ما طلب، كشفه بيطلع تلقائياً عند إقفال اليوم.</p>
       <p class="tiny" style="margin:.2rem 0 .5rem"><b>السياسة:</b> كل مندوب ياخد حقه كاملاً في موعده (قبل الساعة 2 صباحاً) حتى لو متجر طلباته ما حوّل بعد — زول فود تسترد من المتجر عبر كشفه ونظام الانضباط.</p>
       ${d.couriers.length ? html`<div class="pay-list">${d.couriers.map((x) => html`<div class="card pay-row ${x.amount < 0 ? 'owes' : ''}">
-        <div class="grow"><b>${x.name}</b> <span class="tiny muted num">${x.phone}</span> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} توصيلة · يوم ${x.day}</span>
+        <div class="grow"><b>${x.name}</b> ${x.requestedAt ? html`<span class="badge orange">🛵 طلب التسوية · ${fmtDateTime(x.requestedAt)}</span>` : ''} <span class="tiny muted num">${x.phone}</span> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} توصيلة · يوم ${x.day}</span>
+          ${x.ackIssue ? html`<div class="small red">⚠️ المندوب يقول: ${x.ackIssue}</div>` : ''}
           ${x.amount < 0 ? html`<div class="small red">على المندوب لزول فود (خصومات) — يُحصَّل منه</div>`
             : x.payoutAccount ? html`<div class="small">${METHOD_AR[x.payoutMethod] || ''}: <b class="num">${x.payoutAccount}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.payoutAccount}" data-what="رقم الحساب">📋</button> · ${x.payoutName}</div>`
             : html`<div class="small amber">⚠️ لم يُضف حساب استلام — <a href="${wa(x.phone)}" target="_blank" rel="noopener">راسله واتساب</a> ليضيفه من «أرباحي»</div>`}</div>

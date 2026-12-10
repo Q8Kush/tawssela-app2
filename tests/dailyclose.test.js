@@ -117,7 +117,7 @@ test('courier payout: account on file, one-step pay, wallet notified, books reco
   const r = await ok(api('POST', `/api/admin/payouts/courier/${c.id}`, { token: owner, body: { reference: 'BNK-5566' } }));
   assert.equal(r.statement.status, 'settled');
   assert.equal((await api('POST', `/api/admin/payouts/courier/${c.id}`, { token: owner, body: { reference: 'BNK-5567' } })).status, 409, 'paid once');
-  assert.ok(q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE 'تم صرف%'", c.party_id));
+  assert.ok(q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE '%تم تحويل أرباحك%' AND body LIKE '%BNK-5566%'", c.party_id), 'the courier is told, with the transfer number');
   assert.deepEqual(clean(), []);
 });
 

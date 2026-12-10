@@ -252,7 +252,9 @@ export function verifyPayment(paymentId, by, approve, { kind = 'not_received', n
     if (!r.changes) throw conflict('تمت معالجة هذه الدفعة مسبقاً');
     const paid = s.verified_paid + p.amount;
     q.run('UPDATE statements SET verified_paid = ?, status = ? WHERE id = ?', paid, paid >= Math.abs(s.closing_balance) ? 'settled' : 'partially_settled', s.id);
-    notify(ownerOf(s), s.party_type === 'store' ? 'تم تأكيد دفعة التسوية' : 'تم صرف دفعة من أرباحك', `${p.amount} ج.س${p.reference ? ` — ${p.reference}` : ''}`, s.party_type === 'store' ? '#/statements' : '#/wallet');
+    if (s.party_type === 'store') notify(ownerOf(s), 'تم تأكيد دفعة التسوية', `${p.amount} ج.س${p.reference ? ` — ${p.reference}` : ''}`, '#/statements');
+    else if (p.direction === 'from_platform') notify(ownerOf(s), '💸 تم تحويل أرباحك', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — رقم العملية ${p.reference}` : ''}. تأكد إنها وصلت حسابك واضغط «استلمت» في «أرباحي».`, '#/wallet');
+    else notify(ownerOf(s), 'تم استلام المبلغ منك', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — ${p.reference}` : ''}`, '#/wallet');
     return getStatement(s.id);
   });
 }

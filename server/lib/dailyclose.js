@@ -150,10 +150,10 @@ export function payoutBoard(now = new Date()) {
   const pendingStore = q.all(`SELECT p.*, s.party_id, st.name AS store, ou.phone AS store_phone FROM statement_payments p JOIN statements s ON s.id = p.statement_id JOIN stores st ON st.id = s.party_id JOIN users ou ON ou.id = st.owner_id
     WHERE p.status = 'pending_verification' AND s.party_type = 'store' ORDER BY p.recorded_at`);
   const overdue = overdueStores(now).map((s) => { const st = q.get('SELECT s.name, u.phone, s.finance_hold, s.fine_hold, s.red_points, s.red_points_total FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id); return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, held: !!(st?.finance_hold || st?.fine_hold), points: st?.red_points || 0, pointsTotal: st?.red_points_total || 0, amount: s.remaining - s.pending_payments, day: s.cycle === 'daily' ? localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) : localDay(s.period_start), hoursLate: Math.floor(s.hoursLate), late: s.hoursLate >= c.remindAfterHours, pointAt: new Date(Date.parse(s.created_at.replace(' ', 'T') + 'Z') + c.remindAfterHours * 3600e3).toISOString(), holdAt: c.holdAfterHours ? new Date(Date.parse(s.created_at.replace(' ', 'T') + 'Z') + c.holdAfterHours * 3600e3).toISOString() : null }; });
-  const couriers = q.all(`SELECT s.id FROM statements s WHERE s.party_type = 'courier' AND s.status IN ('approved','partially_settled') ORDER BY s.id`).map((r) => getStatement(r.id))
+  const couriers = q.all(`SELECT s.id FROM statements s WHERE s.party_type = 'courier' AND s.status IN ('approved','partially_settled') ORDER BY s.requested_at IS NULL, s.requested_at, s.id`).map((r) => getStatement(r.id))
     .filter((s) => s.remaining - s.pending_payments !== 0)
     .map((s) => { const u = q.get('SELECT u.name, u.phone, p.payout_method, p.payout_account, p.payout_name FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', s.party_id);
-      return { id: s.id, courierId: s.party_id, name: u?.name, phone: u?.phone, payoutMethod: u?.payout_method || '', payoutAccount: u?.payout_account || '', payoutName: u?.payout_name || '', amount: s.remaining - s.pending_payments, direction: s.direction, orders: s.orders_count, day: localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) }; });
+      return { requestedAt: s.requested_at || null, ackIssue: s.party_ack_issue || null, id: s.id, courierId: s.party_id, name: u?.name, phone: u?.phone, payoutMethod: u?.payout_method || '', payoutAccount: u?.payout_account || '', payoutName: u?.payout_name || '', amount: s.remaining - s.pending_payments, direction: s.direction, orders: s.orders_count, day: localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) }; });
   const todayFrom = businessDay(now, 0, c.closeHour).end;
   const collected = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'store' AND p.status = 'verified' AND p.direction = 'to_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
   const paidOut = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'courier' AND p.status = 'verified' AND p.direction = 'from_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
@@ -166,6 +166,31 @@ export function payoutBoard(now = new Date()) {
     pendingStore, overdue, couriers,
     totals: { toMatch: pendingStore.reduce((a, p) => a + p.amount, 0), overdue: overdue.reduce((a, o) => a + o.amount, 0), late: overdue.filter((o) => o.late).reduce((a, o) => a + o.amount, 0), toPay: couriers.filter((x) => x.amount > 0).reduce((a, x) => a + x.amount, 0), collectedSinceClose: collected, paidOutSinceClose: paidOut },
   };
+}
+
+/**
+ * The courier closed the shift and asks for the day's settlement: everything delivered and not yet on a statement goes
+ * on one statement now (approved at once — the figures come from the ledger), and the finance team is told to transfer.
+ * Returns null when there is nothing new to settle. The 1 AM close still catches anything a courier did not request.
+ */
+export function requestCourierSettlement(courier) {
+  return tx(() => {
+    const p = q.get('SELECT shift_id, payout_method, payout_account, payout_name FROM courier_profiles WHERE user_id = ?', courier.id);
+    if (!p) throw bad('حساب المندوب غير موجود');
+    if (p.shift_id) throw bad('أقفل ورديتك أولاً، بعدها اطلب التسوية');
+    const pending = q.get("SELECT COUNT(*) AS n FROM orders WHERE courier_id = ? AND status = 'DELIVERED' AND courier_statement_id IS NULL AND settlement_id IS NULL", courier.id).n
+      + q.get("SELECT COUNT(*) AS n FROM adjustments WHERE party_type = 'courier' AND party_id = ? AND statement_id IS NULL", courier.id).n;
+    if (!pending) return null;
+    const st0 = generateCourierStatement(courier.id, { by: courier.id, cycle: 'daily', quiet: true });
+    autoApprove(st0.id);
+    q.run("UPDATE statements SET requested_at = datetime('now') WHERE id = ?", st0.id);
+    const s = getStatement(st0.id);
+    const amount = Math.abs(s.remaining);
+    const acct = p.payout_account ? `${p.payout_method === 'bankak' ? 'بنكك' : p.payout_method === 'fawry' ? 'فوري' : p.payout_method === 'ocash' ? 'أوكاش' : 'حساب'} …${String(p.payout_account).slice(-4)}` : 'بدون حساب استلام ⚠️';
+    for (const f of financeStaff()) notify(f.id, `🛵 ${courier.name} طلب تسوية اليوم`, `أقفل ورديته — ${s.direction === 'from_platform' ? `حوّل له ${fmt(amount)} ج.س` : `عليه ${fmt(amount)} ج.س`} (${s.orders_count} توصيلة) · ${acct}`, '#/payouts');
+    notify(courier.id, '✅ طلبت تسوية اليوم', s.direction === 'from_platform' ? `أرباحك ${fmt(amount)} ج.س — الإدارة بتحوّلها لحسابك وتجيك رسالة برقم العملية` : `عليك ${fmt(amount)} ج.س للإدارة`, '#/wallet');
+    return s;
+  });
 }
 
 /** Tawseela transferred a courier's earnings: record + verify in one step (the person paying is the one confirming). */
