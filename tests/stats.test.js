@@ -102,7 +102,7 @@ test('visitors: one device counts once per period; page views counted; bots and 
 });
 
 test('visit endpoint: signed-in customer counted as seen; rate limited per IP', async () => {
-  const tok = (await api('POST', '/api/auth/login', { body: { phone: '0912000002', password: 'Demo@1234', portal: 'customer' } })).data.token;
+  const tok = (await api('POST', '/api/auth/login', { body: { phone: '0912000002', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } })).data.token;
   assert.equal((await api('POST', '/api/stats/visit', { token: tok, body: { app: 'customer', d: 'abcdefghijklmnop1234' }, headers: { 'user-agent': 'Mozilla/5.0' } })).status, 200);
   const r = S.statsReport({ period: 'today', excludeDemo: false });
   assert.equal(r.users.seenInPeriod >= 1, true);
@@ -125,7 +125,7 @@ test('admin API: owner sees statistics; staff cannot', async () => {
   const r = await api('GET', '/api/admin/stats?period=7d', { token: owner });
   assert.equal(r.status, 200);
   assert.ok(r.data.stores.length === 3 && r.data.whatsapp);
-  const staffTok = (await api('POST', '/api/auth/login', { body: { phone: q.get("SELECT phone FROM users WHERE role = 'staff' LIMIT 1").phone, password: 'Demo@1234', portal: 'admin' } })).data.token;
+  const staffTok = (await api('POST', '/api/auth/login', { body: { phone: q.get("SELECT phone FROM users WHERE role = 'staff' LIMIT 1").phone, password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } })).data.token;
   if (staffTok) assert.equal((await api('GET', '/api/admin/stats', { token: staffTok })).status, 403);
 });
 

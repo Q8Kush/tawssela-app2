@@ -5,7 +5,7 @@ import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { surgeConfig, surgeNow } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
-import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions } from '../lib/auth.js';
+import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions, closeUserStreams } from '../lib/auth.js';
 const canAccessCityFor = (user, cityId) => !cityId || canAccessCity(user, cityId);
 import { notify, publish } from '../lib/events.js';
 import fs from 'node:fs';
@@ -99,6 +99,8 @@ export function registerAdmin(r) {
       regFees: q.get(`SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status='submitted' AND ${cs.sql}`, ...cs.params).n,
       ads: q.get(`SELECT COUNT(*) AS n FROM ad_campaigns WHERE status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
+      courierDevices: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE pending_device_id IS NOT NULL AND ${cs.sql}`, ...cs.params).n,
+      get couriersNav() { return this.couriers + this.courierDevices; },
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
         .filter((c) => courierCodLocked(c.user_id, c.city_id).locked).length,
@@ -467,7 +469,8 @@ export function registerAdmin(r) {
   r.get('/api/admin/couriers', P('couriers.view'), ({ user, query }) => {
     const cs = citySql(user, 'c.city_id');
     const where = [cs.sql], params = [...cs.params];
-    if (query.status) { where.push('c.approval_status = ?'); params.push(query.status); }
+    if (query.status === 'devices') where.push('c.pending_device_id IS NOT NULL');
+    else if (query.status) { where.push('c.approval_status = ?'); params.push(query.status); }
     if (query.cityId) { where.push('c.city_id = ?'); params.push(Number(query.cityId)); }
     if (query.online === '1') where.push('c.shift_id IS NOT NULL');
     if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ? OR ar_norm(c.plate) LIKE ?)'); params.push(like(query.q), like(query.q), like(query.q)); }
@@ -476,13 +479,15 @@ export function registerAdmin(r) {
       FROM courier_profiles c JOIN users u ON u.id = c.user_id JOIN cities ci ON ci.id = c.city_id WHERE ${where.join(' AND ')} ORDER BY c.approval_status = 'pending' DESC, u.id DESC LIMIT 300`, ...params);
     const countsRows = q.all(`SELECT approval_status, COUNT(*) AS n FROM courier_profiles c WHERE ${cs.sql} GROUP BY approval_status`, ...cs.params);
     const cur = (id) => q.get("SELECT id, code, status FROM orders WHERE courier_id = ? AND status IN ('PREPARING','READY_FOR_PICKUP','PICKED_UP','ON_THE_WAY') LIMIT 1", id);
-    return { couriers: rows.map((c) => ({ ...c, position: courierPosition(c.user_id), earnings: courierEarnings(c.user_id), eligibility: courierEligibility(c.user_id), current: cur(c.user_id),
-      shift: c.shift_id ? q.get('SELECT started_at FROM courier_shifts WHERE id = ?', c.shift_id) : null })), gpsMaxAgeSec: gpsMaxAgeSec(), counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
+    const devices = q.get(`SELECT COUNT(*) AS n FROM courier_profiles c WHERE c.pending_device_id IS NOT NULL AND ${cs.sql}`, ...cs.params).n;
+    return { couriers: rows.map(({ device_id: _d, pending_device_id: pd, ...c }) => ({ ...c, devicePending: !!pd, deviceBound: !!_d, position: courierPosition(c.user_id), earnings: courierEarnings(c.user_id), eligibility: courierEligibility(c.user_id), current: cur(c.user_id),
+      shift: c.shift_id ? q.get('SELECT started_at FROM courier_shifts WHERE id = ?', c.shift_id) : null })), gpsMaxAgeSec: gpsMaxAgeSec(), counts: { ...Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])), devices } };
   });
   r.get('/api/admin/couriers/:id', P('couriers.view'), ({ user, params }) => {
     const c = courierOr404(params.id);
     assertCity(user, c.city_id);
-    return { courier: { ...c, position: courierPosition(c.user_id), city: q.get('SELECT name_ar FROM cities WHERE id = ?', c.city_id).name_ar } };
+    const { device_id: dv, pending_device_id: pd, ...safe } = c;
+    return { courier: { ...safe, deviceBound: !!dv, devicePending: !!pd, position: courierPosition(c.user_id), city: q.get('SELECT name_ar FROM cities WHERE id = ?', c.city_id).name_ar } };
   });
   const courierDecision = (kind) => ({ user, params, body }) => {
     const c = courierOr404(params.id);
@@ -496,6 +501,33 @@ export function registerAdmin(r) {
   r.post('/api/admin/couriers/:id/reject', P('couriers.approve'), courierDecision('rejected'));
   r.post('/api/admin/couriers/:id/suspend', P('couriers.approve'), courierDecision('suspended'));
   r.post('/api/admin/couriers/:id/reactivate', P('couriers.approve'), courierDecision('reactivated'));
+  // One phone per courier: approve a move to the phone they asked from (the old phone is signed out), refuse it, or unlink the
+  // phone so the next sign-in becomes theirs (lost or broken phone).
+  r.post('/api/admin/couriers/:id/device/:act', P('couriers.approve'), ({ user, params }) => {
+    const c = courierOr404(params.id);
+    assertCity(user, c.city_id);
+    const act = params.act;
+    if (act === 'approve') {
+      if (!c.pending_device_id) throw bad('ما في طلب جهاز جديد للمندوب ده');
+      q.run("UPDATE courier_profiles SET device_id = pending_device_id, device_bound_at = datetime('now'), pending_device_id = NULL, pending_device_at = NULL, pending_device_ua = NULL WHERE user_id = ?", c.user_id);
+      notify(c.user_id, '✅ وافقت الإدارة على جهازك الجديد', 'سجّل دخولك من الجهاز الجديد. الجهاز القديم اتقفل', '#/');
+    } else if (act === 'reject') {
+      if (!c.pending_device_id) throw bad('ما في طلب جهاز جديد للمندوب ده');
+      q.run('UPDATE courier_profiles SET pending_device_id = NULL, pending_device_at = NULL, pending_device_ua = NULL WHERE user_id = ?', c.user_id);
+      notify(c.user_id, '⛔ رفضت الإدارة الدخول من جهاز جديد', 'حسابك باقي في جهازك الحالي بس. لو ما إنت اللي حاولت غيّر كلمة السر', '#/account');
+    } else if (act === 'unlink') {
+      q.run('UPDATE courier_profiles SET device_id = NULL, device_bound_at = NULL, pending_device_id = NULL, pending_device_at = NULL, pending_device_ua = NULL WHERE user_id = ?', c.user_id);
+      q.run('UPDATE users SET token_version = token_version + 1 WHERE id = ?', c.user_id);
+    } else throw notFound();
+    if (act !== 'reject') {
+      closeUserStreams(c.user_id);
+      q.run('DELETE FROM push_subscriptions WHERE user_id = ?', c.user_id); // offers stop ringing on the old phone
+    }
+    audit(user, `courier.device_${act}`, 'courier', c.user_id, {});
+    publish('admin', 'badges', {});
+    const { device_id: dv, pending_device_id: pd, ...safe } = courierOr404(c.user_id);
+    return { courier: { ...safe, deviceBound: !!dv, devicePending: !!pd } };
+  });
 
   // ---------- Finance ----------
   r.get('/api/admin/finance/couriers', P('finance.view'), ({ user, query }) => {

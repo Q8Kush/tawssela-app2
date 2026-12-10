@@ -84,7 +84,7 @@ test('overdue store: reminder, then pause (hidden from customers), lifted once t
 
   // The store pays from its app.
   const ownerUser = q.get('SELECT * FROM users WHERE id = ?', store.owner_id);
-  merchantToken = (await ok(api('POST', '/api/auth/login', { body: { phone: ownerUser.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
+  merchantToken = (await ok(api('POST', '/api/auth/login', { body: { phone: ownerUser.phone, password: 'Demo@1234', portal: 'merchant', deviceId: 'test-phone-000000001' } }))).token;
   const list = await ok(api('GET', '/api/merchant/statements', { token: merchantToken }));
   assert.equal(list.cycle, 'daily'); assert.equal(list.financeHold, true); assert.equal(list.payTo.accountNo, '1234567890');
   assert.equal((await api('POST', `/api/merchant/statements/${storeSt.id}/pay`, { token: merchantToken, body: { reference: '12', ...DOCS } })).status, 400, 'reference required');
@@ -107,7 +107,7 @@ test('overdue store: reminder, then pause (hidden from customers), lifted once t
 test('courier payout: account on file, one-step pay, wallet notified, books reconcile', async () => {
   const c = q.get("SELECT s.* FROM statements s WHERE s.party_type = 'courier' AND s.status = 'approved' AND s.closing_balance > 0 LIMIT 1");
   const cu = q.get('SELECT phone FROM users WHERE id = ?', c.party_id);
-  const tok = (await ok(api('POST', '/api/auth/login', { body: { phone: cu.phone, password: 'Demo@1234', portal: 'courier' } }))).token;
+  const tok = (await ok(api('POST', '/api/auth/login', { body: { phone: cu.phone, password: 'Demo@1234', portal: 'courier', deviceId: 'test-phone-000000001' } }))).token;
   assert.equal((await api('PUT', '/api/courier/payout', { token: tok, body: { method: 'fawry', account: 'abc', name: 'محمد أحمد' } })).status, 400);
   const acc = await ok(api('PUT', '/api/courier/payout', { token: tok, body: { method: 'bankak', account: '0123 4567 89', name: 'محمد أحمد علي' } }));
   assert.equal(acc.account, '0123456789');
@@ -125,7 +125,7 @@ test('a store can dispute a daily statement it has not paid; weekly job is idle 
   const st = q.get("SELECT * FROM statements WHERE party_type = 'store' AND cycle = 'daily' AND status = 'awaiting_confirmation' AND closing_balance > 0 LIMIT 1");
   if (st) {
     const u = q.get('SELECT u.* FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.id = ?', st.party_id);
-    const t = (await ok(api('POST', '/api/auth/login', { body: { phone: u.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
+    const t = (await ok(api('POST', '/api/auth/login', { body: { phone: u.phone, password: 'Demo@1234', portal: 'merchant', deviceId: 'test-phone-000000001' } }))).token;
     const d = await ok(api('POST', `/api/merchant/statements/${st.id}/dispute`, { token: t, body: { reason: 'طلب ملغي ظهر في الكشف' } }));
     assert.equal(d.statement.status, 'disputed');
     assert.equal(D.overdueStores().some((x) => x.id === st.id), false, 'disputed dues are not chased');

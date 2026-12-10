@@ -24,6 +24,14 @@ function header(title, sub = '') {
   mount(top, html`<div class="row between"><div><h2>${title}</h2>${sub ? html`<div class="tiny" style="opacity:.7">${sub}</div>` : ''}</div>
     <div class="row">${p?.approval_status === 'approved' ? html`<span class="badge ${p.shift_id ? 'solid' : 'dark'}">${p.shift_id ? '● في وردية' : '○ خارج الوردية'}</span>` : ''}${raw(prefButtons())}</div></div>`);
 }
+/** This phone's id for the one-phone rule (random, kept in this app only; the server keeps a one-way hash of it). */
+function deviceId() {
+  try {
+    let d = localStorage.getItem('tw_courier_device');
+    if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40); localStorage.setItem('tw_courier_device', d); }
+    return d;
+  } catch { return ''; }
+}
 async function refreshMe() { st.me = await api.get('/api/courier/me'); return st.me; }
 
 // Location reporting while online (throttled to 15s).
@@ -354,14 +362,21 @@ function pageLogin() {
   let kicked = ''; try { kicked = sessionStorage.getItem('tw_signed_out_msg') || ''; sessionStorage.removeItem('tw_signed_out_msg'); } catch { /* storage off */ }
   mount(view, html`<div style="padding:1.5rem .25rem">${brand()}<h2 style="margin:1.4rem 0 .3rem">تطبيق المندوب</h2><p class="muted small" style="margin-bottom:1rem">وصّل الطلبات واكسب دخلاً إضافياً</p>
     ${kicked ? html`<div class="alert warn small" id="kicked" style="margin-bottom:1rem">📱 ${kicked}</div>` : ''}
-    <p class="muted small" style="margin:-.4rem 0 1rem">🔒 حسابك يشتغل في جهاز واحد بس — الدخول هنا يقفل أي جهاز تاني فاتح الحساب.</p>
+    <p class="muted small" style="margin:-.4rem 0 1rem">🔒 حسابك يشتغل في جهاز واحد بس. الدخول من جهاز جديد يحتاج موافقة الإدارة.</p>
     <form id="lf"><div class="field"><label>رقم الهاتف</label><input class="input" name="phone" dir="ltr" required inputmode="tel"></div><div class="field"><label>كلمة المرور</label><input class="input" type="password" name="password" required></div>
     <p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
     <p class="small" style="text-align:center;margin-top:1rem">مندوب جديد؟ <a class="orange bold" href="#/register">قدّم الآن</a></p>
     ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem">تجريبي: <span class="num">0933000001</span> / <span class="num">Demo@1234</span></div>` : ''}</div>`);
   $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة زول فود'); });
-  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'courier' })); await boot(true); }); });
+  $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => {
+    try { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'courier', deviceId: deviceId() })); }
+    catch (er) {
+      if (er.details?.code === 'DEVICE_PENDING') { $('#kicked')?.remove(); const box = document.createElement('div'); box.className = 'alert warn small'; box.id = 'kicked'; box.style.marginBottom = '1rem'; box.textContent = `📱 ${er.message}`; $('#lf').before(box); return; }
+      throw er;
+    }
+    await boot(true);
+  }); });
 }
 
 function pageRegister() {
@@ -379,7 +394,7 @@ function pageRegister() {
     b.phoneVerification = otp.require();
     if (!b.idDoc || !b.photo) throw new Error('صورة الهوية والصورة الشخصية مطلوبتان');
     b.acceptTerms = !!b.acceptTerms;
-    api.setSession(await api.post('/api/auth/register-courier', b));
+    api.setSession(await api.post('/api/auth/register-courier', { ...b, deviceId: deviceId() }));
     otp.done();
     toast('تم إرسال طلبك بنجاح', 'success'); await boot(true);
   }, () => formData($('#rf')));

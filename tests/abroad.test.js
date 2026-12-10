@@ -22,7 +22,7 @@ async function api(method, url, { token, body } = {}) {
   return { status: res.status, data: await res.json() };
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
-const login = async (phone, portal) => (await ok(api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal } }))).token;
+const login = async (phone, portal) => (await ok(api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal, deviceId: 'test-phone-000000001' } }))).token;
 let ref = 500000;
 const item = () => ({ productId: q.get("SELECT id FROM products WHERE store_id = ? AND name = 'كلاسيك برجر'", burger.id).id, qty: 2,
   optionIds: [q.get("SELECT o.id FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id JOIN products p ON p.id = g.product_id WHERE p.store_id = ? AND p.name = 'كلاسيك برجر' AND o.name = 'ساندوتش فقط'", burger.id).id] });
@@ -56,8 +56,8 @@ test('phone numbers: one spelling however typed (Sudanese local, abroad internat
   assert.equal(canonicalPhone('00249912000001'), '0912000001');
   assert.equal(canonicalPhone('00966501234567'), '+966501234567');
   assert.equal(canonicalPhone('0501234567'), null, 'a Saudi local number needs its country code');
-  await ok(api('POST', '/api/auth/login', { body: { phone: '00966 50 123 4567', password: 'Demo@1234', portal: 'customer' } }));
-  await ok(api('POST', '/api/auth/login', { body: { phone: '+249912000001', password: 'Demo@1234', portal: 'customer' } }));
+  await ok(api('POST', '/api/auth/login', { body: { phone: '00966 50 123 4567', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } }));
+  await ok(api('POST', '/api/auth/login', { body: { phone: '+249912000001', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } }));
 });
 
 test('a customer abroad must name a recipient in Sudan, and pays the abroad service fee (5% of the items)', async () => {

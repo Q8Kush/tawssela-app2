@@ -30,7 +30,7 @@ async function api(method, url, { token, body } = {}) {
   return { status: res.status, data };
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
-const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal } }))).token;
+const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal, deviceId: 'test-phone-000000001' } }))).token;
 
 let admin, customer, courier, merchant, pharmacy, burger, addressId;
 
@@ -70,7 +70,7 @@ test('role isolation: customer token cannot reach admin, merchant or courier API
     assert.equal((await api('GET', url, { token: customer })).status, 403);
   }
   assert.equal((await api('GET', '/api/admin/overview')).status, 401);
-  assert.equal((await api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'admin' } })).status, 403);
+  assert.equal((await api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } })).status, 403);
 });
 
 test('required modifier group is enforced', async () => {
@@ -156,7 +156,7 @@ test('merchant onboarding: approval requires verified documents', async () => {
 });
 
 test('courier onboarding: pending courier cannot go online until approved', async () => {
-  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true, phoneVerification: await H.verifyPhone(api, '0999222333', 'courier') } }));
+  const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true, deviceId: 'test-phone-000000001', phoneVerification: await H.verifyPhone(api, '0999222333', 'courier') } }));
   assert.equal((await api('POST', '/api/courier/online', { token: reg.token, body: { online: true } })).status, 403);
   const uid = q.get("SELECT id FROM users WHERE phone = '0999222333'").id;
   assert.equal((await api('POST', `/api/admin/couriers/${uid}/reject`, { token: admin, body: {} })).status, 400, 'reason required');
@@ -218,7 +218,7 @@ test('staff password reset forces a change on next login', async () => {
   assert.equal((await api('POST', `/api/admin/users/${uid}/reset-password`, { token: fin })).status, 403, 'finance staff lacks orders.intervene');
   const gmId = q.get('SELECT user_id FROM owner_auth').user_id;
   assert.equal((await api('POST', `/api/admin/users/${gmId}/reset-password`, { token: admin })).status, 403);
-  const l = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: r.tempPassword, portal: 'customer' } }));
+  const l = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: r.tempPassword, portal: 'customer', deviceId: 'test-phone-000000001' } }));
   assert.equal(l.user.mustChangePassword, true);
   const ch = await ok(api('POST', '/api/me/password', { token: l.token, body: { current: r.tempPassword, next: 'NewPass@123' } }));
   assert.equal((await api('GET', '/api/me', { token: l.token })).status, 401, 'old token is revoked after a password change');

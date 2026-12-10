@@ -30,7 +30,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriers'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriersNav'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
   ['المالية', [['errands', '📦', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['payouts', '💸', 'الصرف اليومي', 'finance.view'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
     ['adjustments', '🧮', 'التعديلات المالية', 'finance.view'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
@@ -119,12 +119,13 @@ async function pageOverview({ query }) {
       <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
       <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
     </div>
-    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.codLocked || st.badges.chats ? html`<div class="row wrap" style="margin-top:1rem">
+    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.courierDevices || st.badges.codLocked || st.badges.chats ? html`<div class="row wrap" style="margin-top:1rem">
       ${st.badges.chats && can('orders.view') ? html`<a class="alert danger" href="#/chats">🧑🏾‍💼 <b class="num">${st.badges.chats}</b> محادثة دعم تحتاج ردك ←</a>` : ''}
       ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
       ${st.badges.ads && can('content.view') ? html`<a class="alert warn" href="#/ads">📣 <b class="num">${st.badges.ads}</b> طلب ترويج بانتظار التأكيد ←</a>` : ''}
       ${st.badges.regFees && can('merchants.view') ? html`<a class="alert warn" href="#/reg-fees">💳 <b class="num">${st.badges.regFees}</b> إيصال رسوم تسجيل بانتظار التأكيد ←</a>` : ''}
       ${st.badges.couriers && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=pending">🛵 <b class="num">${st.badges.couriers}</b> مندوب بانتظار الاعتماد ←</a>` : ''}
+      ${st.badges.courierDevices && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=devices">📱 <b class="num">${st.badges.courierDevices}</b> مندوب يطلب الدخول من جهاز جديد ←</a>` : ''}
       ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
       <div class="card"><h3>GMV — آخر 7 أيام</h3><div class="bars">${d.week.map((w) => html`<div class="bar"><span class="tiny num">${w.gmv ? (w.gmv / 1000).toFixed(0) + 'k' : ''}</span><i style="height:${(w.gmv / max) * 100}%"></i><span>${w.date.slice(5)}</span></div>`)}</div>
@@ -368,12 +369,13 @@ async function pageCouriers({ query }) {
   if (!can('couriers.view')) return denied(c);
   const status = query.status ?? 'pending';
   const d = await api.get(`/api/admin/couriers?${qs({ ...query, status })}`);
-  const tabs = [['pending', 'قيد المراجعة'], ['approved', 'معتمد / نشط'], ['rejected', 'مرفوض'], ['suspended', 'موقوف'], ['', 'الكل']];
+  const tabs = [['pending', 'قيد المراجعة'], ['devices', '📱 أجهزة جديدة'], ['approved', 'معتمد / نشط'], ['rejected', 'مرفوض'], ['suspended', 'موقوف'], ['', 'الكل']];
   mount(c, html`
     <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/couriers?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
     <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف أو اللوحة…" value="${query.q || ''}">${cityFilter(query.cityId)}<select class="input" name="online"><option value="">الكل</option><option value="1" ${query.online === '1' ? 'selected' : ''}>في وردية فقط</option></select><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
     <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>المركبة</th><th>الحالة</th><th>الوردية</th><th>GPS</th><th>المهمة الحالية</th><th>الرحلات</th><th>أرباح مستحقة</th></tr></thead><tbody>
-      ${d.couriers.length ? d.couriers.map((k) => html`<tr class="click" data-act="open" data-id="${k.user_id}"><td><b>${k.name}</b><div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${VEHICLE_AR[k.vehicle_type]} <span class="tiny muted">${k.plate}</span></td>
+      ${status === 'devices' && d.couriers.length ? html`<tr><td colspan="9"><div class="alert info small">📱 حساب المندوب يشتغل في جهاز واحد بس. المناديب دول حاولوا يدخلوا من جهاز جديد — افتح الملف ووافق (الجهاز القديم يتقفل) أو ارفض.</div></td></tr>` : ''}
+      ${d.couriers.length ? d.couriers.map((k) => html`<tr class="click" data-act="open" data-id="${k.user_id}"><td><b>${k.name}</b>${k.devicePending ? html` <span class="badge amber">📱 جهاز جديد</span>` : ''}<div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${VEHICLE_AR[k.vehicle_type]} <span class="tiny muted">${k.plate}</span></td>
         <td>${approvalBadge(k.approval_status)}</td><td>${k.shift ? html`<span class="badge green">● منذ ${fmtTime(k.shift.started_at)}</span>` : html`<span class="badge">مغلقة</span>`}</td>
         <td>${k.eligibility.gpsAgeSec === null ? html`<span class="badge">—</span>` : k.eligibility.gpsAgeSec <= d.gpsMaxAgeSec ? html`<span class="badge green">حديث</span>` : html`<span class="badge red">قديم (${Math.round(k.eligibility.gpsAgeSec / 60)} د)</span>`}</td>
         <td>${k.current ? html`<span class="num small">${k.current.code}</span> ${statusBadge(k.current.status)}` : k.shift ? html`<span class="small ${k.eligibility.ok ? 'green' : 'muted'}">${k.eligibility.ok ? 'متاح للعروض' : k.eligibility.reasons.join('، ')}</span>` : '—'}</td>
@@ -393,7 +395,10 @@ async function courierDrawer(id) {
     dr.setBody(html`<div class="card"><div class="row"><div class="media" style="width:72px;height:72px;border-radius:50%">${photo ? html`<img src="${photo}" alt="الصورة الشخصية">` : html`<span class="emoji">🛵</span>`}</div>
       <div class="grow"><h2>${k.name}</h2><div class="row wrap">${approvalBadge(k.approval_status)}${k.online ? html`<span class="badge green">● متصل</span>` : ''}</div></div></div>
       ${k.rejection_reason ? html`<div class="alert danger small" style="margin-top:.6rem">السبب: ${k.rejection_reason}</div>` : ''}
-      <dl class="kv" style="margin-top:.8rem"><dt>الهاتف</dt><dd class="num">${k.phone}</dd><dt>المدينة</dt><dd>${k.city}</dd><dt>المركبة</dt><dd>${VEHICLE_AR[k.vehicle_type]}</dd><dt>رقم اللوحة</dt><dd>${k.plate || '—'}</dd>
+      ${k.devicePending ? html`<div class="alert warn small" style="margin-top:.6rem"><b>📱 طلب دخول من جهاز جديد</b> — ${fmtDateTime(k.pending_device_at)}<div class="tiny muted" dir="ltr" style="margin:.2rem 0">${k.pending_device_ua || ''}</div>
+        الموافقة بتنقل الحساب للجهاز الجديد وتقفل القديم فوراً${k.shift_id ? ' (ورديته المفتوحة بتكمل في الجديد)' : ''}. لو المندوب ما طلب ده بنفسه ارفض.
+        ${canAct ? html`<div class="row" style="margin-top:.5rem"><button class="btn btn-sm btn-primary" data-act="devok">✓ موافقة على الجهاز الجديد</button><button class="btn btn-sm btn-danger" data-act="devno">رفض</button></div>` : ''}</div>` : ''}
+      <dl class="kv" style="margin-top:.8rem"><dt>الجهاز</dt><dd>${k.deviceBound ? html`📱 مربوط بجهاز واحد منذ ${fmtDateTime(k.device_bound_at)}` : 'غير مربوط — أول دخول يربطه'}</dd><dt>الهاتف</dt><dd class="num">${k.phone}</dd><dt>المدينة</dt><dd>${k.city}</dd><dt>المركبة</dt><dd>${VEHICLE_AR[k.vehicle_type]}</dd><dt>رقم اللوحة</dt><dd>${k.plate || '—'}</dd>
         <dt>التقييم</dt><dd>${k.rating_count ? `${(k.rating_sum / k.rating_count).toFixed(1)} ⭐ (${k.rating_count})` : '—'}</dd><dt>النقد بحوزته</dt><dd>${money(k.position.cashHeld)}</dd><dt>أرباحه المستحقة</dt><dd>${money(k.position.earningsOwed)}</dd><dt>التسجيل</dt><dd>${fmtDateTime(k.created_at)}</dd></dl></div>
       <h3 style="margin:1rem 0 .6rem">📄 المستندات</h3><div class="col">
         ${[['id_doc', '🆔 الهوية الوطنية'], ['license_doc', '📄 رخصة القيادة'], ['photo', '🤳 الصورة الشخصية']].map(([f, t]) => html`<div class="doc"><div class="thumb">${k[f] ? '📎' : '❔'}</div><div class="grow"><b>${t}</b><div class="small muted">${k[f] ? 'مرفوع' : f === 'license_doc' && k.vehicle_type === 'bicycle' ? 'غير مطلوب للدراجة الهوائية' : 'غير مرفوع'}</div></div>${k[f] ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${k[f]}">👁 عرض</button>` : ''}</div>`)}</div>`);
@@ -401,7 +406,8 @@ async function courierDrawer(id) {
       ${k.approval_status === 'pending' ? html`<button class="btn btn-danger" data-act="reject">رفض / طلب إعادة رفع</button>` : ''}
       ${k.approval_status === 'approved' ? html`<button class="btn btn-danger" data-act="suspend">إيقاف</button>` : ''}${k.approval_status === 'suspended' ? html`<button class="btn btn-success" data-act="reactivate">إعادة التفعيل</button>` : ''}
       ${can('finance.view') && k.approval_status !== 'pending' ? html`<a class="btn btn-outline" href="#/fin?tab=couriers">💰 الرصيد المالي</a>` : ''}
-      <button class="btn btn-ghost" data-act="resetpw" data-uid="${k.user_id}" data-name="${k.name}">🔑 كلمة مرور مؤقتة</button>` : html`<span class="small muted">🔒 عرض فقط</span>`);
+      <button class="btn btn-ghost" data-act="resetpw" data-uid="${k.user_id}" data-name="${k.name}">🔑 كلمة مرور مؤقتة</button>
+      ${k.deviceBound ? html`<button class="btn btn-ghost" data-act="devunlink">📱 فك ربط الجهاز</button>` : ''}` : html`<span class="small muted">🔒 عرض فقط</span>`);
   };
   await render();
   const act = (path, msg, body) => busy(null, async () => { await api.post(`/api/admin/couriers/${id}/${path}`, body); toast(msg, 'success'); await render(); refreshBadges(); router.run(); });
@@ -411,6 +417,9 @@ async function courierDrawer(id) {
     reject: async () => { const reason = await confirmDialog({ title: 'رفض / طلب إعادة الرفع', message: 'السبب سيظهر للمندوب ليصحح المستندات.', confirmText: 'إرسال', danger: true, choices: ['صورة الهوية غير واضحة', 'رخصة القيادة منتهية', 'الصورة الشخصية غير واضحة', 'رقم اللوحة غير مطابق'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('reject', 'تم إرسال طلب إعادة الرفع', { reason }); },
     suspend: async () => { const reason = await confirmDialog({ title: 'إيقاف المندوب', message: 'سيتم فصله فوراً من استقبال الطلبات.', confirmText: 'إيقاف', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (reason) act('suspend', 'تم الإيقاف', { reason }); },
     reactivate: () => act('reactivate', 'تم إعادة التفعيل'),
+    devok: async () => { if (await confirmDialog({ title: 'نقل الحساب للجهاز الجديد؟', message: 'الجهاز القديم يتقفل فوراً وما بيستقبل عروض. اتأكد إن المندوب نفسه هو اللي طلب.', confirmText: 'موافقة' })) act('device/approve', 'تمت الموافقة — المندوب يقدر يدخل من الجهاز الجديد'); },
+    devno: () => act('device/reject', 'تم رفض الجهاز الجديد'),
+    devunlink: async () => { if (await confirmDialog({ title: 'فك ربط الجهاز', message: 'للتلفون الضايع أو المكسور: الجهاز الحالي يتقفل، وأول جهاز يدخل منه المندوب بعد كده يصبح جهازه.', confirmText: 'فك الربط', danger: true })) act('device/unlink', 'تم فك الربط — أول دخول يربط الجهاز الجديد'); },
     resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
   });
 }

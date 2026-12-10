@@ -43,8 +43,8 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   await H.installSinks();
   owner = (await H.provisionOwner(api)).token;
-  customer = (await ok(api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'customer' } }))).token;
-  staffTok = (await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }))).token;
+  customer = (await ok(api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } }))).token;
+  staffTok = (await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }))).token;
   E.ensureEmployees();
   assert.equal(E.controls().readOnly, true, 'fresh install starts in monitoring mode');
   assert.equal(E.controls().automation, false);
@@ -189,7 +189,7 @@ test('payment receipt upload: own orders only, store and admins can view it, pay
   if (!o) return; // demo data may have no pending-payment order
   const r = await ok(api('POST', `/api/customer/orders/${o.id}/receipt`, { token: customer, body: { dataUrl: PNG } }));
   assert.ok(r.receipt);
-  const other = (await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: 'Demo@1234', portal: 'customer' } }))).token;
+  const other = (await ok(api('POST', '/api/auth/login', { body: { phone: '0912000002', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } }))).token;
   assert.equal((await api('POST', `/api/customer/orders/${o.id}/receipt`, { token: other, body: { dataUrl: PNG } })).status, 403);
   assert.equal((await fetch(`${base}/api/files/${r.receipt}`, { headers: { authorization: `Bearer ${other}` } })).status, 403);
   assert.equal((await fetch(`${base}/api/files/${r.receipt}`, { headers: { authorization: `Bearer ${customer}` } })).status, 200);

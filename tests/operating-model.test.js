@@ -27,7 +27,7 @@ async function api(method, url, { token, body } = {}) {
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal } }))).token;
+const login = async (phone, portal, password = 'Demo@1234') => (await ok(api('POST', '/api/auth/login', { body: { phone, password, portal, deviceId: 'test-phone-000000001' } }))).token;
 const uid = (phone) => q.get('SELECT id FROM users WHERE phone = ?', phone).id;
 const freshGps = (id) => q.run("UPDATE courier_profiles SET location_at = datetime('now') WHERE user_id = ?", id);
 

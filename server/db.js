@@ -1120,6 +1120,11 @@ const MIGRATIONS = [
   ['ad_campaigns', 'gift_of', 'INTEGER'],
   ['statements', 'requested_at', 'TEXT'], // the courier closed the shift and asked for the day's settlement
   ['statements', 'party_ack_at', 'TEXT'], // the courier confirmed the transfer arrived
+  ['courier_profiles', 'device_id', 'TEXT'], // the one phone this courier works from (hash of the app's device id)
+  ['courier_profiles', 'device_bound_at', 'TEXT'],
+  ['courier_profiles', 'pending_device_id', 'TEXT'], // a sign-in from another phone, waiting for the admins
+  ['courier_profiles', 'pending_device_at', 'TEXT'],
+  ['courier_profiles', 'pending_device_ua', 'TEXT'],
   ['statements', 'party_ack_issue', 'TEXT'], // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 

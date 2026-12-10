@@ -48,7 +48,7 @@ before(async () => {
   st = q.get("SELECT * FROM statements WHERE party_type = 'store' AND cycle = 'daily' AND closing_balance > 0 LIMIT 1");
   store = q.get('SELECT * FROM stores WHERE id = ?', st.party_id);
   const u = q.get('SELECT phone FROM users WHERE id = ?', store.owner_id);
-  merchant = (await ok(api('POST', '/api/auth/login', { body: { phone: u.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
+  merchant = (await ok(api('POST', '/api/auth/login', { body: { phone: u.phone, password: 'Demo@1234', portal: 'merchant', deviceId: 'test-phone-000000001' } }))).token;
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -140,7 +140,7 @@ test('the owner can tune the policy', async () => {
 test('a store payment needs the bank receipt and the invoice; Tawseela can mark it «not received» or «rejected»; the store account file has it all', async () => {
   const st2 = q.get("SELECT * FROM statements WHERE party_type = 'store' AND cycle = 'daily' AND closing_balance > 0 AND party_id <> ? LIMIT 1", store.id) || st;
   const owner2 = q.get('SELECT u.phone FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.id = ?', st2.party_id);
-  const t2 = (await ok(api('POST', '/api/auth/login', { body: { phone: owner2.phone, password: 'Demo@1234', portal: 'merchant' } }))).token;
+  const t2 = (await ok(api('POST', '/api/auth/login', { body: { phone: owner2.phone, password: 'Demo@1234', portal: 'merchant', deviceId: 'test-phone-000000001' } }))).token;
   const path_ = `/api/merchant/statements/${st2.id}/pay`;
   if (st2.id !== st.id) {
     assert.equal((await api('POST', path_, { token: t2, body: { reference: 'FWR-1' + '23456' } })).status, 400, 'receipt required');
@@ -160,7 +160,7 @@ test('a store payment needs the bank receipt and the invoice; Tawseela can mark 
     q.run("INSERT OR IGNORE INTO staff_permissions VALUES (?, 'finance.view')", sara.id);
     q.run('DELETE FROM staff_cities WHERE user_id = ?', sara.id);
     q.run('INSERT INTO staff_cities(user_id, city_id) SELECT ?, id FROM cities WHERE id <> ? LIMIT 1', sara.id, cityId);
-    const tSara = (await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }))).token;
+    const tSara = (await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }))).token;
     assert.equal((await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${tSara}` } })).status, 403, 'staff outside the city cannot');
     q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?, ?)', sara.id, cityId);
     const inCity = await fetch(`${base}/api/files/${p.receipt}`, { headers: { authorization: `Bearer ${tSara}` } });

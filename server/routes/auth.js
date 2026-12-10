@@ -1,4 +1,5 @@
 // Authentication, registration (customer / merchant / courier), profile, notifications, uploads, real-time stream.
+import crypto from 'node:crypto';
 import { applyReferral } from '../lib/loyalty.js';
 import fs from 'node:fs';
 import { q, tx } from '../db.js';
@@ -59,26 +60,37 @@ export function notifyAdmins(title, body, link) {
   publish('admin', 'badges', {});
 }
 
+/** The app's device id, stored only as a one-way hash. */
+const deviceHash = (d) => crypto.createHash('sha256').update(`courier-device:${d}`).digest('hex').slice(0, 40);
+const deviceIdField = v.str({ min: 16, max: 80, pattern: /^[A-Za-z0-9_-]+$/, optional: true });
 /**
- * A courier account works from one device at a time: signing in retires every earlier token (other phone signed out,
- * its live offer stream closed). Signing in on a new phone during an open shift alerts the courier and the admins.
+ * A courier account works from one phone. The first sign-in ties the account to that phone; a sign-in from any other phone
+ * is held until the admins approve the move (then the old phone is signed out, its live stream closed and its alerts stopped).
  */
-function oneCourierDevice(u, { ip, ua }) {
-  const tv = (u.token_version || 0) + 1;
-  q.run('UPDATE users SET token_version = ? WHERE id = ?', tv, u.id);
-  logAuth(u.id, 'device_switch', { ip, ua, tv });
-  closeUserStreams(u.id);
-  q.run('DELETE FROM push_subscriptions WHERE user_id = ?', u.id); // offers must not ring on the old phone; the new one re-subscribes
-  const shift = q.get('SELECT shift_id FROM courier_profiles WHERE user_id = ? AND shift_id IS NOT NULL', u.id);
-  if (shift) {
-    notify(u.id, '📱 تم فتح حسابك من جهاز جديد', 'ورديتك مستمرة في الجهاز ده، والجهاز القديم اتقفل. لو ما إنت اللي دخلت غيّر كلمة السر فوراً وكلّم الإدارة', '#/account');
-    notifyAdmins('📱 مندوب دخل من جهاز جديد أثناء الوردية', `${u.name} (${u.phone}) — الجهاز القديم اتقفل تلقائياً`, '#/couriers');
+function courierDevice(u, deviceId, { ip, ua }) {
+  if (!deviceId) throw err(400, 'حدّث التطبيق (اقفله وافتحه من جديد) وبعدها سجّل دخولك', 'Please reopen the app to update it, then sign in.');
+  const dv = deviceHash(deviceId);
+  const p = q.get('SELECT device_id, pending_device_id FROM courier_profiles WHERE user_id = ?', u.id);
+  if (!p) return null;
+  if (!p.device_id) {
+    q.run("UPDATE courier_profiles SET device_id = ?, device_bound_at = datetime('now'), pending_device_id = NULL, pending_device_at = NULL, pending_device_ua = NULL WHERE user_id = ?", dv, u.id);
+    logAuth(u.id, 'device_bound', { ip, ua });
+    return dv;
   }
+  if (p.device_id === dv) return dv;
+  if (p.pending_device_id !== dv) {
+    q.run("UPDATE courier_profiles SET pending_device_id = ?, pending_device_at = datetime('now'), pending_device_ua = ? WHERE user_id = ?", dv, String(ua || '').slice(0, 200), u.id);
+    logAuth(u.id, 'device_requested', { ip, ua });
+    const shift = q.get('SELECT shift_id FROM courier_profiles WHERE user_id = ? AND shift_id IS NOT NULL', u.id);
+    notifyAdmins('📱 مندوب يطلب الدخول من جهاز جديد', `${u.name} (${u.phone})${shift ? ' — ورديته مفتوحة في الجهاز القديم' : ''}. راجع الطلب ووافق أو ارفض`, `#/couriers?status=devices`);
+    notify(u.id, '📱 محاولة دخول لحسابك من جهاز جديد', 'الإدارة بتراجع الطلب. لو ما إنت اللي حاولت، غيّر كلمة السر فوراً وكلّم الإدارة', '#/account');
+  }
+  throw err(403, 'الجهاز ده جديد على حسابك. حساب المندوب يشتغل في جهاز واحد بس، وطلبك وصل الإدارة — أول ما يوافقوا سجّل دخولك من هنا', 'This is a new phone for your account. Your request was sent to the admins; sign in again once they approve it.', { code: 'DEVICE_PENDING' });
 }
 
 export function registerAuth(r) {
   r.post('/api/auth/login', ({ body, ip, ua }) => {
-    const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)) }, body);
+    const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)), deviceId: deviceIdField }, body);
     // Per network too, so one device cannot try a common password across many phone numbers.
     limit(`login-ip:${ip}`, Number(process.env.AUTH_RATE_LIMIT) >= 1000 ? Number(process.env.AUTH_RATE_LIMIT) : 40, 15 * 60e3, 'محاولات دخول كثيرة من هذه الشبكة، حاول بعد 15 دقيقة', 'Too many sign-in attempts from this network. Try again in 15 minutes.');
     limit(`login-phone:${b.phone}`, 10, 15 * 60e3, 'محاولات دخول كثيرة لهذا الرقم، حاول بعد 15 دقيقة', 'Too many sign-in attempts for this number. Try again in 15 minutes.');
@@ -101,8 +113,8 @@ export function registerAuth(r) {
       logAuth(u.id, 'login_success', { ip, ua });
       return { token, user: publicUser(loadUser(token)), session: { idleMin: sessionPolicy().idleMin } };
     }
-    if (u.role === 'courier') oneCourierDevice(u, { ip, ua });
-    const token = signToken(q.get('SELECT * FROM users WHERE id = ?', u.id));
+    const device = u.role === 'courier' ? courierDevice(u, b.deviceId, { ip, ua }) : null;
+    const token = signToken(u, { device });
     return { token, user: publicUser(loadUser(token)) };
   });
 
@@ -182,7 +194,7 @@ export function registerAuth(r) {
       name: v.str({ min: 2, max: 80 }), phone, password, cityId: v.int({ min: 1 }),
       vehicleType: v.oneOf(['motorcycle', 'car', 'bicycle']), plate: v.str({ max: 20, optional: true }),
       idDoc: v.str({ max: 8_000_000 }), licenseDoc: v.str({ max: 8_000_000, optional: true }), photo: v.str({ max: 8_000_000 }),
-      phoneVerification: v.str({ max: 100, optional: true }),
+      phoneVerification: v.str({ max: 100, optional: true }), deviceId: deviceIdField,
     }, body);
     if (b.vehicleType !== 'bicycle' && (!b.plate || !b.licenseDoc)) throw bad('رقم اللوحة ورخصة القيادة مطلوبان للدراجة النارية والسيارة');
     requireTerms(body);
@@ -200,7 +212,8 @@ export function registerAuth(r) {
       audit({ id: uid, name: b.name }, 'courier.applied', 'courier', uid, {});
       notifyAdmins('طلب انضمام مندوب جديد', `${b.name} بانتظار المراجعة`, '#/couriers');
       const user = q.get('SELECT * FROM users WHERE id = ?', uid);
-      return { token: signToken(user), user: publicUser(user) };
+      const device = b.deviceId ? courierDevice(user, b.deviceId, {}) : null; // the phone they applied from is their phone
+      return { token: device ? signToken(user, { device }) : null, user: publicUser(user) };
     });
   });
 

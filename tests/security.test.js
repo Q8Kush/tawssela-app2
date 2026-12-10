@@ -116,7 +116,7 @@ test('owner account: brute force locks sign-in and alerts the owner (in-app + em
 });
 
 test('the owner cannot sign in through phone login; demo GM credentials no longer work', async () => {
-  const r = await api('POST', '/api/auth/login', { body: { phone: '0900000000', password: 'Admin@12345', portal: 'admin' } });
+  const r = await api('POST', '/api/auth/login', { body: { phone: '0900000000', password: 'Admin@12345', portal: 'admin', deviceId: 'test-phone-000000001' } });
   assert.ok([401, 403].includes(r.status));
 });
 
@@ -132,7 +132,7 @@ test('sensitive operations require recent re-authentication (password + MFA)', a
 });
 
 test('sessions: listed with devices, revocable by the owner; idle sessions expire', async () => {
-  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }));
+  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }));
   assert.ok(staff.token.startsWith('sess_'));
   const sec = await ok(api('GET', '/api/owner/security', { token: owner.token }));
   const sess = sec.sessions.find((s) => s.name !== undefined && s.role === 'staff');
@@ -142,17 +142,17 @@ test('sessions: listed with devices, revocable by the owner; idle sessions expir
   await ok(api('POST', `/api/owner/sessions/${sess.id}/revoke`, { token: owner.token }));
   assert.equal((await api('GET', '/api/me', { token: staff.token })).status, 401, 'revoked session is dead');
   // idle timeout
-  const s2 = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }));
+  const s2 = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }));
   q.run("UPDATE sessions SET last_seen_at = datetime('now', '-2 hours') WHERE token_hash = ?", S.sha256(s2.token));
   assert.equal((await api('GET', '/api/me', { token: s2.token })).status, 401);
   // logout ends the session
-  const s3 = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }));
+  const s3 = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }));
   await ok(api('POST', '/api/auth/logout', { token: s3.token }));
   assert.equal((await api('GET', '/api/me', { token: s3.token })).status, 401);
 });
 
 test('staff suspension and password reset immediately end their sessions', async () => {
-  const s = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000002', password: 'Demo@1234', portal: 'admin' } }));
+  const s = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000002', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }));
   const id = q.get("SELECT id FROM users WHERE phone = '0911000002'").id;
   const st = (await ok(api('GET', '/api/admin/staff', { token: owner.token }))).staff.find((x) => x.id === id);
   assert.ok(!(await ok(api('GET', '/api/admin/staff', { token: owner.token }))).staff.some((x) => x.role === 'super_admin' && x.phone), 'owner phone placeholder hidden');
@@ -185,15 +185,15 @@ test('email password recovery: generic answer, single-use link, still requires t
 
 // ---------------------------------------------------------------- role separation
 test('role separation: no one but the owner reaches owner/admin functions; tokens cannot be forged or swapped', async () => {
-  const cust = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'customer' } }));
-  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } }));
+  const cust = await ok(api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'customer', deviceId: 'test-phone-000000001' } }));
+  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } }));
   for (const [m, u] of [['GET', '/api/admin/overview'], ['GET', '/api/admin/staff'], ['GET', '/api/owner/security'], ['POST', '/api/admin/staff']]) {
     assert.equal((await api(m, u, { token: cust.token, body: m === 'GET' ? undefined : {} })).status, 403, `customer ${u}`);
   }
   assert.equal((await api('GET', '/api/owner/security', { token: staff.token })).status, 403, 'staff is not the owner');
   assert.equal((await api('POST', '/api/admin/staff', { token: staff.token, body: {} })).status, 403);
   // customer cannot sign in to the admin portal; app accounts can't masquerade as admins
-  assert.equal((await api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'admin' } })).status, 403);
+  assert.equal((await api('POST', '/api/auth/login', { body: { phone: '0912000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } })).status, 403);
   // forged token claiming super_admin with a wrong signature
   const forged = `${Buffer.from(JSON.stringify({ uid: q.get('SELECT user_id FROM owner_auth').user_id, role: 'super_admin', exp: Date.now() + 1e7 })).toString('base64url')}.AAAA`;
   assert.equal((await api('GET', '/api/me', { token: forged })).status, 401);
@@ -397,11 +397,11 @@ test('admin portal: staff not approved by the owner cannot sign in, and withdraw
   const phone = '0911000002';
   const before = q.get('SELECT owner_approved_at FROM users WHERE phone = ?', phone).owner_approved_at;
   q.run('UPDATE users SET owner_approved_at = NULL WHERE phone = ?', phone);
-  const r = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin' } });
+  const r = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } });
   assert.equal(r.status, 403);
   assert.match(r.data.error, /غير معتمد من المدير العام/);
   q.run('UPDATE users SET owner_approved_at = ? WHERE phone = ?', before || new Date().toISOString(), phone);
-  const ok1 = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin' } });
+  const ok1 = await api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } });
   assert.equal(ok1.status, 200);
   assert.equal((await api('GET', '/api/me', { token: ok1.data.token })).status, 200);
   q.run('UPDATE users SET owner_approved_at = NULL WHERE phone = ?', phone);
@@ -421,7 +421,7 @@ test('forgot password via WhatsApp: Sarah sends a one-time link only to the acco
   };
   const phoneNo = '0912777001'; // registered in the inbound-OTP test with this password
   const oldPw = 'Inbound#2026pass';
-  const login = (password) => api('POST', '/api/auth/login', { body: { phone: phoneNo, password, portal: 'customer' } });
+  const login = (password) => api('POST', '/api/auth/login', { body: { phone: phoneNo, password, portal: 'customer', deviceId: 'test-phone-000000001' } });
   const session = (await ok(login(oldPw))).token;
 
   // Unknown number: no link, polite guidance.

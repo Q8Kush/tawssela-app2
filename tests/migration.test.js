@@ -54,7 +54,7 @@ before(async () => {
 after(() => { M.setHandover('off'); server.close(); sink.close(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(target, { recursive: true, force: true }); });
 
 test('migration: only the owner creates a code; the new server copies everything and verifies it', async () => {
-  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin' } })).catch(() => null);
+  const staff = await ok(api('POST', '/api/auth/login', { body: { phone: '0911000001', password: 'Demo@1234', portal: 'admin', deviceId: 'test-phone-000000001' } })).catch(() => null);
   if (staff?.token) assert.equal((await api('POST', '/api/owner/migration/code', { token: staff.token })).status, 403);
   assert.equal((await api('POST', '/api/migration/manifest', { body: { code: 'mig_wrong-code-123456789012345' } })).status, 403);
 

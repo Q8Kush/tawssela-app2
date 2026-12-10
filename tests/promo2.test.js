@@ -24,7 +24,7 @@ async function api(method, url, { token, body } = {}) {
   return { status: res.status, data: await res.json() };
 }
 const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
-const login = async (phone, portal) => (await ok(api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal } }))).token;
+const login = async (phone, portal) => (await ok(api('POST', '/api/auth/login', { body: { phone, password: 'Demo@1234', portal, deviceId: 'test-phone-000000001' } }))).token;
 let refN = 300000;
 const pay = () => ({ ref: `SB${++refN}`, receiptDataUrl: PNG });
 const approve = (id) => ok(api('POST', `/api/admin/ads/${id}/decide`, { token: admin, body: { action: 'approve' } }));

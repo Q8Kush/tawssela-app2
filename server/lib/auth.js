@@ -22,9 +22,10 @@ const b64 = (s) => Buffer.from(s).toString('base64url');
 const ADMIN_ROLES = ['staff', 'super_admin'];
 
 /** Stateless signed token for customers, merchants and couriers (invalidated by bumping users.token_version). */
-export function signToken(user) {
+export function signToken(user, { device = null } = {}) {
   if (ADMIN_ROLES.includes(user.role)) throw new Error('admin accounts use server-side sessions');
-  const payload = b64(JSON.stringify({ uid: user.id, role: user.role, tv: user.token_version || 0, exp: Date.now() + config.tokenTtlHours * 3600e3 }));
+  if (user.role === 'courier' && !device) device = q.get('SELECT device_id FROM courier_profiles WHERE user_id = ?', user.id)?.device_id || null;
+  const payload = b64(JSON.stringify({ uid: user.id, role: user.role, tv: user.token_version || 0, ...(device ? { dv: device } : {}), exp: Date.now() + config.tokenTtlHours * 3600e3 }));
   const sig = crypto.createHmac('sha256', config.secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -89,7 +90,7 @@ export function closeUserStreams(userId, exceptSessionId = null) {
 /** Load the authenticated user (with permissions/cities for staff). */
 export function loadUser(token) {
   if (!token || typeof token !== 'string') return null;
-  let uid, session = null, tv = 0;
+  let uid, session = null, tv = 0, dv = null;
   if (token.startsWith('sess_')) {
     session = loadSession(token);
     if (!session) return null;
@@ -99,17 +100,18 @@ export function loadUser(token) {
     if (!t) return null;
     uid = t.uid;
     tv = t.tv || 0;
+    dv = t.dv || null;
   }
   const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
-  if (!session && (u.token_version || 0) !== tv) {
-    // Couriers work from one device only: a newer sign-in elsewhere retires this token, and the old device is told why.
-    if (u.role === 'courier' && q.get("SELECT 1 FROM auth_events WHERE user_id = ? AND kind = 'device_switch' AND json_extract(details, '$.tv') = ? LIMIT 1", u.id, u.token_version || 0)) {
-      throw new HttpError(401, 'تم فتح حسابك من جهاز آخر، فاتقفل هنا. حساب المندوب يشتغل في جهاز واحد بس — لو ده جهازك سجّل دخول من جديد', { code: 'OTHER_DEVICE' });
-    }
-    return null;
+  if (!session && (u.token_version || 0) !== tv) return null;
+  // Couriers work from one phone only: a token minted for any other phone stops working once the admins move the account.
+  if (u.role === 'courier') {
+    const bound = q.get('SELECT device_id FROM courier_profiles WHERE user_id = ?', u.id)?.device_id || null;
+    if (!dv) return null; // signed in before devices were tied to accounts: sign in again once
+    if (dv !== bound) throw new HttpError(401, 'حسابك اتنقل لجهاز تاني بموافقة الإدارة، فاتقفل هنا. حساب المندوب يشتغل في جهاز واحد بس', { code: 'OTHER_DEVICE' });
   }
   if (u.role === 'super_admin' && !q.get('SELECT 1 FROM owner_auth WHERE user_id = ?', u.id)) return null;
   // Staff sessions die immediately if the owner's approval is missing or withdrawn.
