@@ -53,7 +53,12 @@ export function runDailyClose({ start, end, label }, by = null) {
         if (!st) continue;
         summary.stores++;
         if (st.closing_balance === 0) autoApprove(st.id);
-        else { sendStatement(st.id, by); if (st.closing_balance > 0) summary.storesDue += st.closing_balance; }
+        else if (st.closing_balance < 0) { // ZOL FOOD owes the store (its promotions/points discounts were larger than what the store owes)
+          autoApprove(st.id); // the figures come straight from the ledger; the store can still dispute it while unpaid
+          const owner = q.get('SELECT owner_id FROM stores WHERE id = ?', id)?.owner_id;
+          if (owner) notify(owner, '💚 لكم مبلغ عند زول فود', `كشف يوم ${label}: زول فود عليها لكم ${fmt(-st.closing_balance)} ج.س (خصومات وعروض دفعتها زول فود). حتتحوّل لحسابكم المسجّل ويصلكم رقم العملية`, '#/statements');
+          summary.storesOwed = (summary.storesOwed || 0) - st.closing_balance;
+        } else { sendStatement(st.id, by); summary.storesDue += st.closing_balance; }
       } catch (e) { if (e.status !== 409) summary.errors.push(`store ${id}: ${e.message}`); }
     }
     const couriers = q.all(`SELECT DISTINCT p.user_id AS id FROM courier_profiles p WHERE EXISTS (SELECT 1 FROM orders o WHERE o.courier_id = p.user_id AND o.status = 'DELIVERED' AND o.courier_statement_id IS NULL AND o.settlement_id IS NULL AND julianday(o.delivered_at) < julianday(?))
@@ -154,6 +159,11 @@ export function payoutBoard(now = new Date()) {
     .filter((s) => s.remaining - s.pending_payments !== 0)
     .map((s) => { const u = q.get('SELECT u.name, u.phone, p.payout_method, p.payout_account, p.payout_name FROM users u JOIN courier_profiles p ON p.user_id = u.id WHERE u.id = ?', s.party_id);
       return { requestedAt: s.requested_at || null, ackIssue: s.party_ack_issue || null, id: s.id, courierId: s.party_id, name: u?.name, phone: u?.phone, payoutMethod: u?.payout_method || '', payoutAccount: u?.payout_account || '', payoutName: u?.payout_name || '', amount: s.remaining - s.pending_payments, direction: s.direction, orders: s.orders_count, day: localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) }; });
+  // Stores ZOL FOOD owes (promotions / points it funded exceeded what the store owed that day): transfer to the store's account.
+  const storesToPay = q.all(`SELECT s.id FROM statements s WHERE s.party_type = 'store' AND s.closing_balance < 0 AND s.status IN ('approved','partially_settled') ORDER BY s.id`).map((r) => getStatement(r.id))
+    .filter((s) => Math.abs(s.remaining) - s.pending_payments > 0)
+    .map((s) => { const st = q.get('SELECT s.name, s.bank_name, s.bank_account_no, s.bank_account_name, u.phone FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?', s.party_id);
+      return { id: s.id, storeId: s.party_id, store: st?.name, phone: st?.phone, bankName: st?.bank_name || '', bankAccount: st?.bank_account_no || '', bankAccountName: st?.bank_account_name || '', amount: Math.abs(s.remaining) - s.pending_payments, orders: s.orders_count, day: localDay(new Date(Date.parse(s.period_end) - DAY).toISOString()) }; });
   const todayFrom = businessDay(now, 0, c.closeHour).end;
   const collected = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'store' AND p.status = 'verified' AND p.direction = 'to_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
   const paidOut = q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE s.party_type = 'courier' AND p.status = 'verified' AND p.direction = 'from_platform' AND julianday(p.verified_at) >= julianday(?)`, todayFrom).s;
@@ -163,8 +173,8 @@ export function payoutBoard(now = new Date()) {
     lastClose: { ...last, done: !!lastRun, summary: lastRun && typeof lastRun === 'object' ? lastRun : null },
     nextClose: businessDay(new Date(now.getTime() + DAY), 0, c.closeHour).end,
     bank: (() => { const b = getSetting('store_reg_bank', null); return b?.accountNo ? b : null; })(),
-    pendingStore, overdue, couriers,
-    totals: { toMatch: pendingStore.reduce((a, p) => a + p.amount, 0), overdue: overdue.reduce((a, o) => a + o.amount, 0), late: overdue.filter((o) => o.late).reduce((a, o) => a + o.amount, 0), toPay: couriers.filter((x) => x.amount > 0).reduce((a, x) => a + x.amount, 0), collectedSinceClose: collected, paidOutSinceClose: paidOut },
+    pendingStore, overdue, couriers, storesToPay,
+    totals: { toStores: storesToPay.reduce((a, x) => a + x.amount, 0), toMatch: pendingStore.reduce((a, p) => a + p.amount, 0), overdue: overdue.reduce((a, o) => a + o.amount, 0), late: overdue.filter((o) => o.late).reduce((a, o) => a + o.amount, 0), toPay: couriers.filter((x) => x.amount > 0).reduce((a, x) => a + x.amount, 0), collectedSinceClose: collected, paidOutSinceClose: paidOut },
   };
 }
 
@@ -194,6 +204,19 @@ export function requestCourierSettlement(courier) {
 }
 
 /** Tawseela transferred a courier's earnings: record + verify in one step (the person paying is the one confirming). */
+/** ZOL FOOD transferred what it owes a store for a day (its promotions); booked at once and the store is told. */
+export function payStore(statementId, by, { reference, method = 'bank_transfer' }) {
+  return tx(() => {
+    const s = getStatement(statementId);
+    if (s.party_type !== 'store' || s.direction !== 'from_platform') throw bad('هذا الكشف ليس مبلغاً مستحقاً لمتجر');
+    if (!['approved', 'partially_settled'].includes(s.status)) throw bad('الكشف معترض عليه أو غير معتمد — راجعه أولاً');
+    const amount = Math.abs(s.remaining) - s.pending_payments;
+    if (amount <= 0) throw bad('لا يوجد مبلغ متبقٍ لهذا المتجر');
+    const p = recordPayment(statementId, by, { amount, method, reference, note: 'تحويل من زول فود للمتجر' });
+    return verifyPayment(p.id, by, true);
+  });
+}
+
 export function payCourier(statementId, by, { reference, method = 'bank_transfer' }) {
   return tx(() => {
     const s = getStatement(statementId);

@@ -1040,6 +1040,12 @@ export function registerAdmin(r) {
     audit(user, 'payout.courier', 'statement', st.id, { reference: b.reference });
     return { statement: st };
   });
+  r.post('/api/admin/payouts/store/:id', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ reference: v.str({ min: 3, max: 60 }), method: v.oneOf(['bank_transfer', 'cash_office'], { optional: true }) }, body);
+    const st = daily.payStore(Number(params.id), user, { reference: b.reference, method: b.method || 'bank_transfer' });
+    audit(user, 'payout.store', 'statement', st.id, { reference: b.reference });
+    return { statement: st };
+  });
   r.post('/api/admin/payouts/close-now', P('finance.settle'), ({ user }) => {
     const out = daily.runDailyClose(daily.businessDay(), user.id);
     audit(user, 'daily_close.manual', 'settings', null, out || {});

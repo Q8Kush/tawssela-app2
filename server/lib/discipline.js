@@ -10,6 +10,7 @@
 //   • more than 15 red points in its record (red_points_ban_over): the store is removed from the app for good
 //     (hidden from customers, sign-in kept only so it can settle what it owes). Only the owner can reinstate it.
 // Records are never deleted: points, fines and statements stay for the books.
+import { assertFreshRef } from './payref.js';
 import { q, tx, getSetting } from '../db.js';
 import { notify } from './events.js';
 import { bad, notFound } from './http.js';
@@ -77,6 +78,7 @@ export function setFineAmount(storeId, amount, by, note = '') {
 export function submitFine(storeId, reference, { receipt = null, invoice = null } = {}) {
   const f = openFine(storeId);
   if (!f || f.status !== 'due') throw bad(f?.status === 'awaiting_amount' ? 'لم تحدد الإدارة مبلغ الغرامة بعد' : 'لا توجد غرامة مستحقة الدفع');
+  assertFreshRef(reference, { exceptFine: f.id });
   q.run("UPDATE store_fines SET status = 'submitted', reference = ?, receipt = ?, invoice = ?, submitted_at = datetime('now') WHERE id = ?", reference, receipt, invoice, f.id);
   const s = getStore(storeId);
   for (const u of financeStaff()) notify(u.id, `💳 ${s.name} دفع غرامة ${fmt(f.amount)} ج.س`, `رقم العملية ${reference} — طابقه مع كشف الحساب`, '#/payouts');

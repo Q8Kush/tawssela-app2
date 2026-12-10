@@ -1125,7 +1125,8 @@ const MIGRATIONS = [
   ['courier_profiles', 'pending_device_id', 'TEXT'], // a sign-in from another phone, waiting for the admins
   ['courier_profiles', 'pending_device_at', 'TEXT'],
   ['courier_profiles', 'pending_device_ua', 'TEXT'],
-  ['statements', 'party_ack_issue', 'TEXT'], // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
+  ['statements', 'party_ack_issue', 'TEXT'],
+  ['statements', 'dispute_count', 'INTEGER NOT NULL DEFAULT 0'], // a store may dispute a statement once; after the review it pays or talks to support // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

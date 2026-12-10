@@ -66,6 +66,14 @@ export async function pagePayouts(_ctx, D) {
         : html`<p class="small muted">لا توجد أرباح مستحقة للصرف ✅</p>`}
     </section>
 
+    ${d.storesToPay.length ? html`<section class="fin-sec"><h3>💚 مستحقات للمتاجر على زول فود — حوّل ثم أدخل رقم العملية</h3>
+      <p class="tiny muted">يوم خصوماته وعروضه (اللي بتدفعها زول فود) أكبر من اللي على المتجر، فالفرق حق المتجر. حوّل لحسابه المسجّل واكتب رقم العملية.</p>
+      <div class="pay-list">${d.storesToPay.map((x) => html`<div class="card pay-row">
+        <div class="grow"><b>${x.store}</b> <a class="tiny" href="#" data-st="${x.id}">كشف #${x.id}</a> <span class="tiny muted">· ${x.orders} طلب · يوم ${x.day}</span>
+          ${x.bankAccount ? html`<div class="small">${x.bankName}: <b class="num">${x.bankAccount}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.bankAccount}" data-what="رقم الحساب">📋</button> · ${x.bankAccountName}</div>` : html`<div class="small amber">⚠️ ما عنده حساب بنكي مسجّل — <a href="${wa(x.phone)}" target="_blank" rel="noopener">راسله واتساب</a></div>`}</div>
+        <div class="row" style="gap:.3rem"><b class="pay-amt">${money(x.amount)}</b><button class="btn btn-ghost btn-xs" data-copy="${x.amount}" data-what="المبلغ">📋</button></div>
+        ${settle ? html`<form class="row pay-form" data-paystore="${x.id}" style="gap:.35rem"><input class="input" name="ref" placeholder="رقم العملية" required minlength="3" style="width:9.5rem"><button class="btn btn-primary btn-sm">✓ تم التحويل</button></form>` : ''}</div>`)}</div></section>` : ''}
+
     <section class="fin-sec"><h3>③ متاجر لم تحوّل بعد</h3><p class="tiny muted">تنبيه بصوت كل ${cfg.nagMinutes} دقيقة · تحذير + نقطة حمراء بعد ${cfg.remindAfterHours} ساعة${cfg.holdAfterHours ? ` · إيقاف مؤقت بعد ${cfg.holdAfterHours} ساعة (+ نقطة عن كل يوم)` : ''} · غرامة عند ${cfg.fineAt} نقاط · إيقاف نهائي فوق ${cfg.banOver} نقطة.</p>
       ${d.overdue.length ? html`<div class="pay-list">${d.overdue.map((o) => html`<div class="card pay-row">
         <div class="grow"><b>${o.store}</b> ${o.held ? html`<span class="badge red">موقوف عن الطلبات</span>` : ''} ${o.points ? html`<span class="badge red" title="النقاط الحالية / مجموع السجل">🔴 ${o.points} · ${o.pointsTotal}</span>` : ''} <a class="tiny" href="#" data-st="${o.id}">كشف #${o.id}</a><div class="tiny ${o.late ? 'red' : 'muted'}">${!o.late ? html`⏳ نقطة حمراء بعد <span class="num" data-until="${o.pointAt}"></span> · ` : o.holdAt && Date.parse(o.holdAt) > Date.now() ? html`⛔ إيقاف بعد <span class="num" data-until="${o.holdAt}"></span> · ` : ''}يوم ${o.day} · ${o.hoursLate ? `منذ ${o.hoursLate} ساعة من الإقفال` : 'صدر الكشف للتو'}${o.late ? ' — متأخر' : ''}</div></div>
@@ -114,6 +122,11 @@ export async function pagePayouts(_ctx, D) {
     e.preventDefault();
     const btn = f.querySelector('button');
     busy(btn, async () => { await api.post(`/api/admin/payouts/courier/${f.dataset.pay}`, { reference: f.ref.value.trim() }); toast('تم تسجيل الصرف — وصل للمندوب إشعار', 'success'); reload(); });
+  }));
+  c.querySelectorAll('[data-paystore]').forEach((f) => f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('button');
+    busy(btn, async () => { await api.post(`/api/admin/payouts/store/${f.dataset.paystore}`, { reference: f.ref.value.trim() }); toast('تم تسجيل التحويل — وصل للمتجر إشعار', 'success'); reload(); });
   }));
   c.querySelector('#close-now')?.addEventListener('click', async (e) => {
     if (!(await confirmDialog({ title: 'إقفال اليوم الآن', message: `سيُقفل يوم ${d.lastClose.label}: تصدر كشوف المتاجر وتُرسل لها، وتُجهَّز أرباح المناديب للصرف. يحدث هذا تلقائياً عادةً عند ${String(cfg.closeHour).padStart(2, '0')}:00.`, confirmText: 'إقفال' }))) return;

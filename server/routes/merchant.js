@@ -15,6 +15,7 @@ import { getSetting } from '../db.js';
 import { saveStoreDocuments, notifyAdmins, DOC_TYPES } from './auth.js';
 import { storeBalance } from '../lib/ledger.js';
 import { publish } from '../lib/events.js';
+import { config } from '../config.js';
 
 const guard = requireRole('merchant');
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -129,6 +130,14 @@ export function registerMerchant(r) {
     const b = parsePartial(storeShape, body);
     if (s.approval_status === 'suspended' && b.op_status && b.op_status !== 'closed') throw forbidden('المتجر موقوف من الإدارة');
     if ('free_delivery' in b) b.free_delivery = b.free_delivery ? 1 : 0;
+    // The checkout note must not carry an account number: the account customers pay into changes only through
+    // «حساب الاستلام» (password + the admins are told), so a stolen session cannot redirect customers' money here.
+    for (const f of ['payment_info', 'promo_text', 'description']) {
+      if (!b[f]) continue;
+      const digits = String(b[f]).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[\s.-]/g, '');
+      if (/\d{6,}/.test(digits)) throw bad('ما ينفع تكتب رقم حساب أو رقم طويل هنا — حساب استلام الدفع يتعدّل من «حساب الاستلام» بكلمة السر');
+    }
+    if ('payment_info' in b && (b.payment_info || '') !== (s.payment_info || '')) notifyAdmins('متجر عدّل ملاحظة الدفع للعميل', `${s.name}: «${b.payment_info || '—'}»`, '#/merchants');
     const cols = Object.keys(b);
     q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
     if (b.op_status) publish('admin', 'store', { id: s.id, op_status: b.op_status });
@@ -441,9 +450,10 @@ export function registerMerchant(r) {
   // ---- Analytics ----
   r.get('/api/merchant/analytics', guard, ({ user }) => {
     const s = myStore(user);
+    const tz = `+${config.timezoneOffsetHours} hours`; // days are Khartoum days, not UTC days
     const day = (offset) => q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal),0) AS revenue, COALESCE(SUM(subtotal - commission_amount - ad_fee - (courier_fee - delivery_fee)),0) AS net
-      FROM orders WHERE store_id = ? AND status = 'DELIVERED' AND date(created_at) = date('now', ?)`, s.id, `-${offset} day`);
-    const series = Array.from({ length: 7 }, (_, i) => ({ date: q.get("SELECT date('now', ?) AS d", `-${6 - i} day`).d, ...day(6 - i) }));
+      FROM orders WHERE store_id = ? AND status = 'DELIVERED' AND date(created_at, ?) = date('now', ?, ?)`, s.id, tz, tz, `-${offset} day`);
+    const series = Array.from({ length: 7 }, (_, i) => ({ date: q.get("SELECT date('now', ?, ?) AS d", tz, `-${6 - i} day`).d, ...day(6 - i) }));
     const totals = q.get(`SELECT
       SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
       SUM(CASE WHEN status='REJECTED' THEN 1 ELSE 0 END) AS rejected,

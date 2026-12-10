@@ -5,6 +5,7 @@ import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound, forbidden } from './http.js';
 import { postStatementPayment } from './ledger.js';
 import { notify } from './events.js';
+import { assertFreshRef } from './payref.js';
 import { config } from '../config.js';
 
 export const STATEMENT_STATUS_AR = {
@@ -175,9 +176,10 @@ export function partyConfirm(id, user) {
 export function partyDispute(id, user, reason) {
   const s = getStatement(id);
   if (s.party_type !== 'store' || ownerOf(s) !== user.id) throw forbidden();
+  if (s.dispute_count >= 1) throw conflict('اعترضتم على الكشف ده قبل كده وراجعته الإدارة — لو عندكم ملاحظة تانية كلّموا الدعم من «المحادثة»');
   // A daily statement can still be disputed after the system approved it, as long as nothing was paid against it.
   const from = s.cycle === 'daily' && !s.verified_paid && !s.pending_payments ? ['awaiting_confirmation', 'approved'] : ['awaiting_confirmation'];
-  const r = setStatus(id, from, 'disputed', { dispute_reason: reason });
+  const r = setStatus(id, from, 'disputed', { dispute_reason: reason, dispute_count: s.dispute_count + 1 });
   for (const f of financeStaff()) notify(f.id, '⚠️ اعتراض على كشف تسوية', `الكشف #${id}: ${reason}`, '#/statements');
   maryamSays(user.id, `استلمت اعتراضكم على كشف التسوية #${id} (${s.period_start} ← ${s.period_end}) 📒\nسبب الاعتراض: «${reason}»\nبراجع كل بند في الكشف مع سجل الطلبات والقيود، ورفعت الاعتراض لإدارة المالية للبت فيه. حأبلغكم هنا بالنتيجة، والكشف موقوف لحين المراجعة.`,
     `اعتراض على كشف التسوية #${id} من ${q.get('SELECT name FROM stores WHERE id = ?', s.party_id)?.name || 'متجر'}: ${reason}`);
@@ -219,6 +221,7 @@ export function recordPayment(id, by, { amount, method, reference, note }) {
     const open = Math.abs(s.remaining) - s.pending_payments;
     if (amount > open) throw bad(`المبلغ يتجاوز المتبقي غير المسجّل (${open})`);
     if (method === 'bank_transfer' && !reference) throw bad('رقم المرجع مطلوب للتحويل البنكي');
+    if (reference) assertFreshRef(reference); // one bank transfer settles one thing, anywhere in the platform
     try {
       const r = q.run('INSERT INTO statement_payments(statement_id, direction, amount, method, reference, note, recorded_by) VALUES (?,?,?,?,?,?,?)', id, s.direction, amount, method, reference || '', note || '', by.id);
       return q.get('SELECT * FROM statement_payments WHERE id = ?', Number(r.lastInsertRowid));
@@ -252,7 +255,8 @@ export function verifyPayment(paymentId, by, approve, { kind = 'not_received', n
     if (!r.changes) throw conflict('تمت معالجة هذه الدفعة مسبقاً');
     const paid = s.verified_paid + p.amount;
     q.run('UPDATE statements SET verified_paid = ?, status = ? WHERE id = ?', paid, paid >= Math.abs(s.closing_balance) ? 'settled' : 'partially_settled', s.id);
-    if (s.party_type === 'store') notify(ownerOf(s), 'تم تأكيد دفعة التسوية', `${p.amount} ج.س${p.reference ? ` — ${p.reference}` : ''}`, '#/statements');
+    if (s.party_type === 'store' && p.direction === 'from_platform') notify(ownerOf(s), '💸 حوّلت لكم زول فود مستحقاتكم', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — رقم العملية ${p.reference}` : ''}. تأكدوا من وصولها لحسابكم`, '#/statements');
+    else if (s.party_type === 'store') notify(ownerOf(s), 'تم تأكيد دفعة التسوية', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — ${p.reference}` : ''}`, '#/statements');
     else if (p.direction === 'from_platform') notify(ownerOf(s), '💸 تم تحويل أرباحك', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — رقم العملية ${p.reference}` : ''}. تأكد إنها وصلت حسابك واضغط «استلمت» في «أرباحي».`, '#/wallet');
     else notify(ownerOf(s), 'تم استلام المبلغ منك', `${p.amount.toLocaleString('en-US')} ج.س${p.reference ? ` — ${p.reference}` : ''}`, '#/wallet');
     return getStatement(s.id);
