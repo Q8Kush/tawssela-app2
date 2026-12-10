@@ -439,3 +439,5 @@ html[data-theme="dark"] .vc-reply:not(:empty) { background: #1d1d24; }
 .handover-card .qr{background:#fff;padding:10px;border-radius:12px;display:inline-block;margin:.5rem auto;line-height:0}
 .handover-card .qr svg{width:min(62vw,240px);height:auto}
 .handover-digits{font-size:2rem;font-weight:800;letter-spacing:.45em;direction:ltr;margin:.2rem 0}
+.handover-warn{margin:.5rem 0 0;padding:.45rem .6rem;border-radius:10px;background:#fff7e6;color:#8a4b00;font-size:.82rem;font-weight:600;line-height:1.5}
+html[data-theme="dark"] .handover-warn{background:rgba(245,158,11,.15);color:#fbbf24}

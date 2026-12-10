@@ -38,7 +38,7 @@ async function load() {
       <p class="small muted" style="margin:.3rem 0 0">لما يصل المندوب، اعرض له الباركود ده يصوّره من الشاشة — ده إثبات إن الطلب وصلك إنت.</p>
       <div class="qr">${raw(qrSvg(d.handover.qr, { size: 240 }))}</div>
       <div class="handover-digits num">${d.handover.code}</div>
-      <p class="tiny muted">لا ترسل الرمز لأي شخص غير المندوب عند وصوله.</p></div>` : ''}
+      <p class="handover-warn">⚠️ لا تعطِ المندوب الرمز ولا تخليه يصوّر الباركود إلا بعد ما تستلم الطلب في يدك.</p></div>` : ''}
     ${live && d.courier?.lat != null ? html`<div id="map"></div>` : ''}
     ${d.proofPhoto ? html`<div class="card proof"><b>📸 صورة التسليم</b><img src="${d.proofPhoto}" alt="صورة التسليم" loading="lazy"></div>` : ''}
     <div class="card"><ul class="timeline">${STEPS.map(([s, t], i) => {

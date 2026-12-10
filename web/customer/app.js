@@ -757,12 +757,13 @@ async function pageOrder({ params }) {
         ${o.proof_photo ? html`<p class="small bold" style="margin-top:.6rem">📸 صورة التسليم</p><img src="${o.proof_photo}" alt="صورة التسليم" style="width:100%;border-radius:12px;margin-top:.3rem" loading="lazy">` : o.status === 'DELIVERED' ? '' : html`<p class="tiny muted" style="margin-top:.4rem">أرسل الرابط لـ ${o.recipient_name} عشان يتابع الطلب. المندوب بيتصل بيه عند الوصول، وبيصوّر التسليم ليك.</p>`}</div>` : ''}
       ${o.handover ? (o.handover.forRecipient ? html`<div class="card handover-card" style="margin-top:.8rem"><b>🔐 رمز الاستلام: <span class="num" dir="ltr">${o.handover.code}</span></b>
         <p class="small muted" style="margin:.3rem 0 0">الباركود بيظهر لـ ${o.recipient_name} في رابط التتبع. المندوب ما بيقدر يأكد التسليم إلا لما يصوّر الباركود من جوالهم (أو ياخد الرمز ده منهم).</p>
+        <p class="handover-warn">⚠️ أرسل الرمز لـ ${o.recipient_name} فقط، ووصّيهم ما يعطوه للمندوب إلا بعد ما يستلموا الطلب في يدهم.</p>
         ${o.track_token ? html`<button class="btn btn-primary btn-sm" style="margin-top:.5rem" data-act="sharetrack">📤 أرسل رابط التتبع لـ ${o.recipient_name}</button>` : ''}</div>`
         : html`<div class="card handover-card" style="margin-top:.8rem"><b>🔐 رمز الاستلام</b>
         <p class="tiny muted" style="margin:.2rem 0 0">لما يصل المندوب، اعرض له الباركود ده يصوّره — بعدها بس بيقدر يأكد التسليم.</p>
         <div class="qr">${raw(qrSvg(o.handover.qr, { size: 240 }))}</div>
         <div class="handover-digits num">${o.handover.code}</div>
-        <p class="tiny muted">${o.handover.locked ? '⚠️ تم قفل الرمز بعد محاولات خاطئة — تواصل مع الدعم' : 'لا ترسل الرمز لأي شخص غير المندوب عند وصوله.'}</p></div>`) : ''}
+        ${o.handover.locked ? html`<p class="handover-warn">🔒 تم قفل الرمز بعد محاولات خاطئة — تواصل مع الدعم</p>` : html`<p class="handover-warn">⚠️ لا تعطِ المندوب الرمز ولا تخليه يصوّر الباركود إلا بعد ما تستلم الطلب في يدك.</p>`}</div>`) : ''}
       ${o.payment_wait ? html`<div class="card pay-wait" style="margin-top:.8rem;border:1.5px solid var(--amber)">
         <div class="row between" style="gap:.6rem;align-items:center"><b>⏳ المتجر بيتحقق من وصول تحويلك</b><span class="num" data-elapsed="${o.payment_wait.since}" data-skew="${Date.now() - Date.parse(o.payment_wait.serverNow)}"></span></div>
         <p class="small muted" style="margin:.35rem 0 0">عادة خلال 3 إلى 5 دقائق. لو المتجر اتأخر، فريق زول فود بيتصل بيه فوراً. لو ما أكّد خلال ${o.payment_wait.minutes} دقيقة، الطلب بيتلغى تلقائياً والمتجر ملزم يرجّع لك المبلغ.</p></div>` : ''}
