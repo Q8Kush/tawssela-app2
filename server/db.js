@@ -1112,6 +1112,8 @@ const MIGRATIONS = [
   // How far from the drop-off the courier was when marking the order delivered (GPS), and the reason when far.
   ['orders', 'delivered_off_km', 'REAL'],
   ['orders', 'delivered_off_reason', 'TEXT'],
+  ['orders', 'handover_fails', 'INTEGER NOT NULL DEFAULT 0'], // wrong handover-code tries by the courier
+  ['orders', 'handover_by', 'TEXT'], // how the handover was confirmed: qr / code / admin
 ];
 
 /** Arabic search normalisation: unify alef/hamza forms, taa marbuta, alef maqsura; strip diacritics and tatweel. */

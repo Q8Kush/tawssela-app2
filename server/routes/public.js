@@ -1,4 +1,5 @@
 // Public catalog & discovery endpoints (no auth required).
+import { handoverPayload, handoverCode, handoverVisible, handoverRequired } from '../lib/handover.js';
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
 import { roadKm, deliveryFee, etaMinutes, storeAvailability, surgeNow, hoursOn, localDay, DAYS_AR } from '../lib/geo.js';
@@ -64,6 +65,7 @@ export function registerPublic(r) {
       courier: courier && { name: courier.name.split(' ')[0], vehicle: courier.vehicle_type, ...(live && courier.lat != null ? { lat: courier.lat, lng: courier.lng, at: courier.location_at } : {}) },
       events: q.all('SELECT to_status, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: e.to_status, at: e.created_at })),
       proofPhoto: o.status === 'DELIVERED' ? o.proof_photo || null : null,
+      handover: handoverRequired() && handoverVisible(o) ? { code: handoverCode(o), qr: handoverPayload(o) } : null,
     };
   });
   // Health check for the host: also proves the database answers (a broken disk shows up as unhealthy, not as 200).

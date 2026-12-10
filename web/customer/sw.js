@@ -1,7 +1,7 @@
 // Service worker: static files come straight from this version's cache (instant), pages try the network first.
 // A new release ships a new CACHE name: the new worker precaches everything, then old caches are removed.
-const CACHE = 'tawseela-customer-v49';
-const PRECACHE = ['/customer/', '/shared/styles.css', '/customer/customer.css', '/customer/app.js', '/shared/ui.js', '/shared/api.js', '/shared/prefs.js', '/shared/visit.js', '/shared/map.js', '/shared/chat.js', '/shared/otp.js', '/shared/account.js', '/shared/i18n.js', '/shared/voice.js', '/shared/theme-boot.js', '/icons/customer/icon-192.png', '/icons/customer/favicon.svg'];
+const CACHE = 'tawseela-customer-v50';
+const PRECACHE = ['/customer/', '/shared/styles.css', '/customer/customer.css', '/customer/app.js', '/shared/ui.js', '/shared/api.js', '/shared/qr.js', '/shared/prefs.js', '/shared/visit.js', '/shared/map.js', '/shared/chat.js', '/shared/otp.js', '/shared/account.js', '/shared/i18n.js', '/shared/voice.js', '/shared/theme-boot.js', '/icons/customer/icon-192.png', '/icons/customer/favicon.svg'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-customer') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 const STATIC = /\.(js|css|json|svg|png|jpg|webp|woff2?|webmanifest)$/;

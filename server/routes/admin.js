@@ -20,7 +20,8 @@ import { getStatement, statementLines, generateStoreStatement, generateWeeklySto
 import { courierEligibility, closeShift, eligibleCouriers, gpsMaxAgeSec } from '../lib/dispatch.js';
 import { createBackup, listBackups, backupPath } from '../lib/backup.js';
 import { forbidden } from '../lib/http.js';
-import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked } from '../lib/orders.js';
+import { orderDetail, getOrder, cancelOrder, reassignOrder, STATUS_AR, ACTIVE, courierCodLocked, courierDeliver } from '../lib/orders.js';
+import { handoverRequired } from '../lib/handover.js';
 import { REQUIRED_DOCS } from './auth.js';
 import { approveStore, decideStore, decideCourier } from '../lib/partners.js';
 import { catalogOf, saveProduct, replaceModifiers } from './merchant.js';
@@ -910,6 +911,26 @@ export function registerAdmin(r) {
     const cs = citySql(user, 'o.city_id');
     return { orders: q.all(`SELECT o.id, o.code, o.status, o.cancel_stage, o.cancel_reason, o.failure_reason, o.delivered_off_km, o.delivered_off_reason, o.cancelled_by, o.total, o.updated_at, s.name AS store_name, o.store_id, o.courier_id
       FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.needs_review = 1 AND ${cs.sql} ORDER BY o.id DESC LIMIT 200`, ...cs.params) };
+  });
+  // Escape hatch: the customer's phone died / the code got locked — management confirms the handover (by phone call).
+  r.post('/api/admin/orders/:id/force-deliver', P('orders.intervene'), ({ user, params, body }) => {
+    const b = parse({ reason: v.str({ min: 5, max: 300 }) }, body);
+    const o = getOrder(Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    if (o.status !== 'ON_THE_WAY' || !o.courier_id) throw conflict('يمكن تأكيد التسليم فقط لطلب في الطريق ومعه مندوب');
+    courierDeliver(o, { id: o.courier_id });
+    q.run("UPDATE orders SET handover_by = 'admin', needs_review = 1, delivered_off_reason = ? WHERE id = ?", `تأكيد من الإدارة: ${b.reason}`, o.id);
+    q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', o.id, 'DELIVERED', 'DELIVERED', user.id, user.role, `تأكيد تسليم من الإدارة بدون باركود: ${b.reason}`);
+    audit(user, 'order.force_delivered', 'order', o.id, { reason: b.reason });
+    return { order: orderDetail(o.id) };
+  });
+  r.get('/api/admin/handover', P('content.view'), () => ({ required: handoverRequired() }));
+  r.post('/api/admin/handover', P('content.manage'), ({ user, body }) => {
+    const b = parse({ required: v.bool() }, body);
+    setSetting('handover_code_required', b.required);
+    audit(user, 'settings.handover', 'setting', null, b);
+    return { required: b.required };
   });
   r.post('/api/admin/orders/:id/reviewed', P('orders.intervene'), ({ user, params, body }) => {
     const b = parse({ note: v.str({ min: 3, max: 300 }) }, body);

@@ -34,6 +34,7 @@ before(async () => {
   seed({ demo: true });
   // couriers in these flows hand over without moving their GPS to the address
   setSetting('deliver_max_km', 10000);
+  setSetting('handover_code_required', false); // the handover QR has its own test file
   q.run("UPDATE stores SET open_time = '00:00', close_time = '00:00'");
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

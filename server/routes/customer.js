@@ -1,4 +1,5 @@
 // Customer endpoints: addresses, quotes, orders, cancellation, ratings, prescriptions.
+import { handoverPayload, handoverCode, handoverVisible, handoverRequired } from '../lib/handover.js';
 import { q, tx, getSetting } from '../db.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, phone } from '../lib/validate.js';
@@ -168,6 +169,9 @@ export function registerCustomer(r) {
     const d = orderDetail(o.id);
     if (d.courier) { delete d.courier.photo; }
     d.fx = abroadCurrency(user.phone, d.total);
+    delete d.handover_fails;
+    // The handover code the courier scans; only the customer (and the recipient's tracking link) ever sees it.
+    if (handoverRequired() && handoverVisible(o)) d.handover = { code: handoverCode(o), qr: handoverPayload(o), forRecipient: !!o.recipient_name, locked: (o.handover_fails || 0) >= 5 };
     // While the store checks a transfer, tell the customer how long it may take at most (then it auto-cancels).
     if (d.status === 'PLACED' && d.payment_method === 'direct_store' && d.payment_status !== 'confirmed' && d.payment_receipt) {
       const mins = Number(getSetting('merchant_accept_timeout_paid_min', 20)) || Number(getSetting('merchant_accept_timeout_min', 8));

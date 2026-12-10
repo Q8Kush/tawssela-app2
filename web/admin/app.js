@@ -895,12 +895,17 @@ async function orderDrawer(id) {
         <div class="sum-row small"><span>العمولة (<span class="num">${o.commission_pct}</span>%)</span><span>${money(o.commission_amount)}</span></div><div class="sum-row total"><span>الإجمالي</span><span>${money(o.total)}</span></div>
         ${o.rx_file ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${o.rx_file}">℞ عرض الوصفة</button>` : ''}</div>
       <div class="card" style="margin-top:.8rem"><h4 style="margin-bottom:.6rem">سجل الحالة (Audit)</h4><ul class="timeline">${o.events.map((e) => html`<li class="done"><span class="dot">✓</span><b>${STATUS[e.to_status]?.[0] || e.to_status}</b> <span class="tiny muted">${fmtDateTime(e.created_at)} · ${{ customer: 'العميل', merchant: 'المتجر', courier: 'المندوب', staff: 'موظف', super_admin: 'المدير العام', system: 'النظام (تلقائي)' }[e.actor_role]}</span>${e.note ? html`<div class="tiny muted">${e.note}</div>` : ''}</li>`)}</ul></div>`);
-    dr.setFoot(can('orders.intervene') && live ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>${['PLACED', 'PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reassign">إعادة تعيين المندوب</button>` : ''}` : html`<span class="small muted">${live ? '🔒 عرض فقط' : 'الطلب مكتمل'}</span>`);
+    dr.setFoot(can('orders.intervene') && live ? html`<button class="btn btn-danger" data-act="cancel">إلغاء الطلب</button>${['PLACED', 'PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? html`<button class="btn btn-dark" data-act="reassign">إعادة تعيين المندوب</button>` : ''}${o.status === 'ON_THE_WAY' && o.courier_id ? html`<button class="btn btn-success" data-act="forcedeliver">🔓 تأكيد التسليم بدون باركود${o.handover_fails ? ` (${o.handover_fails} محاولات خاطئة)` : ''}</button>` : ''}` : html`<span class="small muted">${live ? '🔒 عرض فقط' : 'الطلب مكتمل'}</span>`);
   };
   await render();
   bindActions(dr.el, {
     file: (el) => viewFile(el.dataset.file, ''),
     cancel: async () => { const reason = await confirmDialog({ title: 'إلغاء إداري', message: 'سيتم إبلاغ العميل والمتجر والمندوب، واسترداد المخزون.', confirmText: 'إلغاء الطلب', danger: true, choices: ['طلب العميل عبر الدعم', 'لا يوجد مندوب متاح', 'مشكلة في المتجر', 'اشتباه احتيال'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) { try { await api.post(`/api/admin/orders/${id}/cancel`, { reason }); toast('تم إلغاء الطلب', 'success'); render(); } catch (e) { errorToast(e); } } },
+    forcedeliver: async () => {
+      const reason = await confirmDialog({ title: '🔓 تأكيد التسليم بدون باركود', message: 'استخدمه فقط بعد ما تتصل بالعميل/المستلم وتتأكد إنه استلم الطلب (مثلاً جواله مقفول أو الرمز اتقفل). الطلب بيدخل قائمة المراجعة.', confirmText: 'تأكيد التسليم',
+        choices: ['اتصلت بالعميل وأكد الاستلام', 'جوال العميل مقفول — أكد المستلم بالهاتف', 'الرمز اتقفل بعد محاولات خاطئة'], input: { label: 'كيف تأكدت؟', required: true, min: 5 } });
+      if (reason) { try { await api.post(`/api/admin/orders/${id}/force-deliver`, { reason }); toast('تم تأكيد التسليم', 'success'); render(); } catch (e) { errorToast(e); } }
+    },
     reassign: async () => {
       const { couriers } = await api.get(`/api/admin/orders/${id}/couriers`);
       const m = modal({ title: 'إعادة تعيين المندوب', body: html`<div class="col"><label class="pay-opt"><input type="radio" name="c" value="" checked><span class="grow"><b>إعادة الطلب لقائمة التوزيع</b><div class="tiny muted">يظهر لجميع المناديب المتصلين</div></span></label>
@@ -1326,6 +1331,17 @@ async function loyaltyCard(c, dis) {
   });
 }
 
+/** 🔐 Handover QR: the courier can only mark an order delivered after scanning the customer's code. */
+async function handoverCard(c, dis) {
+  const box = document.createElement('div');
+  c.appendChild(box);
+  const { required } = await api.get('/api/admin/handover');
+  mount(box, html`<div class="card" style="max-width:640px;margin-top:1rem"><h3>🔐 باركود الاستلام</h3>
+    <p class="hint" style="margin:.3rem 0 .8rem">لما يكون مفعّل: العميل (أو المستلم عبر رابط التتبع) يشوف باركود ورمز من 4 أرقام بعد ما المندوب يستلم الطلب، والمندوب ما يقدر يضغط «تم التسليم» إلا بعد ما يصوّر الباركود. 5 محاولات خاطئة تقفل الرمز، والإدارة تقدر تأكد التسليم يدوياً من تفاصيل الطلب.</p>
+    <label class="check"><input type="checkbox" id="hvreq" ${required ? 'checked' : ''} ${dis}> <b>إلزام المندوب بمسح الباركود قبل التسليم</b></label></div>`);
+  $('#hvreq').addEventListener('change', async (e) => { try { await api.post('/api/admin/handover', { required: e.target.checked }); toast('تم الحفظ', 'success'); } catch (er) { e.target.checked = !e.target.checked; errorToast(er); } });
+}
+
 /** ⚡ Busy-time delivery pricing: night, lunch/dinner peaks, and a temporary surge per city. */
 async function surgeCard(c, dis) {
   const box = document.createElement('div');
@@ -1420,7 +1436,7 @@ async function pageSettings() {
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
-  surgeCard(c, dis).then(() => loyaltyCard(c, dis));
+  surgeCard(c, dis).then(() => loyaltyCard(c, dis)).then(() => handoverCard(c, dis));
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
 

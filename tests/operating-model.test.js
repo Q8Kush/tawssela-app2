@@ -38,6 +38,7 @@ before(async () => {
   seed({ demo: true });
   // couriers in these flows hand over without moving their GPS to the address
   setSetting('deliver_max_km', 10000);
+  setSetting('handover_code_required', false); // the handover QR has its own test file
   q.run("UPDATE users SET owner_approved_at = datetime('now') WHERE role = 'staff'"); // owner-approved demo staff
   server = createServer({ quiet: true });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

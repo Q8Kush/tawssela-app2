@@ -1,6 +1,7 @@
 // Public order tracking: the link a customer (often abroad) sends to the person receiving the order.
 // The token lives in the URL fragment, so it never reaches the server in a URL or a Referer. No prices, no phone numbers.
-import { html, mount, $, fmtTime, fmtDateTime, VEHICLE_AR as VEHICLE } from '/shared/ui.js';
+import { html, raw, mount, $, fmtTime, fmtDateTime, VEHICLE_AR as VEHICLE } from '/shared/ui.js';
+import { qrSvg } from '/shared/qr.js';
 import { showMap } from '/shared/map.js';
 
 const box = $('#box');
@@ -33,6 +34,11 @@ async function load() {
       ${!failed ? html`<div class="progress" style="margin-top:.6rem"><i style="width:${((idx + 1) / STEPS.length) * 100}%"></i></div>` : ''}
       ${d.courier && !failed && d.status !== 'DELIVERED' ? html`<p class="small" style="margin-top:.7rem">🛵 المندوب <b>${d.courier.name}</b>${VEHICLE[d.courier.vehicle] ? ` · ${VEHICLE[d.courier.vehicle]}` : ''} — بيتصل بالمستلم عند الوصول</p>` : ''}
     </div>
+    ${d.handover ? html`<div class="card handover-card"><b>🔐 رمز الاستلام</b>
+      <p class="small muted" style="margin:.3rem 0 0">لما يصل المندوب، اعرض له الباركود ده يصوّره من الشاشة — ده إثبات إن الطلب وصلك إنت.</p>
+      <div class="qr">${raw(qrSvg(d.handover.qr, { size: 240 }))}</div>
+      <div class="handover-digits num">${d.handover.code}</div>
+      <p class="tiny muted">لا ترسل الرمز لأي شخص غير المندوب عند وصوله.</p></div>` : ''}
     ${live && d.courier?.lat != null ? html`<div id="map"></div>` : ''}
     ${d.proofPhoto ? html`<div class="card proof"><b>📸 صورة التسليم</b><img src="${d.proofPhoto}" alt="صورة التسليم" loading="lazy"></div>` : ''}
     <div class="card"><ul class="timeline">${STEPS.map(([s, t], i) => {

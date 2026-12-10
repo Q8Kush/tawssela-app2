@@ -7,6 +7,7 @@ import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
 import { showMap, directionsUrl } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
+import { scanHandover } from '/shared/scanner.js';
 import { changePasswordDialog, enforcePasswordChange, forgotPasswordDialog, termsField, pushRow, wirePushToggle, syncPush, pushStatus, deleteAccountDialog } from '/shared/account.js';
 
 const api = createApi('courier');
@@ -149,7 +150,10 @@ async function pageActive() {
       ${stage === 2 ? (o.status === 'READY_FOR_PICKUP' ? html`<button class="btn btn-primary btn-lg btn-block" data-act="pickup">📦 تأكيد استلام الطلب</button>`
         : html`<div class="alert warn">⏳ المتجر يحضّر الطلب — سيتفعّل زر الاستلام عندما يصبح جاهزاً</div><button class="btn btn-lg btn-block" disabled style="margin-top:.6rem">📦 تأكيد استلام الطلب</button>`) : ''}
       ${stage === 3 ? html`<button class="btn btn-primary btn-lg btn-block" data-act="depart">🛵 بدء التوصيل للعميل</button>` : ''}
-      ${stage === 4 ? html`<button class="btn btn-success btn-lg btn-block" data-act="deliver">✅ تأكيد التسليم</button>` : ''}
+      ${stage === 4 ? (o.handoverRequired ? (o.handoverLocked ? html`<div class="alert danger">🔒 تم قفل رمز الاستلام بعد 5 محاولات خاطئة — تواصل مع الإدارة لتأكيد التسليم</div>`
+        : html`<button class="btn btn-success btn-lg btn-block" data-act="deliver">📷 امسح باركود ${o.recipient_name ? 'المستلم' : 'العميل'} للتسليم</button>
+        <p class="tiny muted center" style="margin-top:.35rem">زر «تم التسليم» بيظهر بعد ما تصوّر الباركود من جوال ${o.recipient_name ? o.recipient_name : 'العميل'}</p>`)
+        : html`<button class="btn btn-success btn-lg btn-block" data-act="deliver">✅ تأكيد التسليم</button>`) : ''}
       ${stage >= 3 ? html`<button class="btn btn-ghost btn-block" style="margin-top:.6rem" data-act="fail">⚠️ تعذّر التسليم</button>` : ''}
     </div>`);
   const me = st.me?.profile;
@@ -161,7 +165,13 @@ async function pageActive() {
     pickup: step('pickup', 'تم استلام الطلب'),
     depart: step('depart', 'تم إبلاغ العميل أنك في الطريق'),
     deliver: async (el) => {
-      const ok = await confirmDialog({ title: 'تأكيد التسليم', message: legacyCod ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل. لا تستلم أي مبلغ — العميل يدفع للمتجر.', confirmText: 'تم التسليم' });
+      // The customer's QR code (or its 4 digits) is the proof the order reached the right person.
+      let handover = null;
+      if (o.handoverRequired) {
+        handover = await scanHandover({ orderCode: o.code, recipient: o.recipient_name || o.customer?.name });
+        if (!handover) return;
+      }
+      const ok = await confirmDialog({ title: handover ? '✅ الرمز مقروء — تم التسليم؟' : 'تأكيد التسليم', message: legacyCod ? `تأكد من استلام ${moneyText(o.cashToCollect)} نقداً من العميل.` : 'تأكد من تسليم الطلب للعميل. لا تستلم أي مبلغ — العميل يدفع للمتجر.', confirmText: 'تم التسليم' });
       if (!ok) return;
       // Orders sent to someone else: a photo at the door is the sender's proof (optional, but asked for).
       let photo = null;
@@ -176,7 +186,17 @@ async function pageActive() {
           });
         }
       }
-      busy(el, async () => { await api.post(`/api/courier/orders/${o.id}/deliver`, photo ? { photo } : {}); toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/'; });
+      const body = { ...(photo ? { photo } : {}), ...(handover ? { handover: handover.value, via: handover.via } : {}) };
+      busy(el, async () => {
+        try { await api.post(`/api/courier/orders/${o.id}/deliver`, body); }
+        catch (e) {
+          if (e.details?.code !== 'FAR_FROM_DROPOFF') { errorToast(e); pageActive(); return; }
+          const why = await confirmDialog({ title: '📍 بعيد عن العنوان', message: e.message, confirmText: 'تأكيد التسليم', input: { label: 'السبب', required: true, min: 3 } });
+          if (!why) return;
+          await api.post(`/api/courier/orders/${o.id}/deliver`, { ...body, farReason: why });
+        }
+        toast('أحسنت! تم التسليم 🎉', 'success'); location.hash = '#/';
+      });
     },
     fail: async () => {
       const reason = await confirmDialog({ title: 'تعذّر التسليم', message: 'سيتم إبلاغ العميل والمتجر والإدارة. أعد الطلب للمتجر حسب تعليمات الإدارة.', confirmText: 'تأكيد', danger: true,

@@ -1,4 +1,5 @@
 // Order engine: pricing/quotes, promo validation, placement, and an atomic state machine.
+import { handoverCode, handoverRequired } from './handover.js';
 import { attributeOrder } from './ads.js';
 import crypto from 'node:crypto';
 import { q, tx, getSetting } from '../db.js';
@@ -336,7 +337,8 @@ export function courierPickup(order, courier) {
 export function courierDepart(order, courier) {
   assertCourierOwns(order, courier);
   const o = transition({ orderId: order.id, from: [STATUS.PICKED_UP], to: STATUS.ON_THE_WAY, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id] });
-  notify(o.customer_id, 'طلبك في الطريق', o.recipient_name ? `المندوب في طريقه لـ ${o.recipient_name} بالطلب ${o.code}` : `المندوب في طريقه إليك بالطلب ${o.code}`, `#/order/${o.id}`);
+  const hc = handoverRequired() ? ` — رمز الاستلام ${handoverCode(o)}: اعرض الباركود للمندوب عند الوصول` : '';
+  notify(o.customer_id, 'طلبك في الطريق', (o.recipient_name ? `المندوب في طريقه لـ ${o.recipient_name} بالطلب ${o.code} — أرسل لهم رابط التتبع فيه باركود الاستلام` : `المندوب في طريقه إليك بالطلب ${o.code}`) + hc, `#/order/${o.id}`);
   return o;
 }
 
