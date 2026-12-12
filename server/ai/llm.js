@@ -14,8 +14,20 @@ export function providers() {
   const list = [];
   if (process.env.GEMINI_API_KEY) list.push({ id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || null });
   if (process.env.GROQ_API_KEY) list.push({ id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', apiKey: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL || null });
+  // Paid back-ups (only when the owner adds a key in Railway): used only after the free providers fail, under a cap.
+  if (process.env.ANTHROPIC_API_KEY) list.push({ id: 'anthropic', name: 'Claude (Anthropic)', baseUrl: 'https://api.anthropic.com/v1', apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5', paid: true });
+  if (process.env.OPENAI_API_KEY) list.push({ id: 'openai', name: 'ChatGPT (OpenAI)', baseUrl: 'https://api.openai.com/v1', apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || 'gpt-5-mini', paid: true });
   if (process.env.AI_BASE_URL && process.env.AI_MODEL) list.push({ id: 'custom', name: 'Custom', baseUrl: process.env.AI_BASE_URL.replace(/\/$/, ''), apiKey: process.env.AI_API_KEY || '', model: process.env.AI_MODEL });
   return list;
+}
+const paidCaps = () => ({ daily: Number(process.env.PAID_DAILY_TOKEN_CAP || 200_000), monthly: Number(process.env.PAID_MONTHLY_TOKEN_CAP || 3_000_000) });
+/** Tokens spent today / this month on the paid back-ups. */
+export function paidUsage() {
+  const like = "(model LIKE 'anthropic:%' OR model LIKE 'openai:%')";
+  const d = q.get(`SELECT COALESCE(SUM(prompt_tokens + completion_tokens),0) AS t FROM ai_usage WHERE ${like} AND date(created_at) = date('now')`).t;
+  const m = q.get(`SELECT COALESCE(SUM(prompt_tokens + completion_tokens),0) AS t FROM ai_usage WHERE ${like} AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')`).t;
+  const c = paidCaps();
+  return { today: d, month: m, dailyCap: c.daily, monthlyCap: c.monthly, ok: d < c.daily && m < c.monthly };
 }
 const caps = () => ({ daily: Number(process.env.AI_DAILY_TOKEN_CAP || 3_000_000), monthly: Number(process.env.AI_MONTHLY_TOKEN_CAP || 60_000_000) });
 export const llmConfigured = () => providers().length > 0;
@@ -38,8 +50,8 @@ export function usage() {
   const byProvider = q.all("SELECT model, COUNT(*) AS calls, SUM(ok) AS ok, COALESCE(SUM(prompt_tokens + completion_tokens),0) AS tokens FROM ai_usage WHERE date(created_at) = date('now') GROUP BY model");
   const c = caps();
   return {
-    configured: llmConfigured(), enabled: llmEnabled(), cost: 'free tiers only — no paid service is enabled',
-    providers: providers().map((p) => { const s = st(p.id); const known = [...new Set([...(s.fast || []), ...(s.models || [])])]; return { id: p.id, name: p.name, model: p.model || s.fast?.[0] || s.models?.[0] || null, cooling: s.coolUntil > Date.now() || (known.length > 0 && known.every((m) => cooling(p, m))), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
+    configured: llmConfigured(), enabled: llmEnabled(), cost: providers().some((p) => p.paid) ? 'free first; paid back-up only when they fail, capped' : 'free tiers only — no paid service is enabled', paid: providers().some((p) => p.paid) ? paidUsage() : null,
+    providers: providers().map((p) => { const s = st(p.id); const known = [...new Set([...(s.fast || []), ...(s.models || [])])]; return { id: p.id, name: p.name, paid: !!p.paid, model: p.model || s.fast?.[0] || s.models?.[0] || null, cooling: s.coolUntil > Date.now() || (known.length > 0 && known.every((m) => cooling(p, m))), coolUntil: s.coolUntil ? new Date(s.coolUntil).toISOString() : null, lastError: s.lastError, lastOkAt: s.lastOkAt }; }),
     provider: providers()[0]?.name || null, model: providers()[0] ? (providers()[0].model || st(providers()[0].id).models?.[0] || null) : null,
     today: { tokens: day.t, calls: day.calls, failed: day.failed || 0, cap: c.daily }, month: { tokens: month.t, calls: month.calls, cap: c.monthly }, byModel: byProvider,
   };
@@ -197,19 +209,27 @@ export async function chat({ employee, taskId = null, messages, tools = null, ma
   const u = usage();
   if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
   const opts = { messages, tools, toolChoice, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId, json };
-  const live = providers().filter((p) => st(p.id).coolUntil <= Date.now());
-  const pool = live.length ? live : providers(); // never give up without trying at least once
+  const all = providers().filter((p) => !p.paid);
+  const live = all.filter((p) => st(p.id).coolUntil <= Date.now());
+  const pool = live.length ? live : all; // never give up without trying at least once
+  const paid = providers().filter((p) => p.paid && st(p.id).coolUntil <= Date.now());
   const errors = [];
-  if (fast) {
-    // Live conversation: ask every provider at once and take the first good answer.
+  if (fast && pool.length) {
+    // Live conversation: ask every free provider at once and take the first good answer.
     try { return await Promise.any(pool.map((p) => tryProvider(p, opts).catch((e) => { errors.push(`${p.id}: ${String(e.message).slice(0, 120)}`); throw e; }))); } catch { /* all failed */ }
-  } else {
+  } else if (!fast) {
     for (const p of pool) {
       try { return await tryProvider(p, opts); } catch (e) {
         const s = st(p.id);
         if (s.fails >= 3) s.coolUntil = Date.now() + Math.min(5 * 60_000, 20_000 * 2 ** Math.min(4, s.fails - 3));
         errors.push(`${p.id}: ${String(e.message).slice(0, 120)}`);
       }
+    }
+  }
+  // the free providers failed: the paid back-ups answer, one at a time, within their cap
+  if (paid.length && paidUsage().ok) {
+    for (const p of paid) {
+      try { return await tryProvider(p, opts); } catch (e) { errors.push(`${p.id}: ${String(e.message).slice(0, 120)}`); }
     }
   }
   throw Object.assign(new Error(`all_providers_failed: ${errors.join(' | ')}`), { ar: 'كل مزوّدي الذكاء الاصطناعي غير متاحين الآن' });

@@ -105,6 +105,28 @@ test('when the AI is busy, a clearly matching approved answer is sent — never 
   assert.equal(T.confidentAnswer('طلبت ٣ ساندوتشات جاني اتنين بس', { aud: 'customer' }), null);
 });
 
+test('paid back-ups (Claude / ChatGPT) answer only when the free providers fail, and stop at their cap', async () => {
+  process.env.GEMINI_API_KEY = 'free'; process.env.ANTHROPIC_API_KEY = 'paid';
+  L.resetLlmState();
+  const hits = [];
+  let freeDown = false;
+  L.setLlmTransport(async (p, body, path) => {
+    if (path === '/models') return { data: [{ id: 'models/gemini-3.5-flash' }] };
+    hits.push(p.id);
+    if (p.id === 'gemini' && freeDown) throw Object.assign(new Error('gemini 503'), { httpStatus: 503 });
+    return { choices: [{ message: { content: `من ${p.id}` } }], usage: { prompt_tokens: 100, completion_tokens: 50 } };
+  });
+  try {
+    let r = await L.chat({ employee: 'sarah', messages: [{ role: 'user', content: 'x' }], fast: true });
+    assert.equal(r.provider, 'gemini'); assert.ok(!hits.includes('anthropic'), 'paid not touched while free works');
+    freeDown = true; L.resetLlmState(); hits.length = 0;
+    r = await L.chat({ employee: 'sarah', messages: [{ role: 'user', content: 'x' }], fast: true });
+    assert.equal(r.provider, 'anthropic', 'paid answers when free fails');
+    process.env.PAID_DAILY_TOKEN_CAP = '100'; L.resetLlmState();
+    await assert.rejects(L.chat({ employee: 'sarah', messages: [{ role: 'user', content: 'x' }], fast: true }), /all_providers_failed/, 'capped');
+  } finally { L.setLlmTransport(null); delete process.env.ANTHROPIC_API_KEY; delete process.env.PAID_DAILY_TOKEN_CAP; delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);
