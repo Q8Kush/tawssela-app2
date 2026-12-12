@@ -6,7 +6,7 @@
 import { q } from '../db.js';
 import { trainingBank } from '../ai/trainingbank.js';
 import { llmEnabled } from '../ai/llm.js';
-import { smartIntent, instant, aiAnswer, resolveByEmployee, norm } from './wasupport.js';
+import { smartIntent, instant, aiAnswer, resolveByEmployee, isQuestionNotComplaint, norm } from './wasupport.js';
 import { employeeReply, DEPTS } from './appchat.js';
 
 // [bank question, how a real person asks it]
@@ -187,8 +187,9 @@ async function ask(x) {
     const a = await aiAnswer('exam', cust, x.text);
     if (a?.reply) return { action: 'answer', text: a.reply, layer: `ai:${a.provider || ''}` };
     if (!a) return { action: 'none', text: '', layer: 'ai_failed', why: 'سارة ما ردت (انتهى الوقت أو رد غير مفهوم)' };
-    const dept = a.route === 'complaint' ? 'complaint' : a.route === 'human' ? 'other' : a.route;
-    if (a.route === 'complaint' && cust) return { action: 'complaint', text: '', layer: 'ai-route' };
+    const question = a.route === 'complaint' && isQuestionNotComplaint(x.text);
+    const dept = question ? (/شكو/.test(norm(x.text)) ? 'complaint' : 'other') : a.route === 'complaint' ? 'complaint' : a.route === 'human' ? 'other' : a.route;
+    if (a.route === 'complaint' && cust && !question) return { action: 'complaint', text: '', layer: 'ai-route' };
     const diag = {};
     const r = await resolveByEmployee('exam', ['order', 'complaint', 'join', 'ads', 'account', 'other'].includes(dept) ? dept : 'other', x.text, cust, cust ? [cust] : [], { dry: true, diag });
     if (!r) return { action: 'none', text: '', layer: 'ai-route', why: diag.why || 'الموظف ما رد' };

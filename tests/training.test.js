@@ -91,6 +91,14 @@ test('a reply arrives even when the model wraps, cuts or skips the JSON', () => 
   assert.equal(L.parseJsonReply(''), null);
 });
 
+test('«what do I do if…» and «my complaint got no answer» are questions, not new complaints', async () => {
+  const W = await import('../server/lib/wasupport.js');
+  assert.equal(W.isQuestionNotComplaint('لو المحل طنش وما رجع قروشي اعمل شنو؟'), true);
+  assert.equal(W.isQuestionNotComplaint('قدمت شكوى امبارح ما في زول رد'), true);
+  assert.equal(W.isQuestionNotComplaint('الطلب وصل ناقص صنف'), false);
+  assert.equal(W.isQuestionNotComplaint('الاكل جا بارد وبعد ساعة'), false);
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);

@@ -72,6 +72,8 @@ const activeCities = () => q.all('SELECT * FROM cities WHERE active = 1 ORDER BY
 const soonCities = () => q.all('SELECT name_ar FROM cities WHERE active = 0 ORDER BY sort, id LIMIT 8').map((c) => c.name_ar);
 // Questions the canned answers get wrong (they catch a keyword but miss the point): the AI employee answers them.
 const AI_FIRST = /(بقشيش|اكراميه|إكرامية|تيب|وصفه|روشته|دوا|دواء|مغترب|السعوديه|جده|الامارات|دبي|قطر|الخليج|عمان|مكافا|نقاط|وصل لي|وصّل لي|اوراق|مستند|تامين|تأمين|بالدولار|بالريال|عملتي|احجز|بكره|مجدول|روبوت|برنامج|مخفيه)/;
+/** A question about how things work, or about a complaint already made — never a new complaint by itself. */
+export const isQuestionNotComplaint = (text) => /(^|\s)(لو|اذا|إذا|افرض) |اعمل شنو|بعمل شنو|اسوي شنو|نعمل شنو|الحل شنو|قدمت شكو|شكوتي|شكواي|الشكوى (حقتي|بتاعتي)|ما في زول رد|ما حد رد|بتعملو شنو|بتعملوا شنو|كيف بتحلو/.test(norm(text));
 /** Layer 1: the instant answer that fits this message, or null to let the AI employee answer. */
 export function smartIntent(body) {
   const t = norm(body);
@@ -200,7 +202,8 @@ const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء
 - ما تطلبي من العميل كلمة مرور أو رمز تحقق أبداً.
 ${STYLE}
 أعيدي JSON فقط بالشكل: {"reply":"...","route":"none|complaint|order|join|ads|account|human"}
-route=complaint لو العميل بيشتكي، human لو محتاج موظف أو ما متأكدة، none لو جاوبتي من الحقائق.
+route=complaint بس لو العميل بيوصف مشكلة حصلت ليه هسي في طلب (ناقص، متأخر، غلط، ما وصل). سؤال «لو حصل كذا أعمل شنو؟» أو سؤال عن شكوى قدّمها قبل كده = جاوبي من الحقائق (policies, approvedAnswers) ومش شكوى.
+human لو محتاج موظف أو ما متأكدة، none لو جاوبتي من الحقائق.
 الحقائق:
 ${JSON.stringify(facts)}`;
 
@@ -429,6 +432,7 @@ export function handleSupportMessage(from, text) {
     const name = firstName((cust || accounts[0])?.name);
     return aiAnswer(from, cust, body).then((a) => {
       if (a?.reply) return done(`${a.reply}\n${SIGN.sarah}`, `ai:${a.provider}`);
+      if (a && a.route === 'complaint' && isQuestionNotComplaint(body)) return done(handoff(from, /شكو/.test(norm(body)) ? 'complaint' : 'other', body, cust, accounts), 'ai-route:question');
       if (a && a.route === 'complaint' && cust) return done(createComplaint(from, cust, body), 'ai-route:complaint');
       if (a && ['human', 'complaint'].includes(a.route)) return done(handoff(from, a.route === 'complaint' ? 'complaint' : 'other', body, cust, accounts), `ai-route:${a.route}`);
       if (a && a.route !== 'none') { const r = instant(a.route, from, cust, accounts, body); if (r) return done(r, `ai-route:${a.route}`); }
