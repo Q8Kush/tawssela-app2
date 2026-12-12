@@ -136,6 +136,23 @@ test('OpenRouter is added only with a free model (never billed)', () => {
   } finally { delete process.env.OPENROUTER_API_KEY; delete process.env.OPENROUTER_MODEL; }
 });
 
+test('when the free AI quota runs out, the exam pauses instead of failing employees, and will not start', async () => {
+  process.env.GEMINI_API_KEY = 'free'; L.resetLlmState();
+  L.setLlmTransport(async (_p, _b, path) => {
+    if (path === '/models') return { data: [{ id: 'models/gemini-3.5-flash' }] };
+    throw Object.assign(new Error('gemini 429: You exceeded your current quota'), { httpStatus: 429 });
+  });
+  try {
+    const id = X.startExam({ id: 1 }, { limit: 30, paceMs: 0 });
+    let rep;
+    for (let i = 0; i < 300; i++) { rep = X.examReport(id); if (rep.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
+    assert.equal(rep.status, 'interrupted');
+    assert.ok(rep.note, 'says why it paused');
+    assert.equal(rep.results.filter((r) => r.pass === false && /429|quota/.test(r.reasons.join())).length, 0, 'quota failures not counted against employees');
+    assert.throws(() => X.startExam({ id: 1 }, { limit: 5 }), /no_capacity/);
+  } finally { L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);

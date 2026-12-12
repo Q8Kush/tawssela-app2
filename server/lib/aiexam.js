@@ -5,7 +5,7 @@
 // and professional standards (no phone numbers or links, no money promises, Arabic, short, no «I don't know»).
 import { q } from '../db.js';
 import { trainingBank, confidentAnswer } from '../ai/trainingbank.js';
-import { llmEnabled } from '../ai/llm.js';
+import { llmEnabled, spareCapacity } from '../ai/llm.js';
 import { smartIntent, instant, aiAnswer, resolveByEmployee, isQuestionNotComplaint, norm } from './wasupport.js';
 import { employeeReply, DEPTS } from './appchat.js';
 
@@ -215,12 +215,23 @@ export const examRunning = () => running;
 /** Runs left «running» by a server restart (a new release) can be continued. */
 export function markInterrupted() { q.run("UPDATE ai_exam_runs SET status = 'interrupted' WHERE status = 'running'"); }
 
+const QUOTA = /all_providers_failed|429|quota|cooling|انتهى الوقت|ما ردت|غير مفهوم|الذكاء الاصطناعي غير متاح/;
 async function runQuestions(id, qs, results, paceMs) {
   running = id;
   try {
+    let quotaHits = 0;
     for (const x of qs) {
+      // the exam never eats the free capacity real customers need: it pauses and can be continued later
+      const cap = spareCapacity();
+      if (!cap.ok || quotaHits >= 3) {
+        q.run("UPDATE ai_exam_runs SET status = 'interrupted', finished_at = datetime('now'), note = ? WHERE id = ?", cap.why || 'الحد المجاني للذكاء الاصطناعي خلص مؤقتاً', id);
+        return;
+      }
       let got;
       try { got = await ask(x); } catch (err) { got = { action: 'none', text: '', layer: `error:${err.message}` }; }
+      // no answer because the free AI is out of quota: not the employee's mistake — not counted, asked again on «continue»
+      if (got.action === 'none' && QUOTA.test(String(got.why || got.layer))) { quotaHits++; continue; }
+      quotaHits = 0;
       const g = got.layer === 'no_ai' ? { pass: null, reasons: ['الذكاء الاصطناعي غير متاح'] } : grade(x.base, got);
       if (got.why && !g.pass) g.reasons.push(`السبب: ${String(got.why).slice(0, 240)}`);
       results.push({ n: x.n, q: x.text, emp: x.base.emp, aud: x.base.aud, expect: x.base.expect, action: got.action, layer: got.layer, reply: String(got.text || '').slice(0, 900), approved: x.base.ans, ...g });
@@ -235,6 +246,8 @@ async function runQuestions(id, qs, results, paceMs) {
 /** Start an exam in the background. Returns the run id at once; results fill in as answers arrive. */
 export function startExam(by, { limit = null, paceMs = Number(process.env.AI_EXAM_PACE_MS || 4500) } = {}) {
   if (running) return running;
+  const cap = spareCapacity();
+  if (!cap.ok) throw Object.assign(new Error('no_capacity'), { ar: `ما ممكن نبدأ الامتحان الآن: ${cap.why}. جرّب بعد ساعة أو بكرة.` });
   let qs = examQuestions();
   if (limit) qs = qs.sort(() => Math.random() - 0.5).slice(0, limit);
   else qs = qs.sort(() => Math.random() - 0.5); // mixed employees from the first answers on
@@ -245,6 +258,8 @@ export function startExam(by, { limit = null, paceMs = Number(process.env.AI_EXA
 /** Continue an interrupted exam from the question it stopped at. */
 export function resumeExam(id, { paceMs = Number(process.env.AI_EXAM_PACE_MS || 4500) } = {}) {
   if (running) return running;
+  const cap = spareCapacity();
+  if (!cap.ok) throw Object.assign(new Error('no_capacity'), { ar: `ما ممكن نكمّل الامتحان الآن: ${cap.why}. جرّب بعد ساعة أو بكرة.` });
   const r = q.get('SELECT * FROM ai_exam_runs WHERE id = ?', id);
   if (!r || r.status === 'done') return null;
   const results = JSON.parse(r.results || '[]');
@@ -264,5 +279,5 @@ export function examReport(id = null) {
   const results = JSON.parse(r.results || '[]');
   const by = {};
   for (const x of results) { const b = (by[x.emp] ||= { emp: x.emp, total: 0, passed: 0 }); b.total++; if (x.pass) b.passed++; }
-  return { id: r.id, status: r.status, total: r.total, done: r.done, passed: r.passed, createdAt: r.created_at, finishedAt: r.finished_at, byEmployee: Object.values(by), results };
+  return { id: r.id, status: r.status, note: r.note || null, total: r.total, done: r.done, passed: r.passed, createdAt: r.created_at, finishedAt: r.finished_at, byEmployee: Object.values(by), results };
 }

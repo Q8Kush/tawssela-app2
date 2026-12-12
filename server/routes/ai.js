@@ -75,13 +75,15 @@ export function registerAi(r) {
   r.post('/api/ai/exam', owner, asHttp(({ user, body }) => {
     const b = parse({ limit: v.int({ min: 5, max: 500, optional: true }) }, body || {});
     if (!llmEnabled()) throw bad('الذكاء الاصطناعي غير مفعّل — شغّله من «صحة النظام والطوارئ» قبل الامتحان');
-    const id = startExam(user, { limit: b.limit || null });
+    let id;
+    try { id = startExam(user, { limit: b.limit || null }); } catch (e) { if (e.ar) throw bad(e.ar); throw e; }
     audit(user, 'ai.exam_started', 'ai', id, { limit: b.limit || null });
     return { id };
   }));
   r.post('/api/ai/exam/:id/resume', owner, asHttp(({ user, params }) => {
     if (!llmEnabled()) throw bad('الذكاء الاصطناعي غير مفعّل');
-    const id = resumeExam(Number(params.id));
+    let id;
+    try { id = resumeExam(Number(params.id)); } catch (e) { if (e.ar) throw bad(e.ar); throw e; }
     if (!id) throw bad('الامتحان ده انتهى أو غير موجود');
     audit(user, 'ai.exam_resumed', 'ai', id, {});
     return { id };

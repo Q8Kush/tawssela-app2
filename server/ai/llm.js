@@ -196,7 +196,10 @@ async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens,
       lastErr = e;
       // rate-limited / overloaded / timed out: skip this model for a while instead of waiting on it again
       const rate = e.httpStatus === 429;
-      modelCool.set(`${p.id}:${model}`, Date.now() + (rate ? 90_000 : e.name === 'TimeoutError' || e.httpStatus >= 500 ? 30_000 : 10_000));
+      // the free daily quota is used up (not a per-minute burst): stop knocking for an hour
+      const quota = rate && /quota|per day|daily|RPD|TPD/i.test(String(e.message));
+      if (quota) s.coolUntil = Math.max(s.coolUntil || 0, Date.now() + 60 * 60_000);
+      modelCool.set(`${p.id}:${model}`, Date.now() + (quota ? 60 * 60_000 : rate ? 90_000 : e.name === 'TimeoutError' || e.httpStatus >= 500 ? 30_000 : 10_000));
       if (e.httpStatus === 404) { s.models = null; s.fast = null; }
       if (e.httpStatus && ![429, 500, 502, 503, 404].includes(e.httpStatus)) break;
     }
@@ -272,4 +275,15 @@ export function parseJsonReply(raw) {
   if (m) { try { return { reply: JSON.parse(`"${m[1]}"`) }; } catch { return { reply: m[1] }; } }
   if (a < 0 && /[\u0600-\u06FF]/.test(t)) return { reply: t }; // answered in plain text
   return null;
+}
+
+/** Is there room for low-priority work (the employees' exam) without taking free capacity from real customers? */
+export function spareCapacity() {
+  const u = usage();
+  const live = providers().filter((p) => !p.paid && st(p.id).coolUntil <= Date.now());
+  if (!live.length) return { ok: false, why: 'مزوّدي الذكاء الاصطناعي المجانيين في فترة راحة (خلص الحد المسموح مؤقتاً)' };
+  if (u.today.tokens > u.today.cap * 0.5) return { ok: false, why: `استهلاك اليوم وصل ${Math.round((u.today.tokens / u.today.cap) * 100)}% من الحد — باقي الحد محجوز للعملاء الحقيقيين` };
+  const recent = q.get("SELECT COUNT(*) AS n, SUM(ok = 0) AS bad FROM (SELECT ok FROM ai_usage ORDER BY id DESC LIMIT 20)");
+  if (recent.n >= 10 && recent.bad / recent.n > 0.5) return { ok: false, why: 'أغلب طلبات الذكاء الاصطناعي الأخيرة فشلت (الحد المجاني خلص مؤقتاً)' };
+  return { ok: true };
 }
