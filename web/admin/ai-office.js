@@ -6,7 +6,7 @@ import { canListen, canSpeak, listen, speak, stopSpeaking, autoSpeak, arabicVoic
 const TABS = [
   ['overview', '📊', 'نظرة تنفيذية'], ['chat', '💬', 'أحمد والمحادثات'], ['meetings', '🤝', 'الاجتماعات'], ['employees', '🏢', 'المكتب والموظفون'], ['tasks', '🗂️', 'المهام'],
   ['approvals', '✅', 'الموافقات'], ['reports', '📋', 'التقارير'], ['performance', '📈', 'الأداء'], ['comms', '🔁', 'التواصل الداخلي'],
-  ['audit', '📜', 'سجل التدقيق'], ['automation', '⚙️', 'قواعد الأتمتة'], ['knowledge', '📚', 'قاعدة المعرفة'], ['system', '🛡️', 'صحة النظام والطوارئ'],
+  ['audit', '📜', 'سجل التدقيق'], ['automation', '⚙️', 'قواعد الأتمتة'], ['knowledge', '📚', 'قاعدة المعرفة'], ['training', '🎓', 'التدريب والامتحان'], ['system', '🛡️', 'صحة النظام والطوارئ'],
 ];
 const STATE_CLS = { active: 'green', working: 'orange', waiting: 'amber', under_review: 'blue', suspended: 'red', error: 'red', offline: '' };
 const TASK_CLS = { completed: 'green', failed: 'red', escalated: 'red', cancelled: '', waiting_approval: 'amber', waiting_info: 'amber', in_progress: 'orange', assigned: 'blue', pending: 'blue', under_review: 'blue' };
@@ -68,7 +68,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
       mount(c, html`${tabsBar(tab)}${o.controls.readOnly ? html`<div class="alert warn small" style="margin:.8rem 0">👁️ وضع المراقبة فقط مفعّل: الموظفون يقرؤون ويرفعون تقارير، ولا ينفّذون أي إجراء أو اقتراح. غيّره من «صحة النظام والطوارئ».</div>` : ''}<div id="aibody" style="margin-top:1rem"></div>`);
       void body;
       const el = $('#aibody');
-      const pages = { overview, chat, meetings, employees, tasks, approvals, reports, performance, comms, audit, automation, knowledge, system };
+      const pages = { overview, chat, meetings, employees, tasks, approvals, reports, performance, comms, audit, automation, knowledge, training, system };
       await (pages[tab] || overview)(el, o, params);
     } catch (e) { errorToast(e); }
   }
@@ -443,6 +443,45 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
     el.querySelectorAll('[data-c]').forEach((i) => i.addEventListener('change', async () => {
       try { await api.put('/api/ai/controls', { [i.dataset.c]: i.checked }); toast('تم الحفظ', 'success'); router.run(); } catch (e) { errorToast(e); i.checked = !i.checked; }
     }));
+  }
+
+  // ---------------- Training & exam ----------------
+  async function training(el, o) {
+    const d = await api.get('/api/ai/training');
+    const AUD = { customer: 'عميل', abroad: 'مغترب', merchant: 'متجر', courier: 'مندوب', prospect: 'شريك جديد' };
+    const EXP = { answer: ['green', 'يجاوب'], escalate: ['amber', 'يرفع للإدارة'], complaint: ['red', 'يسجّل شكوى'] };
+    let filter = '';
+    const draw = (rep) => {
+      const pct = rep && rep.done ? Math.round((rep.passed / rep.done) * 100) : 0;
+      const bank = d.bank.filter((e) => !filter || e.emp === filter);
+      mount(el, html`${RULES_NOTE}
+        <div class="card"><div class="row between wrap"><div><h3>🎓 تدريب الموظفين الإلكترونيين</h3>
+          <p class="small muted" style="margin-top:.3rem">بنك فيه <b class="num">${d.bank.length}</b> سؤال حقيقي بإجاباته المعتمدة (أرقامها من إعداداتك الحالية). مع كل رسالة، الموظف بيشوف أقرب 3 إجابات معتمدة ويرد بأسلوبه. والامتحان بيسأل الموظفين الحقيقيين <b class="num">${d.examSize}</b> سؤال بصيغ مختلفة (لهجة وأخطاء كتابة) — بدون إرسال أي رسالة لأي زول — ويصحّح كل رد.</p></div>
+          <div class="row wrap" style="gap:.4rem">${rep && rep.status === 'running' ? html`<span class="badge amber">⏳ الامتحان شغال ${rep.done}/${rep.total}</span>` : html`<button class="btn btn-primary btn-sm" data-exam="0">🎓 امتحان كامل</button><button class="btn btn-outline btn-sm" data-exam="20">⚡ امتحان سريع (20 سؤال)</button>`}</div></div>
+          <p class="tiny muted" style="margin-top:.4rem">الامتحان بيستخدم مزوّد الذكاء الاصطناعي المجاني نفسه (سؤال كل حوالي 5 ثواني، الامتحان الكامل حوالي 10 دقائق) وبيحسب من حد الاستهلاك اليومي.</p></div>
+        ${rep ? html`<div class="card" style="margin-top:1rem"><div class="row between wrap"><h3>آخر امتحان — ${rep.status === 'running' ? 'جاري' : 'انتهى'}</h3><span class="small muted">${rep.createdAt}</span></div>
+          <div class="grid grid-4 stack-sm adstats" style="margin-top:.6rem"><div><span>النتيجة</span><b class="num ${pct >= 85 ? 'green' : pct >= 70 ? 'amber' : 'red'}">${pct}%</b></div><div><span>نجح</span><b class="num">${rep.passed}</b></div><div><span>رسب</span><b class="num">${rep.results.filter((r) => r.pass === false).length}</b></div><div><span>تم</span><b class="num">${rep.done}/${rep.total}</b></div></div>
+          <div class="row wrap" style="gap:.4rem;margin-top:.6rem">${rep.byEmployee.map((b) => html`<span class="badge">${emps[b.emp]?.avatar || ''} ${emps[b.emp]?.name || b.emp}: <b class="num">${b.passed}/${b.total}</b></span>`)}</div>
+          ${rep.results.filter((r) => r.pass === false).length ? html`<h4 style="margin-top:1rem">الردود اللي محتاجة تحسين</h4>${rep.results.filter((r) => r.pass === false).map((r) => html`<details class="card flat" style="margin-top:.5rem"><summary><b>${r.q}</b> <span class="tiny muted">${emps[r.emp]?.name || r.emp}</span> <span class="tiny red">— ${r.reasons.join(' · ')}</span></summary>
+            <div class="small" style="margin-top:.4rem"><b>رد الموظف:</b> ${r.reply || '—'}</div><div class="small green" style="margin-top:.3rem"><b>الإجابة المعتمدة:</b> ${r.approved}</div></details>`)}` : ''}
+          ${rep.results.filter((r) => r.pass).length ? html`<details style="margin-top:.8rem"><summary class="small">عرض الردود الناجحة (${rep.results.filter((r) => r.pass).length})</summary>${rep.results.filter((r) => r.pass).map((r) => html`<div class="card flat" style="margin-top:.4rem"><b class="small">${r.q}</b><div class="small muted" style="margin-top:.2rem">${r.reply || '(سجّل شكوى)'}</div></div>`)}</details>` : ''}</div>` : ''}
+        <div class="card" style="margin-top:1rem"><div class="row between wrap"><h3>📚 بنك الأسئلة والإجابات المعتمدة</h3>
+          <select class="input" style="width:auto" id="tf"><option value="">كل الموظفين</option>${[...new Set(d.bank.map((e) => e.emp))].map((k) => html`<option value="${k}" ${filter === k ? 'selected' : ''}>${emps[k]?.name || k} (${d.bank.filter((e) => e.emp === k).length})</option>`)}</select></div>
+          ${bank.map((e) => html`<details class="card flat" style="margin-top:.4rem"><summary><b class="small">${e.q}</b> <span class="tiny muted">${emps[e.emp]?.name || e.emp} · ${AUD[e.aud]}</span> ${badge(EXP[e.expect][0], EXP[e.expect][1])}</summary><p class="small" style="margin-top:.4rem">${e.ans}</p></details>`)}</div>`);
+      el.querySelectorAll('[data-exam]').forEach((b) => b.addEventListener('click', async () => {
+        try { const r = await api.post('/api/ai/exam', Number(b.dataset.exam) ? { limit: Number(b.dataset.exam) } : {}); toast('بدأ الامتحان — النتائج بتظهر هنا أول بأول', 'success'); poll(r.id); } catch (e) { errorToast(e); }
+      }));
+      el.querySelector('#tf')?.addEventListener('change', (e) => { filter = e.target.value; draw(rep); });
+    };
+    let timer = null;
+    const poll = (id) => {
+      clearInterval(timer);
+      const go = async () => { if (!document.body.contains(el)) return clearInterval(timer); const rep = await api.get(`/api/ai/exam/${id}`).catch(() => null); if (rep) { draw(rep); if (rep.status !== 'running') clearInterval(timer); } };
+      go(); timer = setInterval(go, 5000);
+    };
+    draw(d.last);
+    if (d.last?.status === 'running') poll(d.last.id);
+    void o;
   }
 
   void drawer;

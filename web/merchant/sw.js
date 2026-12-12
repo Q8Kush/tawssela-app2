@@ -1,6 +1,6 @@
 // Service worker: static files come straight from this version's cache (instant), pages try the network first.
 // A new release ships a new CACHE name: the new worker precaches everything, then old caches are removed.
-const CACHE = 'tawseela-merchant-v61';
+const CACHE = 'tawseela-merchant-v62';
 const PRECACHE = ['/merchant/', '/shared/styles.css', '/shared/portal.css', '/merchant/app.js', '/shared/otp.js', '/shared/ui.js', '/shared/api.js', '/shared/verified.js', '/shared/prefs.js', '/shared/visit.js', '/shared/map.js', '/shared/chat.js', '/shared/account.js', '/shared/i18n.js', '/shared/voice.js', '/shared/theme-boot.js', '/icons/merchant/icon-192.png', '/icons/merchant/favicon.svg'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {})); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-merchant') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

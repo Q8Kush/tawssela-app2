@@ -1,6 +1,8 @@
 // AI Office API — owner (General Manager) only. Sensitive changes (permissions, controls, approvals, AI provider)
 // require a fresh re-authentication. Every list here is read from recorded activity; nothing is simulated.
 import { deskStats } from '../lib/wasupport.js';
+import { startExam, examReport, examRunning, examQuestions } from '../lib/aiexam.js';
+import { trainingBank } from '../ai/trainingbank.js';
 import { q, arNorm } from '../db.js';
 import { HttpError, notFound, bad } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
@@ -63,6 +65,24 @@ const taskRow = (t) => ({ ...t, refs: J(t.refs, {}), result: J(t.result), status
 
 export function registerAi(r) {
   ensureEmployees();
+
+  // ---------- training & exam («التدريب والامتحان») ----------
+  r.get('/api/ai/training', owner, () => {
+    const bank = trainingBank();
+    return { bank: bank.map((e) => ({ id: e.id, emp: e.emp, empName: EMPLOYEES[e.emp]?.name, aud: e.aud, expect: e.expect, q: e.q, ans: e.ans })), examSize: examQuestions().length, running: examRunning(), last: examReport() };
+  });
+  r.post('/api/ai/exam', owner, asHttp(({ user, body }) => {
+    const b = parse({ limit: v.int({ min: 5, max: 500, optional: true }) }, body || {});
+    if (!llmEnabled()) throw bad('الذكاء الاصطناعي غير مفعّل — شغّله من «صحة النظام والطوارئ» قبل الامتحان');
+    const id = startExam(user, { limit: b.limit || null });
+    audit(user, 'ai.exam_started', 'ai', id, { limit: b.limit || null });
+    return { id };
+  }));
+  r.get('/api/ai/exam/:id', owner, ({ params }) => {
+    const rep = examReport(Number(params.id));
+    if (!rep) throw notFound('الامتحان غير موجود');
+    return rep;
+  });
 
   r.get('/api/ai/overview', owner, () => {
     const counts = q.get(`SELECT SUM(status IN ('assigned','in_progress','pending')) AS queued, SUM(status = 'waiting_info') AS waiting, SUM(status = 'waiting_approval') AS waiting_approval,

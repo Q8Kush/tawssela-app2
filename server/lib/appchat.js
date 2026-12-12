@@ -13,6 +13,7 @@ import { detectIntent, instant, storeIn, factsFor, safeAiReply, STATUS_AR, norm 
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { publicHandbook } from '../ai/knowledge.js';
+import { relevantAnswers, STYLE } from '../ai/trainingbank.js';
 import { HttpError } from './http.js';
 import { openCase, handleChoice, partyText, kindOf } from './disputes.js';
 
@@ -114,7 +115,7 @@ function orderFacts(id, userId, field = 'customer_id') {
     timeline: q.all('SELECT to_status, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: STATUS_AR[e.to_status] || e.to_status, note: e.note, at: e.created_at })) };
 }
 function factsFor2(t, user, text) {
-  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] }, policies: publicHandbook() };
+  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] }, policies: publicHandbook(), approvedAnswers: relevantAnswers(text, { aud: t.role }) };
   const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
   if (t.role === 'customer') {
     const f = { ...base, ...factsFor(`app:${user.id}`, user, text) };
@@ -206,7 +207,7 @@ const ROLE_PROMPT = {
 const MONEY = /(تعويض|استرد|استرجاع|ترجيع|فلوسك|مبلغك|خصم|رصيدك|نرجع ليك|نحول ليك)/;
 const COMMIT = /(حيتم|حنرجع|بنرجع|حنعوض|بنعوض|حتستلم|حنحول|بنحول|مضمون|اكيد|أكيد|سنقوم|سيتم|حترجع)/;
 
-async function employeeReply(t, user, emp, text) {
+export async function employeeReply(t, user, emp, text) {
   if (!llmEnabled()) return null;
   const facts = safeCols(() => factsFor2(t, user, text)) || {};
   const others = DEPTS[t.role].filter((d) => d.emp !== emp || d.key !== t.dept).map((d) => `${d.key}=${d.label.replace(/^\S+\s/, '')}`).join('، ');
@@ -219,6 +220,7 @@ async function employeeReply(t, user, emp, text) {
 - لو السؤال من اختصاص قسم تاني (${others}) حطّ transfer باسم القسم.
 - لو المشكلة اتحلّت والشخص راضي: resolved=true.
 - ممنوع روابط أو أرقام هواتف، وممنوع تطلب كلمة مرور أو رمز تحقق.
+${STYLE}
 - المحادثة دي بتدعم الصوت: ردودك بتتقرأ بصوت لما الشخص يشغّل «🔊 الردود بالصوت» أو يضغط 🔊 جنب أي رد، وفي زر «🎙️ محادثة صوتية» يتكلم فيه وإنت ترد بالصوت، وزر 🎤 يتكلم بدل الكتابة. ممنوع أبداً تقول إن المحادثة نصية بس أو إنه ما في صوت. لو طلب رد بالصوت: قول ليه إن ردودك حتتقرأ بالصوت من هسي، وكمّل خدمته عادي بجمل قصيرة وواضحة للسماع.
 أعد JSON فقط: {"reply":"...","escalate":false,"reason":"","transfer":"","resolved":false}
 الحقائق:

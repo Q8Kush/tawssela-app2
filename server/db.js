@@ -535,6 +535,13 @@ CREATE TABLE IF NOT EXISTS bank_reconciliations (
   created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- The AI employees' exam runs (lib/aiexam.js).
+CREATE TABLE IF NOT EXISTS ai_exam_runs (
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'running', total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0,
+  results TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
+);
+
 -- Corrections that change what someone owes: staff ask, the owner decides.
 CREATE TABLE IF NOT EXISTS adjustment_requests (
   id INTEGER PRIMARY KEY,

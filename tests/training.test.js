@@ -1,0 +1,109 @@
+// Training the AI employees: the bank of approved answers, finding the right one for a real wording, the
+// professional-reply grader, and the exam that puts every question to the real employees without sending anything.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tawseela-train-'));
+process.env.DATA_DIR = dir;
+process.env.JWT_SECRET = 'test-secret';
+process.env.AUTH_RATE_LIMIT = '10000';
+process.env.PUSH_DISABLED = 'true';
+process.env.AI_TEST_TRANSPORT = '1';
+process.env.AI_EXAM_PACE_MS = '0';
+const H = await import('./_helpers.js');
+const { openDb, q } = await import('../server/db.js');
+const { seed } = await import('../server/seed.js');
+const { createServer } = await import('../server/app.js');
+const L = await import('../server/ai/llm.js');
+const T = await import('../server/ai/trainingbank.js');
+const X = await import('../server/lib/aiexam.js');
+
+let server, base, owner;
+async function api(method, url, { token, body } = {}) {
+  const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+
+before(async () => {
+  openDb(path.join(dir, 'test.db'));
+  seed({ demo: true });
+  server = createServer({ quiet: true });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  await H.installSinks();
+  owner = (await H.provisionOwner(api)).token;
+});
+after(() => { server.close(); L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+test('the bank: 100+ questions for every customer-facing employee, each approved answer passes its own grading', () => {
+  const bank = T.trainingBank();
+  assert.ok(bank.length >= 100, `bank has ${bank.length}`);
+  for (const emp of ['sarah', 'omar', 'maryam', 'noura', 'khalid', 'lian']) assert.ok(bank.some((e) => e.emp === emp), emp);
+  for (const e of bank.filter((x) => x.expect === 'answer')) {
+    const g = X.grade(e, { action: 'answer', text: e.ans });
+    assert.ok(g.pass, `${e.q}: ${g.reasons.join(', ')}`);
+  }
+  assert.ok(X.examQuestions().length >= 100, 'exam has 100+ real wordings');
+  assert.ok(X.examQuestions().every((x) => x.text !== x.base.q), 'the exam never uses the bank wording');
+});
+
+test('the closest approved answers are found for real wordings (dialect, typos)', () => {
+  let hit = 0;
+  const qs = X.examQuestions();
+  for (const x of qs) {
+    const aud = x.base.aud === 'abroad' ? 'customer' : x.base.aud === 'prospect' ? null : x.base.aud;
+    if (T.relevantAnswers(x.text, { aud }).some((a) => a.question === x.base.q)) hit++;
+  }
+  assert.ok(hit / qs.length >= 0.9, `top-3 hit rate ${hit}/${qs.length}`);
+  const r = T.relevantAnswers('طلبت لامي كيف اعرف وصلها', { aud: 'customer' });
+  assert.ok(r.some((a) => a.approvedAnswer.includes('رمز')), 'delivery-proof answer offered');
+});
+
+test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
+  const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
+  assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);
+  assert.match(X.grade(e, { action: 'escalate', text: 'رفعت سؤالك للإدارة' }).reasons.join(), /رفعها للإدارة/);
+  assert.match(X.grade(e, { action: 'answer', text: 'أيوه عادي' }).reasons.join(), /ناقص/);
+  assert.match(X.grade(e, { action: 'answer', text: 'الكاش غير متاح، الدفع تحويل. اتصل على 0912345678' }).reasons.join(), /رقم هاتف/);
+  assert.match(X.grade(e, { action: 'answer', text: 'ما بعرف والله، الكاش غير متاح والتحويل' }).reasons.join(), /ما بعرف/);
+  const money = T.trainingBank().find((x) => x.q === 'عاوز تعويض عن التأخير');
+  assert.match(X.grade(money, { action: 'answer', text: 'حنعوضك بكوبون' }).reasons.join(), /للإدارة/);
+  assert.equal(X.grade(money, { action: 'escalate', text: 'آسفين، رفعت طلبك للإدارة' }).pass, true);
+});
+
+test('the exam asks the real employees (AI prompt + approved answers) and sends, records and opens nothing', async () => {
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  L.resetLlmState();
+  let sawApproved = 0;
+  // a model that follows the approved answers it is given
+  L.setLlmTransport(async (_p, body, p2) => {
+    if (p2 === '/models') return { data: [{ id: 'models/gemini-3.5-flash' }] };
+    const sys = body.messages[0].content;
+    // the facts may be cut to a size limit: read the approved answers list on its own
+    const k = sys.indexOf('"approvedAnswers":[');
+    let a = null;
+    if (k >= 0) { let d = 0, j = k + 18; for (; j < sys.length; j++) { if (sys[j] === '[') d++; else if (sys[j] === ']' && --d === 0) break; } a = JSON.parse(sys.slice(k + 18, j + 1))[0] || null; }
+    if (a) sawApproved++;
+    const esc = a && a.action !== 'جاوب';
+    const reply = a ? a.approvedAnswer : 'رفعت سؤالك للإدارة';
+    const json = sys.includes('"route"') ? { reply, route: esc ? (a.action.includes('شكوى') ? 'complaint' : 'human') : 'none' } : { reply: esc ? `${reply} رفعت الحالة للإدارة.` : reply, escalate: !!esc, reason: esc ? 'قرار إدارة' : '', transfer: '', resolved: false };
+    return { choices: [{ message: { content: JSON.stringify(json) } }], usage: { prompt_tokens: 10, completion_tokens: 10 } };
+  });
+  const before = { wa: q.get('SELECT COUNT(*) AS n FROM wa_messages').n, t: q.get('SELECT COUNT(*) AS n FROM support_tickets').n, c: q.get('SELECT COUNT(*) AS n FROM complaints').n, n: q.get('SELECT COUNT(*) AS n FROM notifications').n, tasks: q.get('SELECT COUNT(*) AS n FROM ai_tasks').n };
+  assert.equal((await api('POST', '/api/ai/exam', { body: {} })).status, 401);
+  const { id } = await ok(api('POST', '/api/ai/exam', { token: owner, body: { limit: 40 } }));
+  let rep;
+  for (let i = 0; i < 100; i++) { rep = await ok(api('GET', `/api/ai/exam/${id}`, { token: owner })); if (rep.status !== 'running') break; await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal(rep.status, 'done'); assert.equal(rep.done, 40);
+  assert.ok(sawApproved > 0, 'employees received approved answers');
+  assert.ok(rep.passed / rep.done >= 0.8, `a model that follows the training passes: ${rep.passed}/${rep.done} — ${JSON.stringify(rep.results.filter((r) => !r.pass).map((r) => [r.q, r.reasons]))}`);
+  assert.ok(rep.byEmployee.length >= 3);
+  const after = { wa: q.get('SELECT COUNT(*) AS n FROM wa_messages').n, t: q.get('SELECT COUNT(*) AS n FROM support_tickets').n, c: q.get('SELECT COUNT(*) AS n FROM complaints').n, n: q.get('SELECT COUNT(*) AS n FROM notifications').n, tasks: q.get('SELECT COUNT(*) AS n FROM ai_tasks').n };
+  assert.deepEqual(after, before, 'dry run: no messages, tickets, complaints, notifications or office records');
+  const t = await ok(api('GET', '/api/ai/training', { token: owner }));
+  assert.ok(t.bank.length >= 100); assert.equal(t.last.id, id);
+});

@@ -12,6 +12,7 @@
 //     alerts the owner (worker SLA check).
 // Replies stay inside the customer-opened 24-hour window, so they are free. Every message in/out is logged for
 // the staff transcript and for conversation context.
+import { relevantAnswers, STYLE } from '../ai/trainingbank.js';
 import { publicHandbook } from '../ai/knowledge.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
@@ -28,6 +29,7 @@ export const STATUS_AR = {
   PLACED: 'بانتظار قبول المتجر', ACCEPTED: 'المتجر قبل طلبك', PREPARING: 'قيد التجهيز', READY: 'جاهز وبانتظار المندوب', PICKED_UP: 'مع المندوب',
   ON_THE_WAY: 'في الطريق إليك 🛵', DELIVERED: 'تم التوصيل ✅', CANCELLED: 'ملغي', REJECTED: 'مرفوض من المتجر', DELIVERY_FAILED: 'تعذّر التوصيل',
 };
+export { DEPT_EMP };
 export const DEPT_AR = { order: 'استفسار عن طلب', complaint: 'شكوى', join: 'الانضمام كشريك', ads: 'الإعلانات والترويج', account: 'الحساب وكلمة المرور', other: 'استفسار عام' };
 const DEPT_EMP = { order: ['sarah', 'سارة (خدمة العملاء)'], complaint: ['omar', 'عمر (حل النزاعات)'], join: ['noura', 'نورة (انضمام المنشآت) وخالد (المناديب)'], ads: ['lian', 'ليان (التسويق)'], account: ['sarah', 'سارة (خدمة العملاء)'], other: ['sarah', 'سارة (خدمة العملاء)'] };
 const SIGN = { sarah: '— سارة، خدمة العملاء 🎧', omar: '— عمر، قسم حل النزاعات ⚖️', noura: '— نورة، انضمام الشركاء 🏪', lian: '— ليان، التسويق 📣', maryam: '— مريم، المالية 💰' };
@@ -112,6 +114,7 @@ export function detectIntent(raw) {
 
 // ---------------- tickets + office records ----------------
 function record(dept, summary, refs, assignee = 'sarah') {
+  if (refs?.phone === '…exam') return null; // the employees' exam leaves no office records
   try {
     const id = createTask({ title: `واتساب: ${DEPT_AR[dept] || dept}`, description: summary, assignee, requestedBy: 'system', kind: 'whatsapp_support', refs, source: 'whatsapp' });
     postMessage({ thread: `task:${id}`, taskId: id, sender: assignee, kind: 'text', body: summary });
@@ -163,6 +166,7 @@ export function factsFor(from, cust, text) {
     comingSoon: soonCities(),
     cityInQuestion: city?.name_ar || null, storesInThatCity: stores,
     policies: publicHandbook(), // how payment, waiting, cancellation, complaints, stores, couriers and accounts work (live numbers)
+    approvedAnswers: relevantAnswers(text, { aud: cust ? 'customer' : null }), // the management's approved answers to similar questions
     customer: cust ? { name: firstName(cust.name), lastOrders: q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id).map((o) => ({ code: o.code, store: o.store, status: STATUS_AR[o.status] || o.status })) } : null,
   };
 }
@@ -172,6 +176,7 @@ const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء
 - لو السؤال ما عنده إجابة في الحقائق، أو محتاج تدخل بشري (استرداد فلوس، مشكلة حساب، تعويض)، اختاري route المناسب وما تجاوبي من عندك.
 - ممنوع روابط غير رابط التطبيق في الحقائق، وممنوع أرقام هواتف.
 - ما تطلبي من العميل كلمة مرور أو رمز تحقق أبداً.
+${STYLE}
 أعيدي JSON فقط بالشكل: {"reply":"...","route":"none|complaint|order|join|ads|account|human"}
 route=complaint لو العميل بيشتكي، human لو محتاج موظف أو ما متأكدة، none لو جاوبتي من الحقائق.
 الحقائق:
@@ -188,7 +193,7 @@ export function safeAiReply(text, facts) {
   for (const m of t.matchAll(/TW\d{6}/g)) if (!facts.customer?.lastOrders?.some((o) => o.code === m[0])) return null;
   return t;
 }
-async function aiAnswer(from, cust, text) {
+export async function aiAnswer(from, cust, text) {
   if (!llmEnabled()) return null;
   const facts = factsFor(from, cust, text);
   const history = recentLog(from, 6).map((m) => ({ role: m.dir === 'in' ? 'user' : 'assistant', content: m.body.slice(0, 400) }));
@@ -232,7 +237,8 @@ function deptFacts(dept, accounts, extra) {
  * The responsible AI employee answers the case end-to-end from verified data. Returns { text, escalate, reason }
  * or null when no AI provider is available (then the case waits for staff). Money decisions are never promised.
  */
-async function resolveByEmployee(from, dept, body, cust, accounts, extra = {}) {
+export async function resolveByEmployee(from, dept, body, cust, accounts, extra = {}) {
+  const dry = !!extra.dry; // the employees' exam (lib/aiexam.js): same prompt and checks, nothing recorded or sent
   if (!llmEnabled()) return null;
   const emp = DEPT_EMP[dept]?.[0] || 'sarah';
   const facts = { ...factsFor(from, cust, body), ...deptFacts(dept, accounts.filter(Boolean), extra) };
@@ -244,6 +250,7 @@ async function resolveByEmployee(from, dept, body, cust, accounts, extra = {}) {
 - ممنوع الوعد باسترداد فلوس أو تعويض أو خصم أو إلغاء حساب — دي قرارات الإدارة. لو العميل طالب بيها أو الحالة تستاهلها: escalate=true، وفي ردك قول إنك رفعت الطلب للإدارة للموافقة وحيتم الرد عليه.
 - لو المعلومة المطلوبة ما موجودة في الحقائق: escalate=true وقول للعميل إنك حولت سؤاله للإدارة.
 - ممنوع روابط غير رابط التطبيق الموجود في الحقائق، وممنوع أرقام هواتف، وممنوع طلب كلمة مرور أو رمز تحقق.
+${STYLE}
 أعد JSON فقط: {"reply":"...","escalate":false,"reason":""}
 الحقائق:
 ${JSON.stringify(facts)}`;
@@ -260,6 +267,7 @@ ${JSON.stringify(facts)}`;
     const commit = /(حيتم|حنرجع|بنرجع|حنعوض|بنعوض|حتستلم|حنحول|بنحول|مضمون|اكيد|أكيد|سنقوم|سيتم|حترجع)/;
     if (!out.escalate && moneyWord.test(reply) && commit.test(reply)) return null;
     const text = `${reply}\n${SIGN[emp] || SIGN.sarah}`;
+    if (dry) return { text, escalate: !!out.escalate, reason: out.reason || '', emp, reply };
     record(dept, `${EMP_NAME[emp]} ردّ بنفسه على …${String(from).slice(-4)} عبر واتساب${out.escalate ? ` ورفع الحالة للإدارة (${String(out.reason || '').slice(0, 120)})` : ' وأغلق الحالة'}:\n${reply}`, { phone: `…${String(from).slice(-4)}`, ...(extra.code ? { complaint: extra.code } : {}) }, emp);
     if (extra.complaintId) q.run("UPDATE complaints SET status = CASE WHEN status = 'open' THEN 'investigating' ELSE status END, updated_at = datetime('now') WHERE id = ?", extra.complaintId);
     if (out.escalate) {
