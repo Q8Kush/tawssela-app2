@@ -4,7 +4,7 @@
 // Each reply is graded: right action (answer / complaint / manager), the facts a correct answer must contain,
 // and professional standards (no phone numbers or links, no money promises, Arabic, short, no «I don't know»).
 import { q } from '../db.js';
-import { trainingBank } from '../ai/trainingbank.js';
+import { trainingBank, confidentAnswer } from '../ai/trainingbank.js';
 import { llmEnabled } from '../ai/llm.js';
 import { smartIntent, instant, aiAnswer, resolveByEmployee, isQuestionNotComplaint, norm } from './wasupport.js';
 import { employeeReply, DEPTS } from './appchat.js';
@@ -186,7 +186,11 @@ async function ask(x) {
     if (!llmEnabled()) return { action: 'none', text: '', layer: 'no_ai' };
     const a = await aiAnswer('exam', cust, x.text);
     if (a?.reply) return { action: 'answer', text: a.reply, layer: `ai:${a.provider || ''}` };
-    if (!a) return { action: 'none', text: '', layer: 'ai_failed', why: 'سارة ما ردت (انتهى الوقت أو رد غير مفهوم)' };
+    if (!a) {
+      const sure = confidentAnswer(x.text, { aud: cust ? 'customer' : null }); // the same safety net a real message gets
+      if (sure) return { action: 'answer', text: sure, layer: 'bank' };
+      return { action: 'none', text: '', layer: 'ai_failed', why: 'سارة ما ردت (انتهى الوقت أو رد غير مفهوم)' };
+    }
     const question = a.route === 'complaint' && isQuestionNotComplaint(x.text);
     const dept = question ? (/شكو/.test(norm(x.text)) ? 'complaint' : 'other') : a.route === 'complaint' ? 'complaint' : a.route === 'human' ? 'other' : a.route;
     if (a.route === 'complaint' && cust && !question) return { action: 'complaint', text: '', layer: 'ai-route' };

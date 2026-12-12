@@ -99,6 +99,12 @@ test('«what do I do if…» and «my complaint got no answer» are questions, n
   assert.equal(W.isQuestionNotComplaint('الاكل جا بارد وبعد ساعة'), false);
 });
 
+test('when the AI is busy, a clearly matching approved answer is sent — never for money or complaints', () => {
+  assert.match(T.confidentAnswer('في اي رسوم مخفية غير التوصيل والاكل؟', { aud: 'customer' }) || '', /رسوم/);
+  assert.equal(T.confidentAnswer('عاوز تعويض عن التأخير', { aud: 'customer' }), null);
+  assert.equal(T.confidentAnswer('طلبت ٣ ساندوتشات جاني اتنين بس', { aud: 'customer' }), null);
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);

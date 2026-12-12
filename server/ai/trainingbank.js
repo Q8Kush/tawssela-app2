@@ -92,7 +92,7 @@ const B = (p, h, c) => [
   ['maryam', 'merchant', 'answer', 'خصمتو من التأمين بتاعي ليه؟', ['كشف|متأخر|يتسدد'], 'التأمين بيتسدد منه تلقائياً أي كشف يتأخر لحدي ما المتجر كان حيتوقف — عشان متجرك يفضل شغال. تفاصيل الخصم ظاهرة في بطاقة التأمين في «التسويات»، وكمّل التأمين عشان تستقبل طلبات.'],
   ['maryam', 'merchant', 'answer', 'عميل طالب استرداد، أرجع ليه كيف؟', ['حساب العميل|رقم العمليه|الإيصال|الايصال'], 'في «التسويات» بتظهر بطاقة «مبالغ لازم ترجعوها للعملاء» فيها حساب العميل والمهلة. حوّل المبلغ كامل واضغط «رجّعت المبلغ» واكتب رقم العملية وارفع الإيصال.'],
   ['maryam', 'merchant', 'escalate', 'عاوز تلغوا الغرامة', ['المدير|الاداره|الإدارة|رفعت'], 'الإعفاء من الغرامة قرار المدير العام، فرفعت طلبك ليه بالتفاصيل وحيتم الرد عليك.'],
-  ['maryam', 'merchant', 'answer', 'متين بترجعوا التأمين؟', ['انهاء|إنهاء|كامل'], 'التأمين محفوظ لمتجرك ويرجع ليك كامل عند إنهاء التعامل، بعد خصم أي كشف متأخر لو موجود.'],
+  ['maryam', 'merchant', 'answer', 'متين بترجعوا التأمين؟', ['تأمين|التأمين'], h.deposit],
   ['maryam', 'merchant', 'answer', 'رصيدي سالب يعني شنو؟', ['سالب|ليكم|لكم'], 'الرصيد السالب معناه إن ليكم مبلغ عند زول فود (مثلاً خصومات على حساب زول فود)، وبيتحوّل ليكم من «الصرف اليومي» لحسابكم المسجل.'],
   ['noura', 'merchant', 'answer', 'كيف اغير رقم حسابي البنكي في المتجر؟', ['اعدادات المتجر|إعدادات المتجر|الحساب'], 'من «إعدادات المتجر» ← بيانات الدفع. أي تغيير في الحساب بيتبلغ بيه فريق الإدارة للتأكيد، عشان حمايتك.'],
   ['lian', 'merchant', 'answer', 'عاوز اعلن لمطعمي', ['باقات|روج|روّج'], h.ads],
@@ -128,7 +128,7 @@ const B = (p, h, c) => [
   ['sarah', 'customer', 'escalate', 'عاوز اقابل زول من الشركة', ['الإداره|الإدارة|المدير|رفعت'], 'رفعت طلبك للإدارة وحيتواصلوا معاك. لو في موضوع معين اكتبه هنا عشان يوصلهم كامل.'],
   ['noura', 'prospect', 'answer', 'عندي سوبر ماركت في عطبرة بقدر انضم؟', ['تسجيل|سجل|المدن'], 'يسعدنا! سجّل من بوابة التاجر. لو مدينتك لسه ما من المدن المتاحة، طلبك بيتسجل وبنتواصل معاك أول ما الخدمة تبدأ فيها.'],
   ['noura', 'prospect', 'answer', 'التسجيل بياخد كم يوم؟', ['24|٢٤|ساعه'], 'بنراجع طلب الانضمام خلال 24 ساعة من اكتمال المستندات (والرسوم لو موجودة).'],
-  ['khalid', 'prospect', 'answer', 'بقدر اشتغل بالعجلة؟', ['المركبه|المركبة|التسجيل|نوع'], 'نوع المركبة بتختاره في التسجيل من الأنواع المتاحة في التطبيق، والمستندات المطلوبة بتختلف حسبه (الموتر والعربية محتاجين لوحة ورخصة).'],
+  ['khalid', 'prospect', 'answer', 'بقدر اشتغل بالعجلة؟', ['موتر|عجله|عجلة|عربيه|عربية'], h.vehicles],
   ['khalid', 'courier', 'answer', 'كيف اقفل الوردية؟', ['ورديه|الوردية|تسويه|تسوية'], 'من التطبيق اضغط «إقفال الوردية»، وبيطلب ليك تسوية أرباحك تلقائياً وتتحول لحسابك المسجّل.'],
   ['sarah', 'customer', 'answer', 'طلبت لأهلي ولسه ما وصل', ['رابط التتبع|طلباتي|الطلب'], 'تقدر تتابع الطلب من «طلباتي» ← الطلب، وأهلك يتابعوه من رابط التتبع. لو في تأخير أكتر من الوقت المتوقع اكتب لي رقم الطلب وبتابع ليك.'],
   ['sarah', 'customer', 'answer', 'ليه ما في عربون او الدفع بعدين؟', ['تحويل|المتجر'], 'الدفع بيكون مقدماً بتحويل لحساب المتجر عشان المتجر يجهز طلبك فوراً، وفي حماية كاملة: لو الطلب ما اتوصّل المتجر ملزم يرجّع المبلغ خلال مهلة محددة.'],
@@ -236,7 +236,7 @@ function weights(bank) {
   return idf;
 }
 /** Up to `k` approved answers closest to the text, for this audience (customer, merchant, courier…). */
-export function relevantAnswers(text, { aud = null, k = 3 } = {}) {
+export function relevantAnswers(text, { aud = null, k = 3, scored = false } = {}) {
   const bank = trainingBank();
   const W = weights(bank);
   const tq = new Set(tokens(text));
@@ -249,7 +249,7 @@ export function relevantAnswers(text, { aud = null, k = 3 } = {}) {
       return { e, score: Math.max(sim(`${e.q} ${e.tags}`), 0.75 * sim(`${e.q} ${e.tags} ${e.ans}`)) }; // the approved answer's words count too
     })
     .filter((x) => x.score >= 0.18).sort((a, b) => b.score - a.score).slice(0, k)
-    .map(({ e }) => ({ question: e.q, approvedAnswer: e.ans, action: e.expect === 'answer' ? 'جاوب' : e.expect === 'either' ? 'جاوب ووضّح إن الطلب عند الإدارة' : e.expect === 'complaint' ? 'سجّل شكوى وتحقق' : 'ارفع للإدارة' }));
+    .map(({ e, score }) => ({ ...(scored ? { score, expect: e.expect } : {}), question: e.q, approvedAnswer: e.ans, action: e.expect === 'answer' ? 'جاوب' : e.expect === 'either' ? 'جاوب ووضّح إن الطلب عند الإدارة' : e.expect === 'complaint' ? 'سجّل شكوى وتحقق' : 'ارفع للإدارة' }));
 }
 
 /** How every customer-facing employee writes (shared by WhatsApp and in-app chat prompts). */
@@ -259,3 +259,14 @@ export const STYLE = `أسلوب الرد الاحترافي:
 - جمل قصيرة وواضحة، لهجة سودانية مهذبة بدون عامية مبالغ فيها، وإيموجي واحد على الأكثر.
 - ما تلوم العميل، وما تقول «ما بعرف» — لو المعلومة ناقصة قول إنك رفعت السؤال للإدارة.
 - «approvedAnswers» في الحقائق هي الإجابات المعتمدة من الإدارة لأسئلة مشابهة: اعتمد على معلوماتها وصيغها بأسلوبك لهذا الشخص، والتزم بالـ action المكتوب معاها.`;
+
+/**
+ * Safety net when the AI is busy or slow: the approved answer itself, only when one question clearly matches and the
+ * approved action is to answer (never for money, complaints or account cases).
+ */
+export function confidentAnswer(text, { aud = null } = {}) {
+  const [top, second] = relevantAnswers(text, { aud, k: 2, scored: true });
+  if (!top || top.expect !== 'answer' || top.score < 0.42) return null;
+  if (second && second.score > top.score * 0.92 && second.approvedAnswer !== top.approvedAnswer) return null; // two different answers fit: let a person decide
+  return top.approvedAnswer;
+}

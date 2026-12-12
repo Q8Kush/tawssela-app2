@@ -12,7 +12,7 @@
 //     alerts the owner (worker SLA check).
 // Replies stay inside the customer-opened 24-hour window, so they are free. Every message in/out is logged for
 // the staff transcript and for conversation context.
-import { relevantAnswers, STYLE } from '../ai/trainingbank.js';
+import { relevantAnswers, confidentAnswer, STYLE } from '../ai/trainingbank.js';
 import { publicHandbook } from '../ai/knowledge.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
@@ -436,6 +436,9 @@ export function handleSupportMessage(from, text) {
       if (a && a.route === 'complaint' && cust) return done(createComplaint(from, cust, body), 'ai-route:complaint');
       if (a && ['human', 'complaint'].includes(a.route)) return done(handoff(from, a.route === 'complaint' ? 'complaint' : 'other', body, cust, accounts), `ai-route:${a.route}`);
       if (a && a.route !== 'none') { const r = instant(a.route, from, cust, accounts, body); if (r) return done(r, `ai-route:${a.route}`); }
+      // the AI was busy or slow: an approved answer that clearly fits is sent rather than the menu
+      const sure = !a ? confidentAnswer(body, { aud: cust ? 'customer' : null }) : null;
+      if (sure) return done(`${name ? `أهلاً ${name}، ` : ''}${sure}\n${SIGN.sarah}`, 'bank');
       setSession(from, 'menu');
       return done(`ما فهمت سؤالك تماماً${name ? ` يا ${name}` : ''} 🙏\n${MENU('').split('\n').slice(2).join('\n')}`, 'fallback');
     }).catch(() => done(MENU(name), 'fallback'));
