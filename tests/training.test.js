@@ -74,6 +74,16 @@ test('policy explanations are not dropped as money promises, and dates are not p
   assert.equal(W.safeAiReply('اتصل على 0912 345 678', f), null);
 });
 
+test('instant answers do not hijack questions they only half match; cities are answered per city', async () => {
+  const W = await import('../server/lib/wasupport.js');
+  q.run("UPDATE cities SET active = 1 WHERE name_ar = 'بورتسودان'"); q.run("UPDATE cities SET active = 0 WHERE name_ar = 'كسلا'");
+  assert.equal(W.smartIntent('انتو شغالين في بورتسودان؟'), 'cities');
+  assert.match(W.instant('cities', 'exam', null, [], 'انتو شغالين في بورتسودان؟'), /متاحة في بورتسودان/);
+  assert.match(W.instant('cities', 'exam', null, [], 'الخدمة متوفرة في كسلا ولا لسه'), /لسه ما وصلت كسلا/);
+  const f = W.factsFor('exam', null, 'الخدمة متوفرة في كسلا');
+  assert.match(f.askedCityStatus, /غير متاحة/);
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);
@@ -115,6 +125,12 @@ test('the exam asks the real employees (AI prompt + approved answers) and sends,
   assert.ok(rep.byEmployee.length >= 3);
   const after = { wa: q.get('SELECT COUNT(*) AS n FROM wa_messages').n, t: q.get('SELECT COUNT(*) AS n FROM support_tickets').n, c: q.get('SELECT COUNT(*) AS n FROM complaints').n, n: q.get('SELECT COUNT(*) AS n FROM notifications').n, tasks: q.get('SELECT COUNT(*) AS n FROM ai_tasks').n };
   assert.deepEqual(after, before, 'dry run: no messages, tickets, complaints, notifications or office records');
+  // a restart leaves the run «running»: it is marked interrupted and continues from where it stopped
+  q.run("UPDATE ai_exam_runs SET status = 'running', done = 30, results = ? WHERE id = ?", JSON.stringify(rep.results.slice(0, 30)), id);
+  X.markInterrupted();
+  await ok(api('POST', `/api/ai/exam/${id}/resume`, { token: owner }));
+  for (let i = 0; i < 100; i++) { rep = await ok(api('GET', `/api/ai/exam/${id}`, { token: owner })); if (rep.status !== 'running') break; await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal(rep.status, 'done'); assert.equal(rep.done, 40); assert.equal(new Set(rep.results.map((r) => r.n)).size, 40, 'no question asked twice');
   const t = await ok(api('GET', '/api/ai/training', { token: owner }));
   assert.ok(t.bank.length >= 100); assert.equal(t.last.id, id);
 });

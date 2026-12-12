@@ -1,7 +1,7 @@
 // AI Office API — owner (General Manager) only. Sensitive changes (permissions, controls, approvals, AI provider)
 // require a fresh re-authentication. Every list here is read from recorded activity; nothing is simulated.
 import { deskStats } from '../lib/wasupport.js';
-import { startExam, examReport, examRunning, examQuestions } from '../lib/aiexam.js';
+import { startExam, resumeExam, markInterrupted, examReport, examRunning, examQuestions } from '../lib/aiexam.js';
 import { trainingBank } from '../ai/trainingbank.js';
 import { q, arNorm } from '../db.js';
 import { HttpError, notFound, bad } from '../lib/http.js';
@@ -65,6 +65,7 @@ const taskRow = (t) => ({ ...t, refs: J(t.refs, {}), result: J(t.result), status
 
 export function registerAi(r) {
   ensureEmployees();
+  markInterrupted(); // an exam cut by a restart can be continued
 
   // ---------- training & exam («التدريب والامتحان») ----------
   r.get('/api/ai/training', owner, () => {
@@ -76,6 +77,13 @@ export function registerAi(r) {
     if (!llmEnabled()) throw bad('الذكاء الاصطناعي غير مفعّل — شغّله من «صحة النظام والطوارئ» قبل الامتحان');
     const id = startExam(user, { limit: b.limit || null });
     audit(user, 'ai.exam_started', 'ai', id, { limit: b.limit || null });
+    return { id };
+  }));
+  r.post('/api/ai/exam/:id/resume', owner, asHttp(({ user, params }) => {
+    if (!llmEnabled()) throw bad('الذكاء الاصطناعي غير مفعّل');
+    const id = resumeExam(Number(params.id));
+    if (!id) throw bad('الامتحان ده انتهى أو غير موجود');
+    audit(user, 'ai.exam_resumed', 'ai', id, {});
     return { id };
   }));
   r.get('/api/ai/exam/:id', owner, ({ params }) => {

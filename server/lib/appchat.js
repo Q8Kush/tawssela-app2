@@ -9,7 +9,7 @@ import { q } from '../db.js';
 import { notify, publish } from './events.js';
 import { chat, llmEnabled } from '../ai/llm.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
-import { detectIntent, instant, storeIn, factsFor, safeAiReply, promisesMoney, STATUS_AR, norm } from './wasupport.js';
+import { detectIntent, smartIntent, instant, storeIn, factsFor, safeAiReply, promisesMoney, STATUS_AR, norm } from './wasupport.js';
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { publicHandbook } from '../ai/knowledge.js';
@@ -252,7 +252,7 @@ const NUM_DEPT = { 1: 'order', 2: 'complaint', 5: 'account', 6: 'other' };
 function classify(t, text) {
   const n = norm(text);
   if (t.role === 'customer' && NUM_DEPT[n]) return { dept: NUM_DEPT[n] };
-  const intent = detectIntent(text);
+  const intent = t.role === 'customer' ? smartIntent(text) : detectIntent(text);
   if (t.role === 'customer') {
     if (intent === 'complaint') return { dept: 'complaint' };
     if (FAQ.includes(intent) && intent !== 'payment') return { faq: intent };

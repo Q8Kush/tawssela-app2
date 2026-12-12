@@ -70,6 +70,18 @@ export const isSupportText = (from, text) => !!sessionOf(from)?.state?.startsWit
 // ---------------- data helpers (real data only) ----------------
 const activeCities = () => q.all('SELECT * FROM cities WHERE active = 1 ORDER BY sort, id');
 const soonCities = () => q.all('SELECT name_ar FROM cities WHERE active = 0 ORDER BY sort, id LIMIT 8').map((c) => c.name_ar);
+// Questions the canned answers get wrong (they catch a keyword but miss the point): the AI employee answers them.
+const AI_FIRST = /(بقشيش|اكراميه|إكرامية|تيب|وصفه|روشته|دوا|دواء|مغترب|السعوديه|جده|الرياض|الامارات|دبي|قطر|الخليج|عمان|مكافا|نقاط|وصل لي|وصّل لي|اوراق|مستند|تامين|تأمين|بالدولار|بالريال|عملتي|احجز|بكره|مجدول|روبوت|برنامج|مخفيه)/;
+/** Layer 1: the instant answer that fits this message, or null to let the AI employee answer. */
+export function smartIntent(body) {
+  const t = norm(body);
+  const c = cityIn(body);
+  if (c && /(شغال|متوفر|متاح|موجود|بتوصل|توصلو|الخدمه|وصلتو|فتحتو)/.test(t) && !NEG.test(t)) return 'cities';
+  const i = detectIntent(body) || (storeIn(body) ? 'open' : null) || (c && /(توصيل|رسوم|كم|بكم)/.test(t) ? 'fee' : null);
+  if (i && llmEnabled() && !['complaint', 'account', 'menu', 'greet', 'thanks', 'order', 'cancel'].includes(i) && AI_FIRST.test(t)) return null;
+  return i;
+}
+
 function cityIn(text) {
   const t = norm(text);
   return q.all('SELECT * FROM cities ORDER BY sort, id').find((c) => t.includes(norm(c.name_ar)) || t.includes(String(c.name_en || '').toLowerCase()));
@@ -165,6 +177,7 @@ export function factsFor(from, cust, text) {
     cities: activeCities().map((c) => ({ name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
     comingSoon: soonCities(),
     cityInQuestion: city?.name_ar || null, storesInThatCity: stores,
+    askedCityStatus: (() => { const c = cityIn(text); return c ? `${c.name_ar}: ${c.active ? 'متاحة — زول فود شغالة فيها' : 'غير متاحة حالياً — زول فود لسه ما وصلتها'}` : null; })(),
     policies: publicHandbook(), // how payment, waiting, cancellation, complaints, stores, couriers and accounts work (live numbers)
     approvedAnswers: relevantAnswers(text, { aud: cust ? 'customer' : null }), // the management's approved answers to similar questions
     customer: cust ? { name: firstName(cust.name), lastOrders: q.all('SELECT o.code, o.status, s.name AS store FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 3', cust.id).map((o) => ({ code: o.code, store: o.store, status: STATUS_AR[o.status] || o.status })) } : null,
@@ -173,6 +186,7 @@ export function factsFor(from, cust, text) {
 const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء تطبيق «زول فود» على واتساب. ردّي بالعربي بلهجة سودانية مهذبة وواضحة، باختصار (حتى 5 أسطر).
 قواعد صارمة:
 - جاوبي فقط من «الحقائق» أدناه. أي رقم أو اسم أو حالة لازم يكون موجود فيها حرفياً. ممنوع تخمين أو وعود أو أرقام من عندك.
+- المدن المتاحة هي اللي في cities بس. أي مدينة ما فيها = زول فود لسه ما وصلتها (شوف askedCityStatus) — ممنوع تقولي إنها متاحة.
 - لو السؤال ما عنده إجابة في الحقائق، أو محتاج تدخل بشري (استرداد فلوس، مشكلة حساب، تعويض)، اختاري route المناسب وما تجاوبي من عندك.
 - ممنوع روابط غير رابط التطبيق في الحقائق، وممنوع أرقام هواتف.
 - ما تطلبي من العميل كلمة مرور أو رمز تحقق أبداً.
@@ -330,6 +344,8 @@ export function instant(intent, from, cust, accounts, text) {
       return `💰 رسوم التوصيل حسب المسافة:\n${list.map(feeLine).join('\n')}\nالرسوم الدقيقة تظهر لك في التطبيق قبل تأكيد الطلب، وما في رسوم خدمة إضافية.\n${SIGN.sarah}`;
     }
     case 'cities': {
+      const asked = cityIn(text);
+      if (asked) return asked.active ? `أيوه 🎉 زول فود متاحة في ${asked.name_ar}. اطلب من التطبيق: ${publicUrl()}/customer/\n${SIGN.sarah}` : `زول فود لسه ما وصلت ${asked.name_ar} 🙏 وإن شاء الله قريباً.\nالمدن المتاحة الآن: ${activeCities().map((x) => x.name_ar).join('، ')}.\n${SIGN.sarah}`;
       const soon = soonCities();
       return `📍 زول فود متاحة الآن في: ${activeCities().map((x) => x.name_ar).join('، ')}.${soon.length ? `\nقريباً: ${soon.join('، ')}.` : ''}\n${SIGN.sarah}`;
     }
@@ -399,7 +415,7 @@ export function handleSupportMessage(from, text) {
     }
 
     // Layer 1: instant, rule-based answers from real data
-    const intent = detectIntent(body) || (storeIn(body) ? 'open' : null) || (cityIn(body) && /(توصيل|رسوم|كم|بكم)/.test(norm(body)) ? 'fee' : null);
+    const intent = smartIntent(body);
     if (intent) return done(instant(intent, from, cust, accounts, body), 'rules');
 
     // Layer 2: smart answer (fast AI, grounded in facts), with a safe fallback

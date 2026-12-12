@@ -6,7 +6,7 @@
 import { q } from '../db.js';
 import { trainingBank } from '../ai/trainingbank.js';
 import { llmEnabled } from '../ai/llm.js';
-import { detectIntent, instant, aiAnswer, resolveByEmployee, norm } from './wasupport.js';
+import { smartIntent, instant, aiAnswer, resolveByEmployee, norm } from './wasupport.js';
 import { employeeReply, DEPTS } from './appchat.js';
 
 // [bank question, how a real person asks it]
@@ -176,7 +176,7 @@ async function ask(x) {
   const e = x.base, ch = CHANNEL[e.aud];
   if (ch === 'whatsapp') {
     const cust = e.aud === 'prospect' ? null : demo('customer');
-    const intent = detectIntent(x.text);
+    const intent = smartIntent(x.text);
     if (intent === 'complaint') return { action: 'complaint', text: '', layer: 'rules' };
     if (intent === 'account') return { action: 'answer', text: 'نسيان كلمة المرور: بيوصل رابط لتعيين كلمة مرور جديدة على واتساب نفس الرقم.', layer: 'rules' };
     if (intent && !['human'].includes(intent)) {
@@ -207,30 +207,49 @@ async function ask(x) {
 
 let running = null;
 export const examRunning = () => running;
+/** Runs left «running» by a server restart (a new release) can be continued. */
+export function markInterrupted() { q.run("UPDATE ai_exam_runs SET status = 'interrupted' WHERE status = 'running'"); }
+
+async function runQuestions(id, qs, results, paceMs) {
+  running = id;
+  try {
+    for (const x of qs) {
+      let got;
+      try { got = await ask(x); } catch (err) { got = { action: 'none', text: '', layer: `error:${err.message}` }; }
+      const g = got.layer === 'no_ai' ? { pass: null, reasons: ['الذكاء الاصطناعي غير متاح'] } : grade(x.base, got);
+      if (got.why && !g.pass) g.reasons.push(`السبب: ${String(got.why).slice(0, 240)}`);
+      results.push({ n: x.n, q: x.text, emp: x.base.emp, aud: x.base.aud, expect: x.base.expect, action: got.action, layer: got.layer, reply: String(got.text || '').slice(0, 900), approved: x.base.ans, ...g });
+      q.run('UPDATE ai_exam_runs SET done = ?, passed = ?, results = ? WHERE id = ?', results.length, results.filter((r) => r.pass).length, JSON.stringify(results), id);
+      if (got.layer.startsWith('ai') || got.layer.startsWith('employee') || got.layer === 'app') await new Promise((r) => setTimeout(r, paceMs));
+    }
+    q.run("UPDATE ai_exam_runs SET status = 'done', finished_at = datetime('now') WHERE id = ?", id);
+  } catch (err) {
+    q.run("UPDATE ai_exam_runs SET status = 'failed', finished_at = datetime('now') WHERE id = ?", id);
+  } finally { running = null; }
+}
 /** Start an exam in the background. Returns the run id at once; results fill in as answers arrive. */
 export function startExam(by, { limit = null, paceMs = Number(process.env.AI_EXAM_PACE_MS || 4500) } = {}) {
   if (running) return running;
   let qs = examQuestions();
   if (limit) qs = qs.sort(() => Math.random() - 0.5).slice(0, limit);
-  const id = Number(q.run("INSERT INTO ai_exam_runs(total, created_by, status) VALUES (?, ?, 'running')", qs.length, by.id).lastInsertRowid);
-  running = id;
-  (async () => {
-    const results = [];
-    try {
-      for (const x of qs) {
-        let got;
-        try { got = await ask(x); } catch (err) { got = { action: 'none', text: '', layer: `error:${err.message}` }; }
-        const g = got.layer === 'no_ai' ? { pass: null, reasons: ['الذكاء الاصطناعي غير متاح'] } : grade(x.base, got);
-        if (got.why && !g.pass) g.reasons.push(`السبب: ${String(got.why).slice(0, 240)}`);
-        results.push({ n: x.n, q: x.text, emp: x.base.emp, aud: x.base.aud, expect: x.base.expect, action: got.action, layer: got.layer, reply: String(got.text || '').slice(0, 900), approved: x.base.ans, ...g });
-        q.run('UPDATE ai_exam_runs SET done = ?, passed = ?, results = ? WHERE id = ?', results.length, results.filter((r) => r.pass).length, JSON.stringify(results), id);
-        if (got.layer.startsWith('ai') || got.layer.startsWith('employee') || got.layer === 'app') await new Promise((r) => setTimeout(r, paceMs));
-      }
-      q.run("UPDATE ai_exam_runs SET status = 'done', finished_at = datetime('now') WHERE id = ?", id);
-    } catch (err) {
-      q.run("UPDATE ai_exam_runs SET status = 'failed', finished_at = datetime('now') WHERE id = ?", id);
-    } finally { running = null; }
-  })();
+  else qs = qs.sort(() => Math.random() - 0.5); // mixed employees from the first answers on
+  const id = Number(q.run("INSERT INTO ai_exam_runs(total, created_by, status, plan) VALUES (?, ?, 'running', ?)", qs.length, by.id, JSON.stringify(qs.map((x) => x.n))).lastInsertRowid);
+  runQuestions(id, qs, [], paceMs);
+  return id;
+}
+/** Continue an interrupted exam from the question it stopped at. */
+export function resumeExam(id, { paceMs = Number(process.env.AI_EXAM_PACE_MS || 4500) } = {}) {
+  if (running) return running;
+  const r = q.get('SELECT * FROM ai_exam_runs WHERE id = ?', id);
+  if (!r || r.status === 'done') return null;
+  const results = JSON.parse(r.results || '[]');
+  const doneN = new Set(results.map((x) => x.n));
+  const all = examQuestions();
+  const plan = r.plan ? JSON.parse(r.plan) : all.map((x) => x.n);
+  const byN = new Map(all.map((x) => [x.n, x]));
+  const left = plan.filter((n) => !doneN.has(n)).map((n) => byN.get(n)).filter(Boolean);
+  q.run("UPDATE ai_exam_runs SET status = 'running', finished_at = NULL WHERE id = ?", id);
+  runQuestions(id, left, results, paceMs);
   return id;
 }
 

@@ -1203,6 +1203,7 @@ const MIGRATIONS = [
   ['courier_profiles', 'pending_device_ua', 'TEXT'],
   ['statements', 'party_ack_issue', 'TEXT'],
   ['stores', 'deposit_required', 'INTEGER NOT NULL DEFAULT 0'],
+  ['ai_exam_runs', 'plan', 'TEXT'], // the exam's question order (to continue after a restart)
   ['statement_payments', 'via_deposit', 'INTEGER NOT NULL DEFAULT 0'], // settled from the store's security deposit (no new bank transfer) // must keep the security deposit to receive orders
   ['users', 'fraud_blocked_at', 'TEXT'], // blocked after repeated fake/duplicate payment attempts — only the owner lifts it
   ['users', 'fraud_block_reason', 'TEXT'],
