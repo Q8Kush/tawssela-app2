@@ -146,3 +146,10 @@
   .ofc-drawer .lbl { font-size: .52rem; } .ofc-drawer b { font-size: .85rem; }
 }
 @media (prefers-reduced-motion: reduce) { .office *, .office *::before, .office *::after { animation: none !important; transition: none !important; } }
+
+/* AI office tabs: wrap onto rows on wide screens (no hidden tabs), swipe on phones */
+.ai-tabs { flex-wrap: wrap; row-gap: .25rem; overflow: visible; }
+.ai-tabs a { white-space: nowrap; }
+@media (max-width: 760px) {
+  .ai-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; -webkit-overflow-scrolling: touch; padding-bottom: .3rem; }
+}

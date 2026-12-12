@@ -53,7 +53,7 @@ let RULES_NOTE = '';
 export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
   let emps = {};
   const loadEmps = async () => { const o = await api.get('/api/ai/overview'); emps = Object.fromEntries(o.employees.map((e) => [e.key, e])); return o; };
-  const tabsBar = (tab) => html`<div class="tabs" style="overflow-x:auto;flex-wrap:nowrap">${TABS.map(([k, i, t]) => html`<a href="#/ai/${k}" class="${tab === k ? 'active' : ''}" style="white-space:nowrap">${i} ${t}</a>`)}</div>`;
+  const tabsBar = (tab) => html`<div class="tabs ai-tabs">${TABS.map(([k, i, t]) => html`<a href="#/ai/${k}" class="${tab === k ? 'active' : ''}" style="white-space:nowrap">${i} ${t}</a>`)}</div>`;
   const badge = (cls, t) => html`<span class="badge ${cls || ''}">${t}</span>`;
   const empChip = (key) => { const e = emps[key]; return e ? html`<span style="white-space:nowrap">${e.avatar} ${e.name}</span>` : key; };
 
@@ -467,7 +467,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
           ${rep.results.filter((r) => r.pass).length ? html`<details style="margin-top:.8rem"><summary class="small">عرض الردود الناجحة (${rep.results.filter((r) => r.pass).length})</summary>${rep.results.filter((r) => r.pass).map((r) => html`<div class="card flat" style="margin-top:.4rem"><b class="small">${r.q}</b><div class="small muted" style="margin-top:.2rem">${r.reply || '(سجّل شكوى)'}</div></div>`)}</details>` : ''}</div>` : ''}
         <div class="card" style="margin-top:1rem"><div class="row between wrap"><h3>📚 بنك الأسئلة والإجابات المعتمدة</h3>
           <select class="input" style="width:auto" id="tf"><option value="">كل الموظفين</option>${[...new Set(d.bank.map((e) => e.emp))].map((k) => html`<option value="${k}" ${filter === k ? 'selected' : ''}>${emps[k]?.name || k} (${d.bank.filter((e) => e.emp === k).length})</option>`)}</select></div>
-          ${bank.map((e) => html`<details class="card flat" style="margin-top:.4rem"><summary><b class="small">${e.q}</b> <span class="tiny muted">${emps[e.emp]?.name || e.emp} · ${AUD[e.aud]}</span> ${badge(EXP[e.expect][0], EXP[e.expect][1])}</summary><p class="small" style="margin-top:.4rem">${e.ans}</p></details>`)}</div>`);
+          ${bank.map((e) => html`<details class="card flat" style="margin-top:.4rem"><summary><b class="small">${e.q}</b> <span class="tiny muted">${emps[e.emp]?.name || e.emp} · ${AUD[e.aud]}</span> ${badge(...(EXP[e.expect] || ['', e.expect]))}</summary><p class="small" style="margin-top:.4rem">${e.ans}</p></details>`)}</div>`);
       el.querySelectorAll('[data-exam]').forEach((b) => b.addEventListener('click', async () => {
         try { const r = await api.post('/api/ai/exam', Number(b.dataset.exam) ? { limit: Number(b.dataset.exam) } : {}); toast('بدأ الامتحان — النتائج بتظهر هنا أول بأول', 'success'); poll(r.id); } catch (e) { errorToast(e); }
       }));

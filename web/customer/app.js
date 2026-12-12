@@ -1,6 +1,6 @@
 // Customer app — discovery, storefronts, cart, checkout, live tracking, history, account.
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, isSudanPhone, sheet, modal, confirmDialog, formData, busy, fileToDataUrl,
-  createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr } from '/shared/ui.js';
+  createRouter, debounce, bindActions, media, logo, statusBadge, stars, brand, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, orderStageAr, registerSW } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { qrSvg } from '/shared/qr.js';
 import { seal, ribbon, verifiedInfo, badgeName } from '/shared/verified.js';
@@ -1227,6 +1227,6 @@ async function boot() {
   if (!api.token && hasPendingVerification('customer') && location.hash !== '#/register') location.hash = '#/register'; // hashchange renders it
   else router.run();
   if (api.token) api.get('/api/me').then((d) => { api.setSession({ token: api.token, user: d.user }); enforcePasswordChange(api); syncPush(api, 'customer'); }).catch(() => {});
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
+  registerSW('customer');
 }
 boot();

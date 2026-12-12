@@ -364,3 +364,22 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
   let told = 0;
   window.addEventListener('tw:stale', () => { if (Date.now() - told > 60000) { told = Date.now(); toast(document.documentElement.lang === 'en' ? 'Weak connection — showing saved data' : 'الشبكة ضعيفة — بنعرض آخر بيانات محفوظة', 'info'); } });
 })();
+
+/**
+ * Register the portal's service worker and move to a new release as soon as it is installed: an open page keeps
+ * its old code in memory, so the page reloads itself — at once if the person is not typing in a form or dialog,
+ * otherwise at their next screen change — so old code never meets new data.
+ */
+export function registerSW(portal) {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register(`/${portal}/sw.js`, { scope: `/${portal}/` }).catch(() => {});
+  let done = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || done) return; // first install: nothing old is running
+    done = true;
+    const busy = () => document.querySelector('.overlay') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    if (!busy()) return location.reload();
+    window.addEventListener('hashchange', () => location.reload(), { once: true });
+  });
+}

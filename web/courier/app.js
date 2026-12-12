@@ -1,7 +1,7 @@
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Courier / Rider app — availability, dispatch requests, step-by-step delivery, wallet & COD settlement view.
 import { html, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToast, confirmDialog, formData, busy, fileToDataUrl, createRouter,
-  bindActions, raw, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars } from '/shared/ui.js';
+  bindActions, raw, statusBadge, approvalBadge, brand, beep, PAYMENT_AR, VEHICLE_AR, stars, registerSW } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { prefButtons } from '/shared/prefs.js';
 import { trackVisits } from '/shared/visit.js';
@@ -442,4 +442,4 @@ async function boot(fromAuth = false) {
 boot();
 
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/courier/sw.js', { scope: '/courier/' }).catch(() => {});
+registerSW('courier');

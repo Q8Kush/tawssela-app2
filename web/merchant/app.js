@@ -1,7 +1,7 @@
 import { phoneOtpField, wirePhoneOtp, hasPendingVerification } from '/shared/otp.js';
 // Merchant Partner Portal — live order queue, catalog & menu management, store operations, analytics, onboarding.
 import { html, mount, $, $$, money, moneyText, fmtDay, statementBadge, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy, fileToDataUrl, createRouter,
-  bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji } from '/shared/ui.js';
+  bindActions, raw, media, logo, statusBadge, approvalBadge, stars, brand, beep, VERTICAL_AR, PAYMENT_AR, DOC_AR, isEmoji, registerSW } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { seal } from '/shared/verified.js';
 import { prefButtons } from '/shared/prefs.js';
@@ -1067,4 +1067,4 @@ async function boot(fromAuth = false) {
 }
 boot();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/merchant/sw.js', { scope: '/merchant/' }).catch(() => {});
+registerSW('merchant');

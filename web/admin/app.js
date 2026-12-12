@@ -1,6 +1,6 @@
 // Super Admin Command Center — full platform control with granular RBAC enforced in UI (and server-side).
 import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, fmtDay, timeAgo, toast, errorToast, modal, drawer, confirmDialog, formData, busy, fileToDataUrl,
-  createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR } from '/shared/ui.js';
+  createRouter, bindActions, debounce, media, logo, statusBadge, approvalBadge, brand, beep, VERTICAL_AR, PAYMENT_AR, VEHICLE_AR, DOC_AR, STATUS, fmtTime, orderStageAr, statementBadge, CANCEL_STAGE_AR, registerSW } from '/shared/ui.js';
 import { createApi } from '/shared/api.js';
 import { seal } from '/shared/verified.js';
 import { prefButtons } from '/shared/prefs.js';
@@ -2099,4 +2099,4 @@ async function boot(fromAuth = false) {
 }
 boot();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});
+registerSW('admin');
