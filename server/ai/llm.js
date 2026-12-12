@@ -14,6 +14,12 @@ export function providers() {
   const list = [];
   if (process.env.GEMINI_API_KEY) list.push({ id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || null });
   if (process.env.GROQ_API_KEY) list.push({ id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', apiKey: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL || null });
+  // OpenRouter's free models (no card): a third free provider. Only «:free» models or the free router are allowed,
+  // so a mistyped model can never be billed.
+  if (process.env.OPENROUTER_API_KEY) {
+    const m = process.env.OPENROUTER_MODEL || 'openrouter/free';
+    if (m === 'openrouter/free' || m.endsWith(':free')) list.push({ id: 'openrouter', name: 'OpenRouter (نماذج مجانية)', baseUrl: 'https://openrouter.ai/api/v1', apiKey: process.env.OPENROUTER_API_KEY, model: m });
+  }
   // Paid back-ups (only when the owner adds a key in Railway): used only after the free providers fail, under a cap.
   if (process.env.ANTHROPIC_API_KEY) list.push({ id: 'anthropic', name: 'Claude (Anthropic)', baseUrl: 'https://api.anthropic.com/v1', apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5', paid: true });
   if (process.env.OPENAI_API_KEY) list.push({ id: 'openai', name: 'ChatGPT (OpenAI)', baseUrl: 'https://api.openai.com/v1', apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || 'gpt-5-mini', paid: true });

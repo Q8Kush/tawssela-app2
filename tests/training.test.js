@@ -127,6 +127,15 @@ test('paid back-ups (Claude / ChatGPT) answer only when the free providers fail,
   } finally { L.setLlmTransport(null); delete process.env.ANTHROPIC_API_KEY; delete process.env.PAID_DAILY_TOKEN_CAP; delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
 });
 
+test('OpenRouter is added only with a free model (never billed)', () => {
+  process.env.OPENROUTER_API_KEY = 'k';
+  try {
+    assert.equal(L.providers().find((p) => p.id === 'openrouter')?.model, 'openrouter/free');
+    process.env.OPENROUTER_MODEL = 'openai/gpt-5-mini';
+    assert.equal(L.providers().some((p) => p.id === 'openrouter'), false, 'a paid model name is refused');
+  } finally { delete process.env.OPENROUTER_API_KEY; delete process.env.OPENROUTER_MODEL; }
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);
