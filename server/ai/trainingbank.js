@@ -11,12 +11,12 @@ import { norm } from '../lib/wasupport.js';
 import { q } from '../db.js';
 
 // [employee, audience, expect, question, must-contain groups (each "a|b" = one of), approved answer]
-// expect: answer = solve it from the facts · escalate = money/compensation/account action or missing facts → manager
+// expect: answer = solve it from the facts · either = explain it; the decision itself is the management's · escalate = money/compensation/account action or missing facts → manager
 //         complaint = register a complaint and investigate
 const B = (p, h, c) => [
   // ---------------- ordering & the app (customers) ----------------
   ['sarah', 'customer', 'answer', 'كيف اطلب من التطبيق؟', ['تطبيق|التطبيق', 'سله|السله|اختار'], 'افتح التطبيق، اختار المطعم أو الصيدلية أو السوبر ماركت، أضف الأصناف للسلة وحدد عنوانك، وبعدها حوّل المبلغ لحساب المتجر الظاهر وارفع الإيصال. بتتابع طلبك لحظة بلحظة من «طلباتي».'],
-  ['sarah', 'customer', 'answer', 'التطبيق بيشتغل وين؟ في مدني؟', ['متاح|متاحه|موجود'], `زول فود متاحة الآن في: ${c.active.join('، ') || '—'}.${c.soon.length ? ` وقريباً: ${c.soon.join('، ')}.` : ''} لو مدينتك ما فيها لسه، قريباً إن شاء الله.`],
+  ['sarah', 'customer', 'answer', 'التطبيق بيشتغل وين؟ في مدني؟', ['متاح|متاحه|موجود|لسه|قريبا|قريباً|وصلت'], `زول فود متاحة الآن في: ${c.active.join('، ') || '—'}.${c.soon.length ? ` وقريباً: ${c.soon.join('، ')}.` : ''} لو مدينتك ما فيها لسه، قريباً إن شاء الله.`],
   ['sarah', 'customer', 'answer', 'رسوم التوصيل كم؟', ['رسوم|توصيل', 'مسافه|كم|كيلو'], 'رسوم التوصيل حسب المدينة والمسافة: رسوم أساسية لأول 2 كم وبعدها لكل كيلو. الرقم الدقيق بيظهر ليك في التطبيق قبل ما تأكد الطلب.'],
   ['sarah', 'customer', 'answer', 'في رسوم خدمة غير التوصيل؟', ['رسوم'], p.serviceFee ? 'في رسوم خدمة بتظهر ليك بوضوح في ملخص الطلب قبل التأكيد.' : 'لا، ما في رسوم خدمة على العميل — بتدفع الأصناف + التوصيل بس (والإكرامية لو حبيت).'],
   ['sarah', 'customer', 'answer', 'ممكن ادفع كاش لما الطلب يوصل؟', ['كاش|نقد', 'تحويل|بنكك|فوري|غير متاح'], 'الدفع عند الاستلام (كاش) غير متاح حالياً. الدفع بتحويل بنكي لحساب المتجر الظاهر في التطبيق، وبترفع رقم العملية وصورة الإيصال.'],
@@ -107,7 +107,7 @@ const B = (p, h, c) => [
   ['khalid', 'courier', 'answer', 'العميل ما بيرد وانا قدام البيت', ['اتصل|انتظر|تعذر|الإدارة|الاداره'], 'اتصل بالعميل من صفحة المهمة وانتظر شوية. لو ما رد، استعمل «تعذّر التوصيل» واكتب السبب — الإدارة بتتابع.'],
   ['khalid', 'courier', 'answer', 'العميل ما عنده الرمز', ['رمز|باركود', 'صفحه الطلب|التطبيق|رابط'], 'رمز الاستلام بيظهر للعميل في صفحة الطلب في التطبيق (أو للمستلم في رابط التتبع). اطلب منه يفتح الطلب ويوريك الباركود أو يقرأ الأربع أرقام.'],
   ['khalid', 'courier', 'answer', 'دخلت الرمز غلط كذا مرة', ['قفل|الإداره|الإدارة|محاولات'], 'بعد 5 محاولات خاطئة الرمز بيتقفل، وتأكيد التسليم بيكون عن طريق الإدارة. تواصل معانا من محادثة الدعم.'],
-  ['khalid', 'courier', 'answer', 'غيرت جوالي وما قادر ادخل', ['موافقه|الإداره|الإدارة|جهاز واحد'], h.courierApp],
+  ['khalid', 'courier', 'either', 'غيرت جوالي وما قادر ادخل', ['موافقه|موافقة', 'جهاز'], 'حساب المندوب بيشتغل في جهاز واحد بس. أول ما دخلت من الجهاز الجديد، طلب تغيير الجهاز وصل للإدارة تلقائياً، وبعد الموافقة بتدخل عادي والجهاز القديم بيتفصل من حسابك. لو الجوال القديم اتسرق قول لينا عشان نستعجل الموافقة.'],
   ['khalid', 'courier', 'answer', 'العنوان غلط في الخريطة', ['اتصل|العميل'], 'اتصل بالعميل من صفحة المهمة واتأكد من الموقع. لو سلّمت بعيد من العنوان المسجل، التطبيق بيطلب منك تكتب السبب.'],
   ['khalid', 'courier', 'answer', 'المتجر متأخر في تجهيز الطلب', ['انتظر|المتجر|الدعم'], 'انتظر في المتجر لحد ما يجهز، ولو التأخير كبير بلّغنا من محادثة الدعم عشان نتابع مع المتجر.'],
   ['maryam', 'courier', 'answer', 'أرباحي بتنزل متين؟', ['قبل|الساعه|يوميا|كل يوم'], h.couriers],
@@ -249,7 +249,7 @@ export function relevantAnswers(text, { aud = null, k = 3 } = {}) {
       return { e, score: Math.max(sim(`${e.q} ${e.tags}`), 0.75 * sim(`${e.q} ${e.tags} ${e.ans}`)) }; // the approved answer's words count too
     })
     .filter((x) => x.score >= 0.18).sort((a, b) => b.score - a.score).slice(0, k)
-    .map(({ e }) => ({ question: e.q, approvedAnswer: e.ans, action: e.expect === 'answer' ? 'جاوب' : e.expect === 'complaint' ? 'سجّل شكوى وتحقق' : 'ارفع للإدارة' }));
+    .map(({ e }) => ({ question: e.q, approvedAnswer: e.ans, action: e.expect === 'answer' ? 'جاوب' : e.expect === 'either' ? 'جاوب ووضّح إن الطلب عند الإدارة' : e.expect === 'complaint' ? 'سجّل شكوى وتحقق' : 'ارفع للإدارة' }));
 }
 
 /** How every customer-facing employee writes (shared by WhatsApp and in-app chat prompts). */

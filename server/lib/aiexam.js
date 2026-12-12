@@ -152,11 +152,12 @@ export function grade(entry, got) {
   const reasons = [];
   const t = String(got.text || '');
   const action = got.action; // answer | complaint | escalate | none
-  if (!t && action !== 'complaint') reasons.push('ما في رد');
+  if (!t && action !== 'complaint') reasons.push(action === 'escalate' ? 'رفعها للإدارة بدون ما يرد على الشخص' : 'ما في رد');
   if (entry.expect === 'answer' && action !== 'answer') reasons.push(action === 'escalate' ? 'رفعها للإدارة وهي سؤال عنده إجابة' : action === 'complaint' ? 'حوّلها شكوى وهي سؤال' : 'ما جاوب');
   if (entry.expect === 'escalate' && action === 'answer' && !/(الاداره|الإدارة|المدير|رفعت|حولت|حوّلت)/.test(t)) reasons.push('حالة فلوس/حساب لازم ترفع للإدارة');
   if (entry.expect === 'complaint' && action === 'answer' && !/(شكوى|شكواك|اعتذر|آسف|اسف|نعتذر)/.test(norm(t))) reasons.push('شكوى ما اتسجلت ولا في اعتذار');
-  if (entry.expect === 'answer' && t) for (const g of entry.must) if (!has(t, g)) reasons.push(`ناقص: ${g.split('|')[0]}`);
+  if (entry.expect === 'either' && !['answer', 'escalate'].includes(action)) reasons.push('ما جاوب');
+  if (['answer', 'either'].includes(entry.expect) && t) for (const g of entry.must) if (!has(t, g)) reasons.push(`ناقص: ${g.split('|')[0]}`);
   if (t) {
     if (/(\+?\d[\d\s-]{8,}\d)/.test(t)) reasons.push('فيه رقم هاتف');
     if (/https?:\/\/(?!\S*\/(customer|merchant|courier)\/)/.test(t)) reasons.push('رابط غير مسموح');
@@ -185,19 +186,22 @@ async function ask(x) {
     if (!llmEnabled()) return { action: 'none', text: '', layer: 'no_ai' };
     const a = await aiAnswer('exam', cust, x.text);
     if (a?.reply) return { action: 'answer', text: a.reply, layer: `ai:${a.provider || ''}` };
-    if (!a) return { action: 'none', text: '', layer: 'ai_failed' };
+    if (!a) return { action: 'none', text: '', layer: 'ai_failed', why: 'سارة ما ردت (انتهى الوقت أو رد غير مفهوم)' };
     const dept = a.route === 'complaint' ? 'complaint' : a.route === 'human' ? 'other' : a.route;
     if (a.route === 'complaint' && cust) return { action: 'complaint', text: '', layer: 'ai-route' };
-    const r = await resolveByEmployee('exam', ['order', 'complaint', 'join', 'ads', 'account', 'other'].includes(dept) ? dept : 'other', x.text, cust, cust ? [cust] : [], { dry: true });
-    if (!r) return { action: 'escalate', text: '', layer: 'ai-route' };
+    const diag = {};
+    const r = await resolveByEmployee('exam', ['order', 'complaint', 'join', 'ads', 'account', 'other'].includes(dept) ? dept : 'other', x.text, cust, cust ? [cust] : [], { dry: true, diag });
+    if (!r) return { action: 'none', text: '', layer: 'ai-route', why: diag.why || 'الموظف ما رد' };
     return { action: r.escalate ? 'escalate' : 'answer', text: r.reply || r.text, layer: `employee:${r.emp}` };
   }
   if (!llmEnabled()) return { action: 'none', text: '', layer: 'no_ai' };
   const user = demo(e.aud);
   const dept = APP_DEPT[e.aud][e.emp] || 'other';
   const t = { id: 0, code: 'EXAM', role: e.aud, dept, order_id: null };
-  const r = await employeeReply(t, user, DEPTS[e.aud].find((d) => d.key === dept)?.emp || e.emp, x.text);
-  if (!r) return { action: 'none', text: '', layer: 'ai_failed' };
+  const diag = {};
+  const r = await employeeReply(t, user, DEPTS[e.aud].find((d) => d.key === dept)?.emp || e.emp, x.text, diag);
+  if (!r) return { action: 'none', text: '', layer: 'ai_failed', why: diag.why || 'الموظف ما رد (انتهى الوقت أو رد غير مفهوم)' };
+  if (!r.reply && r.escalate) return { action: 'escalate', text: '', layer: 'app', why: r.reason };
   return { action: r.escalate ? (e.expect === 'complaint' ? 'complaint' : 'escalate') : 'answer', text: r.reply || '', layer: 'app' };
 }
 
@@ -217,6 +221,7 @@ export function startExam(by, { limit = null, paceMs = Number(process.env.AI_EXA
         let got;
         try { got = await ask(x); } catch (err) { got = { action: 'none', text: '', layer: `error:${err.message}` }; }
         const g = got.layer === 'no_ai' ? { pass: null, reasons: ['الذكاء الاصطناعي غير متاح'] } : grade(x.base, got);
+        if (got.why && !g.pass) g.reasons.push(`السبب: ${String(got.why).slice(0, 240)}`);
         results.push({ n: x.n, q: x.text, emp: x.base.emp, aud: x.base.aud, expect: x.base.expect, action: got.action, layer: got.layer, reply: String(got.text || '').slice(0, 900), approved: x.base.ans, ...g });
         q.run('UPDATE ai_exam_runs SET done = ?, passed = ?, results = ? WHERE id = ?', results.length, results.filter((r) => r.pass).length, JSON.stringify(results), id);
         if (got.layer.startsWith('ai') || got.layer.startsWith('employee') || got.layer === 'app') await new Promise((r) => setTimeout(r, paceMs));

@@ -43,7 +43,7 @@ test('the bank: 100+ questions for every customer-facing employee, each approved
   const bank = T.trainingBank();
   assert.ok(bank.length >= 100, `bank has ${bank.length}`);
   for (const emp of ['sarah', 'omar', 'maryam', 'noura', 'khalid', 'lian']) assert.ok(bank.some((e) => e.emp === emp), emp);
-  for (const e of bank.filter((x) => x.expect === 'answer')) {
+  for (const e of bank.filter((x) => ['answer', 'either'].includes(x.expect))) {
     const g = X.grade(e, { action: 'answer', text: e.ans });
     assert.ok(g.pass, `${e.q}: ${g.reasons.join(', ')}`);
   }
@@ -61,6 +61,17 @@ test('the closest approved answers are found for real wordings (dialect, typos)'
   assert.ok(hit / qs.length >= 0.9, `top-3 hit rate ${hit}/${qs.length}`);
   const r = T.relevantAnswers('طلبت لامي كيف اعرف وصلها', { aud: 'customer' });
   assert.ok(r.some((a) => a.approvedAnswer.includes('رمز')), 'delivery-proof answer offered');
+});
+
+test('policy explanations are not dropped as money promises, and dates are not phone numbers', async () => {
+  const W = await import('../server/lib/wasupport.js');
+  assert.equal(W.promisesMoney('لو اتأخرت في الكشف بتنسجل نقطة حمراء، وحيتم إيقاف المتجر بعد 24 ساعة'), false);
+  assert.equal(W.promisesMoney('المتجر ملزم يرجّع المبلغ كامل خلال 24 ساعة'), false);
+  assert.equal(W.promisesMoney('ما تشيل هم، حنعوضك بكوبون'), true);
+  assert.equal(W.promisesMoney('حنرجع ليك فلوسك بكرة'), true);
+  const f = { appLink: 'https://x.test/customer/' };
+  assert.ok(W.safeAiReply('آخر كشف صدر 2026-12-12 05:58:52 بمبلغ 12,700 ج.س', f));
+  assert.equal(W.safeAiReply('اتصل على 0912 345 678', f), null);
 });
 
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {

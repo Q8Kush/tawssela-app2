@@ -182,12 +182,16 @@ route=complaint لو العميل بيشتكي، human لو محتاج موظف 
 الحقائق:
 ${JSON.stringify(facts)}`;
 
+/** A promise to pay this person (only the management decides that) — not a policy explained in the facts. */
+export const promisesMoney = (t) => /(حنعو[ّ]?ضك|بنعو[ّ]?ضك|نعو[ّ]?ضك|سيتم تعويضك|حيتم تعويضك|حنرج[ّ]?ع ليك|بنرج[ّ]?ع ليك|حنحو[ّ]?ل ليك|بنحو[ّ]?ل ليك|حنديك (خصم|كوبون|تعويض|رصيد)|حنضيف ليك رصيد|حتستلم تعويض|مضمون ترجع|سيتم إرجاع المبلغ لك|سيتم ارجاع المبلغ لك)/.test(String(t || ''));
 export function safeAiReply(text, facts) {
   let t = String(text || '').trim();
   if (!t || t.length > 900) return null;
   const allowed = facts.appLink;
   if (/(https?:\/\/|www\.)/i.test(t.replace(new RegExp(allowed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), ''))) return null;
-  if (/(\+?\d[\d\s-]{8,}\d)/.test(t)) return null;
+  // phone numbers are never sent (dates, times and amounts are not phone numbers)
+  const noDates = t.replace(/\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?/g, ' ').replace(/\d{1,2}:\d{2}/g, ' ').replace(/\d{1,3}(,\d{3})+/g, ' ');
+  if (/(\+?\d[\d\s-]{8,}\d)/.test(noDates)) return null;
   if (/(كلمه المرور|كلمة المرور|رمز التحقق|الباسورد).{0,15}(ارسل|أرسل|اكتب|ابعث)/.test(t)) return null;
   // every TW order code in the answer must be one of this customer's orders
   for (const m of t.matchAll(/TW\d{6}/g)) if (!facts.customer?.lastOrders?.some((o) => o.code === m[0])) return null;
@@ -261,11 +265,9 @@ ${JSON.stringify(facts)}`;
     const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     const allowedCodes = [...(facts.customer?.lastOrders || []).map((o) => o.code), facts.complaint?.order?.code].filter(Boolean);
     const reply = safeAiReply(out.reply, { ...facts, customer: { lastOrders: allowedCodes.map((code) => ({ code })) } });
-    if (!reply) return null;
+    if (!reply) { if (extra.diag) extra.diag.why = `الرد اترفض في الفحص: ${String(out.reply || '').slice(0, 200)}`; return null; }
     // Never promise money: a reply mentioning refunds/compensation together with a commitment is dropped unless escalated.
-    const moneyWord = /(تعويض|استرد|استرجاع|ترجيع|فلوسك|مبلغ|خصم|رصيد)/;
-    const commit = /(حيتم|حنرجع|بنرجع|حنعوض|بنعوض|حتستلم|حنحول|بنحول|مضمون|اكيد|أكيد|سنقوم|سيتم|حترجع)/;
-    if (!out.escalate && moneyWord.test(reply) && commit.test(reply)) return null;
+    if (!out.escalate && promisesMoney(reply)) { if (extra.diag) extra.diag.why = 'وعد بفلوس بدون الإدارة'; return null; }
     const text = `${reply}\n${SIGN[emp] || SIGN.sarah}`;
     if (dry) return { text, escalate: !!out.escalate, reason: out.reason || '', emp, reply };
     record(dept, `${EMP_NAME[emp]} ردّ بنفسه على …${String(from).slice(-4)} عبر واتساب${out.escalate ? ` ورفع الحالة للإدارة (${String(out.reason || '').slice(0, 120)})` : ' وأغلق الحالة'}:\n${reply}`, { phone: `…${String(from).slice(-4)}`, ...(extra.code ? { complaint: extra.code } : {}) }, emp);
@@ -275,7 +277,7 @@ ${JSON.stringify(facts)}`;
       for (const o of owners) notify(o.id, `⚠️ ${EMP_NAME[emp]} رفع حالة واتساب للإدارة`, `${String(out.reason || DEPT_AR[dept]).slice(0, 120)}`, extra.complaintId ? '#/complaints' : '#/complaints?tab=whatsapp');
     }
     return { text, escalate: !!out.escalate, reason: out.reason || '', emp };
-  } catch { return null; }
+  } catch (e) { if (extra.diag) extra.diag.why = `خطأ: ${e.message}`; return null; }
 }
 const EMP_NAME = { sarah: 'سارة', omar: 'عمر', noura: 'نورة', lian: 'ليان', maryam: 'مريم' };
 

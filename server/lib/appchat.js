@@ -9,7 +9,7 @@ import { q } from '../db.js';
 import { notify, publish } from './events.js';
 import { chat, llmEnabled } from '../ai/llm.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
-import { detectIntent, instant, storeIn, factsFor, safeAiReply, STATUS_AR, norm } from './wasupport.js';
+import { detectIntent, instant, storeIn, factsFor, safeAiReply, promisesMoney, STATUS_AR, norm } from './wasupport.js';
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { publicHandbook } from '../ai/knowledge.js';
@@ -204,10 +204,8 @@ const ROLE_PROMPT = {
   khalid: 'إنت خالد من عمليات المناديب: ساعد المندوب في المهام والعروض والوردية والاعتماد والمستندات.',
   lian: 'إنتي ليان من التسويق: اشرحي باقات الإعلان والمساحات والحملات وحالتها وأدائها.',
 };
-const MONEY = /(تعويض|استرد|استرجاع|ترجيع|فلوسك|مبلغك|خصم|رصيدك|نرجع ليك|نحول ليك)/;
-const COMMIT = /(حيتم|حنرجع|بنرجع|حنعوض|بنعوض|حتستلم|حنحول|بنحول|مضمون|اكيد|أكيد|سنقوم|سيتم|حترجع)/;
 
-export async function employeeReply(t, user, emp, text) {
+export async function employeeReply(t, user, emp, text, diag = null) {
   if (!llmEnabled()) return null;
   const facts = safeCols(() => factsFor2(t, user, text)) || {};
   const others = DEPTS[t.role].filter((d) => d.emp !== emp || d.key !== t.dept).map((d) => `${d.key}=${d.label.replace(/^\S+\s/, '')}`).join('، ');
@@ -234,11 +232,11 @@ ${JSON.stringify(facts).slice(0, 12000)}`;
     const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     const codes = JSON.stringify(facts).match(/TW\d{6}/g) || [];
     const reply = safeAiReply(stripSign(out.reply), { appLink: 'https://tawseela.invalid', customer: { lastOrders: codes.map((code) => ({ code })) } });
-    if (!reply) return null;
-    if (!out.escalate && MONEY.test(reply) && COMMIT.test(reply)) return { reply: null, escalate: true, reason: 'طلب يتعلق بمبلغ أو تعويض يحتاج قرار المدير' };
+    if (!reply) { if (diag) diag.why = `الرد اترفض في الفحص (رقم/رابط/رمز طلب): ${String(out.reply || '').slice(0, 200)}`; return null; }
+    if (!out.escalate && promisesMoney(reply)) return { reply: null, escalate: true, reason: 'طلب يتعلق بمبلغ أو تعويض يحتاج قرار المدير' };
     const transfer = deptOf(t.role, String(out.transfer || '').trim()) ? String(out.transfer).trim() : '';
     return { reply, escalate: !!out.escalate, reason: String(out.reason || '').slice(0, 300), transfer: transfer !== t.dept ? transfer : '', resolved: !!out.resolved };
-  } catch (e) { return null; }
+  } catch (e) { if (diag) diag.why = `خطأ: ${e.message}`; return null; }
 }
 
 // ---------------- reception: understand + route ----------------

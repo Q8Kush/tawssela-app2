@@ -449,7 +449,7 @@ export function createAiOffice({ api, shell, bind, router, isGM, denied }) {
   async function training(el, o) {
     const d = await api.get('/api/ai/training');
     const AUD = { customer: 'عميل', abroad: 'مغترب', merchant: 'متجر', courier: 'مندوب', prospect: 'شريك جديد' };
-    const EXP = { answer: ['green', 'يجاوب'], escalate: ['amber', 'يرفع للإدارة'], complaint: ['red', 'يسجّل شكوى'] };
+    const EXP = { answer: ['green', 'يجاوب'], either: ['green', 'يجاوب (والقرار للإدارة)'], escalate: ['amber', 'يرفع للإدارة'], complaint: ['red', 'يسجّل شكوى'] };
     let filter = '';
     const draw = (rep) => {
       const pct = rep && rep.done ? Math.round((rep.passed / rep.done) * 100) : 0;
