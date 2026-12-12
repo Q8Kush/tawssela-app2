@@ -7,6 +7,7 @@
 //   { wait: true }                       waiting for delegated sub-tasks (re-run when they finish)
 //   { approval: { summary, ... } }        waiting for the owner's decision on a proposal
 //   { escalate: { summary, ... } }        needs the General Manager (cannot be resolved by rules)
+import { bossName } from './names.js';
 import { arNorm } from '../db.js';
 import { CATEGORY_AR } from './tools.js';
 
@@ -28,12 +29,12 @@ export const PLAYBOOKS = {
     title: (r) => `مراجعة طلب تسجيل المندوب #${r.userId}`,
     run(task, ctx) {
       const app = must(ctx, 'couriers.application', { userId: task.refs.userId });
-      if (!app.found) return { done: { summary: `يا مدير، المندوب #${task.refs.userId} ما موجود في السجلات.` } };
+      if (!app.found) return { done: { summary: `يا ${bossName()}، المندوب #${task.refs.userId} ما موجود في السجلات.` } };
       if (app.status !== 'pending') return { done: { summary: `طلب ${app.name} ما عاد معلّق (الحالة: ${app.status}) — ما في إجراء مطلوب.`, application: app } };
       const facts = [`رقم الهاتف ${app.phoneVerified ? 'مؤكد بواتساب' : 'غير مؤكد'}`, `المركبة: ${app.vehicle}`];
       if (!app.complete) {
         const r = ctx.call('notify.missing_docs', { targetType: 'courier', targetId: app.userId }, { idem: `missing:courier:${app.userId}:${today()}` });
-        return { done: { summary: `يا مدير، طلب المندوب ${app.name} ناقص: ${list(app.missing)}. ${r.ok && r.data.sent ? 'أرسلت ليه إشعار يكمّلها.' : `ما أرسلت إشعار (${r.ar || r.data?.reason}).`}`, application: app, facts, notified: !!(r.ok && r.data.sent) } };
+        return { done: { summary: `يا ${bossName()}، طلب المندوب ${app.name} ناقص: ${list(app.missing)}. ${r.ok && r.data.sent ? 'أرسلت ليه إشعار يكمّلها.' : `ما أرسلت إشعار (${r.ar || r.data?.reason}).`}`, application: app, facts, notified: !!(r.ok && r.data.sent) } };
       }
       const reason = `ملف ${app.name}: كل المستندات المطلوبة مرفوعة. ${app.phoneVerified ? 'رقم الهاتف مؤكد بواتساب.' : '⚠️ رقم الهاتف لم يُؤكَّد بواتساب (حساب قديم).'} القواعد بتتأكد من وجود الملفات بس — صحة الصور محتاجة نظرتك قبل الموافقة.`;
       const p = ctx.call('propose.courier_decision', { userId: app.userId, decision: 'approve', reason, evidence: facts });
@@ -88,7 +89,7 @@ export const PLAYBOOKS = {
       const gaps = [...app.missing.map((d) => `مستند ناقص: ${d}`), ...app.invalid.map((d) => `مستند مرفوض: ${d}`), ...app.missingInfo.map((i) => `بيانات ناقصة: ${i}`), ...(!app.feeCleared && app.regFee.status !== 'submitted' ? [`رسوم التسجيل: ${app.regFee.statusAr} (${n(app.regFee.amount)} ج.س)`] : [])];
       if (gaps.length) {
         const r = app.missing.length || app.invalid.length ? ctx.call('notify.missing_docs', { targetType: 'store', targetId: app.storeId }, { idem: `missing:store:${app.storeId}:${today()}` }) : null;
-        return { done: { summary: `يا مدير، عندنا طلب انضمام ${app.name} لكن في نواقص: ${list(gaps)}.${r ? (r.ok && r.data.sent ? ' أرسلت لصاحب المنشأة إشعار يكمّلها.' : ` ما أرسلت إشعار (${r.ar || r.data?.reason}).`) : ''}`, application: app, gaps } };
+        return { done: { summary: `يا ${bossName()}، عندنا طلب انضمام ${app.name} لكن في نواقص: ${list(gaps)}.${r ? (r.ok && r.data.sent ? ' أرسلت لصاحب المنشأة إشعار يكمّلها.' : ` ما أرسلت إشعار (${r.ar || r.data?.reason}).`) : ''}`, application: app, gaps } };
       }
       if (!app.feeCleared) {
         const f = app.regFee;
@@ -250,7 +251,7 @@ export const PLAYBOOKS = {
       }
       const base = { complaint: { id: c.id, code: c.code, category: c.category }, facts, claim: { text: claim, verified: false }, unverifiedColleagueReports: unverifiedKids };
       if (!recommendation) {
-        return { escalate: { ...base, summary: `يا مدير، الشكوى ${c.code} (${CATEGORY_AR[c.category]}) ما في سجل يثبتها أو ينفيها${facts.length ? `. الموثّق: ${list(facts)}` : ''}. ادعاء العميل (غير موثّق): «${claim}». محتاجة مراجعة بشرية.` } };
+        return { escalate: { ...base, summary: `يا ${bossName()}، الشكوى ${c.code} (${CATEGORY_AR[c.category]}) ما في سجل يثبتها أو ينفيها${facts.length ? `. الموثّق: ${list(facts)}` : ''}. ادعاء العميل (غير موثّق): «${claim}». محتاجة مراجعة بشرية.` } };
       }
       const p = ctx.call('propose.complaint_resolution', { complaintId: c.id, resolution: recommendation, evidence: facts });
       if (!p.ok) return { escalate: { ...base, summary: `توصيتي للشكوى ${c.code}: ${recommendation} — لكن ما قدرت أرفع طلب الموافقة (${p.ar}).` } };
@@ -287,7 +288,7 @@ export const PLAYBOOKS = {
       const types = {};
       for (const i of d.issues) types[i.ar] = (types[i.ar] || 0) + 1;
       const s = Object.entries(types).map(([k, v]) => `${k}: ${v}`).join('\n• ');
-      return { escalate: { summary: `يا مدير، لقيت ${d.count} فرق مالي في آخر ${d.days} يوم${y ? (y.confirmed ? '، ويوسف أكّدها بمراجعة مستقلة' : '، لكن يوسف ما قدر يأكدها كلها') : ''}:\n• ${s}`, ...d, independentReview: y || null } };
+      return { escalate: { summary: `يا ${bossName()}، لقيت ${d.count} فرق مالي في آخر ${d.days} يوم${y ? (y.confirmed ? '، ويوسف أكّدها بمراجعة مستقلة' : '، لكن يوسف ما قدر يأكدها كلها') : ''}:\n• ${s}`, ...d, independentReview: y || null } };
     },
   },
   'maryam.payments_followup': {
@@ -386,7 +387,7 @@ export const PLAYBOOKS = {
         const a = ctx.call('alert.risk', {}, { idem: `risk:${Math.floor(Date.now() / (12 * 3600e3))}` });
         alerted = !!(a.ok && a.data?.sent);
       }
-      return { done: { summary: `يا مدير، مستوى المخاطر ${r.levelAr} — ${r.total} مؤشر للمراجعة:\n${lines.join('\n')}\n${alerted ? 'أرسلت ليك إنذاراً مبكراً.' : ''} المؤشرات دي للمراجعة وليست إدانة؛ أي إجراء قرارك.`.trim(), ...r, alerted } };
+      return { done: { summary: `يا ${bossName()}، مستوى المخاطر ${r.levelAr} — ${r.total} مؤشر للمراجعة:\n${lines.join('\n')}\n${alerted ? 'أرسلت ليك إنذاراً مبكراً.' : ''} المؤشرات دي للمراجعة وليست إدانة؛ أي إجراء قرارك.`.trim(), ...r, alerted } };
     },
   },
 

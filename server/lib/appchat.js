@@ -14,6 +14,7 @@ import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
 import { storeAvailability } from './geo.js';
 import { publicHandbook } from '../ai/knowledge.js';
 import { relevantAnswers, STYLE } from '../ai/trainingbank.js';
+import { callName } from '../ai/names.js';
 import { HttpError } from './http.js';
 import { openCase, handleChoice, partyText, kindOf } from './disputes.js';
 
@@ -97,7 +98,7 @@ export function openThread(user, { orderId = null, greet = null } = {}) {
   const code = `CHT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const id = Number(q.run('INSERT INTO chat_threads(code, user_id, role, order_id) VALUES (?,?,?,?)', code, user.id, role, orderId || null).lastInsertRowid);
   t = reload(id);
-  const m = greet ? { text: greet.text, meta: greet.meta || { choices: DEPTS[role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) } } : menuFor(t, String(user.name || '').split(/\s+/)[0]);
+  const m = greet ? { text: greet.text, meta: greet.meta || { choices: DEPTS[role].map((d) => ({ id: `dept:${d.key}`, label: d.label })) } } : menuFor(t, callName(user));
   if (orderId && !greet) {
     const o = q.get('SELECT code FROM orders WHERE id = ?', orderId);
     if (o) m.text += `\n\n(المحادثة بخصوص الطلب ${o.code})`;
@@ -115,7 +116,7 @@ function orderFacts(id, userId, field = 'customer_id') {
     timeline: q.all('SELECT to_status, note, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id).map((e) => ({ status: STATUS_AR[e.to_status] || e.to_status, note: e.note, at: e.created_at })) };
 }
 function factsFor2(t, user, text) {
-  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, type: ROLE_AR[t.role] }, policies: publicHandbook(), approvedAnswers: relevantAnswers(text, { aud: t.role }) };
+  const base = { platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت).', now: now(), person: { name: user.name, callName: callName(user), type: ROLE_AR[t.role] }, policies: publicHandbook(), approvedAnswers: relevantAnswers(text, { aud: t.role }) };
   const m = /\bTW\s?(\d{6})\b/i.exec(String(text));
   if (t.role === 'customer') {
     const f = { ...base, ...factsFor(`app:${user.id}`, user, text) };

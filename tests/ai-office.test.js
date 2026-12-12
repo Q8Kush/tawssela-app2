@@ -214,7 +214,8 @@ test('rules fallback (no AI provider): Sudanese commands become delegated, verif
   assert.ok(kids.some((k) => k.assignee === 'khalid') && kids.some((k) => k.assignee === 'youssef'));
   const chat = await ok(api('GET', '/api/ai/chat?to=ahmed', { token: owner }));
   assert.equal(chat.messages.at(-1).sender, 'ahmed');
-  assert.match(chat.messages.at(-1).body, /يا مدير/);
+  assert.match(chat.messages.at(-1).body, new RegExp(`يا ${q.get("SELECT name FROM users WHERE role = 'super_admin' AND status = 'active' ORDER BY id LIMIT 1").name.split(/\s+/)[0]}`), 'the owner is called by his name');
+  assert.doesNotMatch(chat.messages.at(-1).body, /يا مدير/);
 
   // Free request with no matching rule: recorded as a follow-up + current briefing, never "didn't understand".
   await ok(api('POST', '/api/ai/chat?wait=1', { token: owner, body: { to: 'ahmed', text: 'عاوز خطة توسع لمدينة بورتسودان' } }));

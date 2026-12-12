@@ -13,6 +13,7 @@
 // Replies stay inside the customer-opened 24-hour window, so they are free. Every message in/out is logged for
 // the staff transcript and for conversation context.
 import { relevantAnswers, confidentAnswer, STYLE } from '../ai/trainingbank.js';
+import { callName } from '../ai/names.js';
 import { publicHandbook } from '../ai/knowledge.js';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
@@ -36,6 +37,8 @@ const SIGN = { sarah: '— سارة، خدمة العملاء 🎧', omar: '— 
 
 const publicUrl = () => process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'http://localhost:8080');
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+// how this sender is called: a store by its store name, everyone else by first name
+const nameOf = (cust, accounts) => (cust ? firstName(cust.name) : callName(accounts?.[0]));
 const money = (n) => `${Number(n || 0).toLocaleString('en-US')} ج.س`;
 /** Arabic normaliser for matching: hamza/alef forms, ta marbuta, alef maqsura, diacritics, tatweel, Arabic digits. */
 export const norm = (t) => String(t || '')
@@ -269,7 +272,7 @@ export async function resolveByEmployee(from, dept, body, cust, accounts, extra 
   const dry = !!extra.dry; // the employees' exam (lib/aiexam.js): same prompt and checks, nothing recorded or sent
   if (!llmEnabled()) return null;
   const emp = DEPT_EMP[dept]?.[0] || 'sarah';
-  const facts = { ...factsFor(from, cust, body), ...deptFacts(dept, accounts.filter(Boolean), extra) };
+  const facts = { ...factsFor(from, cust, body), ...deptFacts(dept, accounts.filter(Boolean), extra), person: { callName: nameOf(cust, accounts.filter(Boolean)) || null } };
   const sys = `${ROLE[emp] || ROLE.sarah}
 إنت موظف في تطبيق «زول فود» وبترد على عميل في واتساب بنفسك وفوراً — ما في موظف بشري حيرد بعدك، فحل المشكلة بالكامل في ردك.
 اكتب بالعربي بلهجة سودانية مهذبة، رسالة واحدة واضحة (حتى 7 أسطر)، وابدأ بتقديم نفسك باسمك.
@@ -331,7 +334,7 @@ export function whatsappComplaintUpdate(complaintId, text) {
 
 // ---------------- the desk ----------------
 export function instant(intent, from, cust, accounts, text) {
-  const name = firstName((cust || accounts[0])?.name);
+  const name = nameOf(cust, accounts);
   const masked = `…${String(from).slice(-4)}`;
   switch (intent) {
     case 'menu': case 'greet': setSession(from, 'menu'); return MENU(name);
@@ -429,7 +432,7 @@ export function handleSupportMessage(from, text) {
     if (intent) return done(instant(intent, from, cust, accounts, body), 'rules');
 
     // Layer 2: smart answer (fast AI, grounded in facts), with a safe fallback
-    const name = firstName((cust || accounts[0])?.name);
+    const name = nameOf(cust, accounts);
     return aiAnswer(from, cust, body).then((a) => {
       if (a?.reply) return done(`${a.reply}\n${SIGN.sarah}`, `ai:${a.provider}`);
       if (a && a.route === 'complaint' && isQuestionNotComplaint(body)) return done(handoff(from, /شكو/.test(norm(body)) ? 'complaint' : 'other', body, cust, accounts), 'ai-route:question');

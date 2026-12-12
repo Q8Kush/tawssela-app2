@@ -153,6 +153,22 @@ test('when the free AI quota runs out, the exam pauses instead of failing employ
   } finally { L.setLlmTransport(null); delete process.env.GEMINI_API_KEY; L.resetLlmState(); }
 });
 
+test('people are called by their registered name — a store by its store name, never «يا مدير»', async () => {
+  const N = await import('../server/ai/names.js');
+  const burgerOwner = q.get("SELECT u.* FROM users u JOIN stores s ON s.owner_id = u.id WHERE s.name = 'برجر هاوس'");
+  assert.equal(N.callName(burgerOwner), 'برجر هاوس');
+  const courier = q.get("SELECT * FROM users WHERE role = 'courier' LIMIT 1");
+  assert.equal(N.callName(courier), courier.name.split(/\s+/)[0]);
+  const boss = q.get("SELECT name FROM users WHERE role = 'super_admin' AND status = 'active' ORDER BY id LIMIT 1").name.split(/\s+/)[0];
+  assert.equal(N.bossName(), boss);
+  const A = await import('../server/ai/ahmed.js');
+  for (const f of ['agent', 'ahmed', 'meetings', 'playbooks']) {
+    const src = fs.readFileSync(new URL(`../server/ai/${f}.js`, import.meta.url), 'utf8');
+    assert.ok(!/['`"]([^'`"]*)يا مدير/.test(src.replace(/«يا مدير» أو «يا مشرف»/g, '')), `${f}: no «يا مدير» left`);
+  }
+  void A;
+});
+
 test('the grader: wrong action, missing facts, phone numbers, money promises and «I don\'t know» fail', () => {
   const e = T.trainingBank().find((x) => x.q === 'ممكن ادفع كاش لما الطلب يوصل؟');
   assert.equal(X.grade(e, { action: 'answer', text: e.ans }).pass, true);

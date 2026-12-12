@@ -23,7 +23,7 @@ function wireVoice(form, send, api) {
   // Any tap on the form unlocks audio for later spoken replies (required by iPhone/Safari).
   form.addEventListener('pointerdown', primeSpeech, { capture: true });
   form.addEventListener('submit', primeSpeech, { capture: true });
-  spk?.addEventListener('click', () => { if (!autoSpeak.get()) speak('تمام يا مدير، الردود حتكون بالصوت', 'ahmed'); const on = !autoSpeak.get(); autoSpeak.set(on); spk.textContent = on ? '🔊' : '🔇'; if (!on) stopSpeaking(); toast(on ? (arabicVoiceAvailable() ? 'الردود حتُقرأ بصوت' : 'الردود حتُقرأ بصوت (لا يوجد صوت عربي مثبت في جهازك، سيُستخدم الصوت الافتراضي)') : 'أوقفت القراءة الصوتية'); });
+  spk?.addEventListener('click', () => { if (!autoSpeak.get()) speak(`تمام يا ${String(api.user?.name || '').trim().split(/\s+/)[0] || ''}، الردود حتكون بالصوت`, 'ahmed'); const on = !autoSpeak.get(); autoSpeak.set(on); spk.textContent = on ? '🔊' : '🔇'; if (!on) stopSpeaking(); toast(on ? (arabicVoiceAvailable() ? 'الردود حتُقرأ بصوت' : 'الردود حتُقرأ بصوت (لا يوجد صوت عربي مثبت في جهازك، سيُستخدم الصوت الافتراضي)') : 'أوقفت القراءة الصوتية'); });
   let stop = null;
   mic?.addEventListener('click', () => {
     if (stop) { stop(); return; }

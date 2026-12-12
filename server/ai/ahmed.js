@@ -1,6 +1,7 @@
 // Ahmed — rules-based executive orchestrator. He matches the owner's message against known intents (Sudanese and
 // standard Arabic phrasings), delegates to the right employees, waits, verifies their results, and replies once.
 // No generative AI is used: unknown requests get a clarification, never a guess. Chat can never approve anything.
+import { bossName } from './names.js';
 import { arNorm } from '../db.js';
 import { EMPLOYEES } from './employees.js';
 
@@ -85,14 +86,14 @@ export const AHMED_PLAYBOOKS = {
       const { text, thread } = task.refs;
       const talk = smallTalk(text || '');
       if (talk) {
-        const reply = talk === 'thanks' ? 'العفو يا مدير.' : `مرحب يا مدير، أنا ${EMPLOYEES[who].name} — ${EMPLOYEES[who].title}. ${EMPLOYEES[who].scope}`;
+        const reply = talk === 'thanks' ? `العفو يا ${bossName()}.` : `مرحب يا ${bossName()}، أنا ${EMPLOYEES[who].name} — ${EMPLOYEES[who].title}. ${EMPLOYEES[who].scope}`;
         ctx.say(reply, 'text', 'owner', thread);
         return { done: { summary: reply, posted: true } };
       }
       const { intents } = parseCommand(text || '', who);
       const list = intents.length ? intents : [{ who, ar: `ملخص ${EMPLOYEES[who].name}`, kind: OVERVIEW_KIND[who], args: {} }];
       const ids = list.filter((i) => i.kind).map((i) => ctx.spawnRoot(who, i.kind, { ...i.args, thread }, i.ar));
-      const reply = intents.length ? `حاضر يا مدير، بديت في: ${list.map((i) => i.ar).join('، ')}.` : `يا مدير، الطلب دا محتاج الذكاء الاصطناعي وهو غير متاح الآن، فسجلته وبرسل ليك ملخص قسمي الحالي من البيانات.`;
+      const reply = intents.length ? `حاضر يا ${bossName()}، بديت في: ${list.map((i) => i.ar).join('، ')}.` : `يا ${bossName()}، الطلب دا محتاج الذكاء الاصطناعي وهو غير متاح الآن، فسجلته وبرسل ليك ملخص قسمي الحالي من البيانات.`;
       ctx.say(`${reply} (مهمة ${ids.map((i) => `#${i}`).join('، ')})`, 'plan', 'owner', thread);
       return { done: { summary: reply, posted: true } };
     },
@@ -110,14 +111,14 @@ export const AHMED_PLAYBOOKS = {
           const brief = ctx.briefing();
           const reply = talk === 'who'
             ? `أنا أحمد، المدير التنفيذي للمكتب الإلكتروني. بستلم أوامرك، بوزّعها على الفريق، بتابع التنفيذ وبراجع النتائج قبل ما أرفعها ليك. الفريق:\n${Object.entries(EMPLOYEES).filter(([k]) => k !== 'ahmed').map(([, e]) => `• ${e.name} — ${e.title}`).join('\n')}\n\n${helpText()}`
-            : talk === 'thanks' ? 'العفو يا مدير، تحت أمرك في أي وقت.' : `وعليكم السلام ومرحب يا مدير 🌷 دا الوضع الآن:\n${brief}`;
+            : talk === 'thanks' ? `العفو يا ${bossName()}، تحت أمرك في أي وقت.` : `وعليكم السلام ومرحب يا ${bossName()} 🌷 دا الوضع الآن:\n${brief}`;
           ctx.say(reply, 'text', 'owner', thread);
           return { done: { summary: reply, posted: true } };
         }
         const meet = meetingRequest(text);
         if (meet) {
           const m = ctx.startMeeting(meet.topic, meet.participants);
-          const reply = `تمام يا مدير، بديت الاجتماع رقم ${m.id} مع ${meet.participants.map((k) => EMPLOYEES[k].name).join('، ')}. ادخل تبويب «الاجتماعات» عشان تتابع وتشارك — كل زميل حيعرض ملخص قسمه.`;
+          const reply = `تمام يا ${bossName()}، بديت الاجتماع رقم ${m.id} مع ${meet.participants.map((k) => EMPLOYEES[k].name).join('، ')}. ادخل تبويب «الاجتماعات» عشان تتابع وتشارك — كل زميل حيعرض ملخص قسمه.`;
           ctx.say(reply, 'plan', 'owner', thread);
           return { done: { summary: reply, posted: true, meetingId: m.id } };
         }
@@ -129,7 +130,7 @@ export const AHMED_PLAYBOOKS = {
         if (!intents.length) {
           // Not matched by any rule: never drop the request — record it for follow-up and give the current picture.
           const followId = ctx.followUp(text);
-          const reply = `يا مدير، سجلت طلبك «${String(text).slice(0, 120)}» كمهمة متابعة رقم #${followId} عشان ما يضيع، وحتشوفه في «المهام المُصعّدة». الطلبات الحرة دي محتاجة الذكاء الاصطناعي، وهو غير متاح في اللحظة دي (بيرجع تلقائياً أول ما يتوفر مزوّد).\nفي الأثناء، دا آخر وضع:\n${ctx.briefing()}\n\n${helpText()}`;
+          const reply = `يا ${bossName()}، سجلت طلبك «${String(text).slice(0, 120)}» كمهمة متابعة رقم #${followId} عشان ما يضيع، وحتشوفه في «المهام المُصعّدة». الطلبات الحرة دي محتاجة الذكاء الاصطناعي، وهو غير متاح في اللحظة دي (بيرجع تلقائياً أول ما يتوفر مزوّد).\nفي الأثناء، دا آخر وضع:\n${ctx.briefing()}\n\n${helpText()}`;
           ctx.say(reply, 'text', 'owner', thread);
           return { done: { summary: reply, posted: true, followUp: followId } };
         }
@@ -150,7 +151,7 @@ export const AHMED_PLAYBOOKS = {
             }
           }
         }
-        ctx.say(`تمام يا مدير. الخطة:\n• ${plan.join('\n• ')}${review ? '\n• بعد ما يخلصوا، يوسف حيراجع النتائج' : ''}`, 'plan', 'owner', thread);
+        ctx.say(`تمام يا ${bossName()}. الخطة:\n• ${plan.join('\n• ')}${review ? '\n• بعد ما يخلصوا، يوسف حيراجع النتائج' : ''}`, 'plan', 'owner', thread);
         ctx.setRefs({ stage: review ? 'work_then_review' : 'work' });
         return ctx.children().length ? { wait: true } : { done: { summary: plan.join('\n'), posted: true } };
       }
@@ -168,7 +169,7 @@ export const AHMED_PLAYBOOKS = {
         const summary = k.result?.summary || k.error || '';
         lines.push(`${STATUS_WORD[k.status] || k.status} ${who} — ${k.title}${v.verified ? '' : ` (غير متحقق: ${v.reason})`}\n${summary}`);
       }
-      const reply = `يا مدير، دي النتائج بعد ما راجعتها:\n\n${lines.join('\n\n')}`;
+      const reply = `يا ${bossName()}، دي النتائج بعد ما راجعتها:\n\n${lines.join('\n\n')}`;
       ctx.say(reply, 'result', 'owner', thread);
       return { done: { summary: reply, posted: true, children: kids.map((k) => ({ id: k.id, status: k.status })) } };
     },

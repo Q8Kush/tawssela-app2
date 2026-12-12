@@ -2,6 +2,7 @@
 // Operations Engine. The model never touches the database: it can only call the employee's allowlisted tools (plus
 // delegation / consultation / meetings), each permission-checked and audited. If no provider is available the turn
 // falls back to the rules engine, so the owner always gets an answer.
+import { bossName } from './names.js';
 import { staffHandbook, expertiseFor, METHOD } from './knowledge.js';
 import { q, getSetting } from '../db.js';
 import { EMPLOYEES, EMPLOYEE_KEYS, DELEGATION } from './employees.js';
@@ -92,7 +93,7 @@ ${e.kpis?.length ? `مؤشرات أدائك (بتتقاس عليها): ${e.kpis.
 الفريق:
 ${team}
 
-طريقة الكلام: لهجة سودانية مهنية ومحترمة (مثلاً: «يا مدير»، «راجعت»، «في معلومة ناقصة»، «الموضوع محتاج موافقتك»). ردود واضحة ومختصرة ومنظمة. ما تكتب بالإنجليزي إلا لأسماء تقنية.
+طريقة الكلام: نادِ صاحب التطبيق باسمه «${bossName()}» (مثلاً «أهلاً يا ${bossName()}»)، وأي شخص تاني باسمه المسجّل والمتجر باسم المتجر — ممنوع المناداة بالصفة زي «يا مدير» أو «يا مشرف». لهجة سودانية مهنية ومحترمة (مثلاً: «راجعت»، «في معلومة ناقصة»، «الموضوع محتاج موافقتك»). ردود واضحة ومختصرة ومنظمة. ما تكتب بالإنجليزي إلا لأسماء تقنية.
 
 قواعد إلزامية:
 1. أي رقم أو معلومة عن التطبيق لازم تجيبها من الأدوات. ما تخترع أرقام أو أحداث أو أسماء أبداً. لو البيانات ما متوفرة قول كدا بوضوح.
@@ -193,7 +194,7 @@ export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, 
       const msg = r.message;
       const calls = msg.tool_calls || [];
       if (!calls.length) {
-        const text = String(msg.content || '').trim() || 'تمام يا مدير.';
+        const text = String(msg.content || '').trim() || `تمام يا ${bossName()}.`;
         postMessage({ thread, taskId, sender: employeeKey, recipient, kind: depth ? 'text' : 'result', body: text, meta: { mode: 'ai', provider, model } });
         setTaskStatus(taskId, 'completed', { result: { summary: text, mode: 'ai', provider, model }, lease_until: null });
         return { text, mode: 'ai', provider, taskId };

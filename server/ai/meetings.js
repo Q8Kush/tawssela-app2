@@ -1,6 +1,7 @@
 // Meetings: a shared room (thread "meeting:<id>") between the General Manager, Ahmed (moderator) and chosen employees.
 // With AI available, each participant speaks from their own data and tools; otherwise each participant presents their
 // rules-based department summary and Ahmed records the minutes. Every statement is stored in ai_messages.
+import { bossName } from './names.js';
 import { q } from '../db.js';
 import { EMPLOYEES, EMPLOYEE_KEYS } from './employees.js';
 import { postMessage, createTask, getTask, employee } from './engine.js';
@@ -57,7 +58,7 @@ export function startMeeting({ topic, participants, by = 'owner' }) {
       const r = await runAgent({ employeeKey: 'ahmed', thread: `meeting:${id}`, prompt: `افتتح الاجتماع باختصار: رحّب بالمدير والحضور، واعرض جدول أعمال قصير حول «${topic}». لا تستدعِ الزملاء الآن — كل واحد حيتكلم بدوره.`, depth: 1, meetingId: id, meetingParticipants: ['ahmed', ...parts], topic, recipient: null }).catch(() => ({ mode: 'error' }));
       opened = r.mode !== 'error';
     }
-    if (!opened) say(m, 'ahmed', `أهلاً يا مدير. بنبدأ الاجتماع حول «${topic}». كل زميل حيعرض ملخص قسمه من البيانات الحالية، وبعدها بلخّص النقاط.`, { mode: 'rules' });
+    if (!opened) say(m, 'ahmed', `أهلاً يا ${bossName()}. بنبدأ الاجتماع حول «${topic}». كل زميل حيعرض ملخص قسمه من البيانات الحالية، وبعدها بلخّص النقاط.`, { mode: 'rules' });
     for (const k of parts) await speak(m, k, `اعرض في الاجتماع ملخص قسمك المتعلق بموضوع «${topic}» من البيانات الفعلية (استخدم أدواتك)، واقترح نقطة أو نقطتين للنقاش.`);
     await summarize(m, false);
   });
@@ -74,7 +75,7 @@ async function summarize(m, final) {
     } catch { /* rules */ }
   }
   const points = rows.filter((r) => r.sender !== 'owner' && r.sender !== 'ahmed').map((r) => `• ${EMPLOYEES[r.sender]?.name || r.sender}: ${r.body.split('\n')[0].slice(0, 220)}`);
-  const text = `${final ? '📝 محضر الاجتماع' : 'ملخص ما عُرض'} — «${m.topic}»:\n${points.join('\n') || '• لا توجد مداخلات.'}\n${final ? 'القرارات المطلوبة منك تجدها في «الموافقات» و«المهام المُصعّدة».' : 'يا مدير، شنو توجيهاتك؟ اكتب سؤالك أو اذكر اسم الزميل اللي عاوزه يرد.'}\n(تنفيذ آلي بقواعد — الذكاء الاصطناعي غير متاح الآن)`;
+  const text = `${final ? '📝 محضر الاجتماع' : 'ملخص ما عُرض'} — «${m.topic}»:\n${points.join('\n') || '• لا توجد مداخلات.'}\n${final ? 'القرارات المطلوبة منك تجدها في «الموافقات» و«المهام المُصعّدة».' : `يا ${bossName()}، شنو توجيهاتك؟ اكتب سؤالك أو اذكر اسم الزميل اللي عاوزه يرد.`}\n(تنفيذ آلي بقواعد — الذكاء الاصطناعي غير متاح الآن)`;
   say(m, 'ahmed', text, { mode: 'rules' });
   if (final) q.run('UPDATE ai_meetings SET summary = ? WHERE id = ?', text, m.id);
 }
@@ -95,7 +96,7 @@ export function meetingMessage(id, text, { voice = false } = {}) {
     // Rules: named employees re-present their data; otherwise Ahmed routes by topic or asks whom to involve.
     const { parseCommand } = await import('./ahmed.js');
     const targets = named.length ? named : [...new Set(parseCommand(text).intents.map((i) => i.who).filter((w) => m.participants.includes(w)))];
-    if (!targets.length) { say(m, 'ahmed', `سجلت ملاحظتك يا مدير. حدد اسم الزميل اللي عاوزه يرد (${m.participants.map((k) => EMPLOYEES[k].name).join('، ')})، أو اطلب مني أقفل الاجتماع بالمحضر.\n(تنفيذ آلي بقواعد — الذكاء الاصطناعي غير متاح الآن)`, { mode: 'rules' }); return; }
+    if (!targets.length) { say(m, 'ahmed', `سجلت ملاحظتك يا ${bossName()}. حدد اسم الزميل اللي عاوزه يرد (${m.participants.map((k) => EMPLOYEES[k].name).join('، ')})، أو اطلب مني أقفل الاجتماع بالمحضر.\n(تنفيذ آلي بقواعد — الذكاء الاصطناعي غير متاح الآن)`, { mode: 'rules' }); return; }
     for (const k of targets) await speak(m, k, text);
   });
 }
