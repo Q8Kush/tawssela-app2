@@ -1,4 +1,5 @@
 // Order engine: pricing/quotes, promo validation, placement, and an atomic state machine.
+import { openRefund } from './refunds.js';
 import { handoverCode, handoverRequired } from './handover.js';
 import { attributeOrder } from './ads.js';
 import crypto from 'node:crypto';
@@ -256,6 +257,7 @@ function flagPaidVoid(o, why) {
   if (o.payment_method !== 'direct_store' || !o.payment_receipt) return;
   q.run('UPDATE orders SET needs_review = 1 WHERE id = ?', o.id);
   q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', o.id, o.status, o.status, null, 'system', `${why} — العميل أرفق إيصال تحويل: يجب التأكد من إرجاع المبلغ له`);
+  openRefund(o); // the store returns the transfer within the deadline, with proof (lib/refunds.js)
 }
 
 export function merchantAccept(order, user, prepMinutes, { paymentConfirmed = false } = {}) {

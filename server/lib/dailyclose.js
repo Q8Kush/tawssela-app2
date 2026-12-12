@@ -7,6 +7,7 @@
 // Stores transfer and enter the transfer number in their app; Tawseela matches it against the bank account. A store that
 // has not paid gets a reminder after the deadline and, if still unpaid, stops receiving new orders until it pays.
 // Money is never moved automatically: every transfer is made by a person in the bank app and recorded here.
+import { applyDeposit } from './deposits.js';
 import { q, tx, getSetting } from '../db.js';
 import { config } from '../config.js';
 import { notify } from './events.js';
@@ -114,9 +115,15 @@ export function storeDuesJob(now = new Date()) {
   for (const s of due) {
     const store = q.get('SELECT id, name, owner_id, finance_hold FROM stores WHERE id = ?', s.party_id);
     if (!store) continue;
-    const owed = fmt(s.remaining - s.pending_payments);
     const h = s.hoursLate;
-    const held = c.holdAfterHours && h >= c.holdAfterHours;
+    let held = c.holdAfterHours && h >= c.holdAfterHours;
+    // Before pausing the store, its security deposit settles what it can (the store is told and tops it up).
+    if (held) {
+      const took = applyDeposit(store.id, s.id);
+      if (took && took.take >= s.remaining - s.pending_payments) continue;
+      if (took) Object.assign(s, getStatement(s.id));
+    }
+    const owed = fmt(s.remaining - s.pending_payments);
     if (c.remindAfterHours !== null && h >= c.remindAfterHours && !s.warned_at) {
       q.run("UPDATE statements SET warned_at = datetime('now'), reminded_at = COALESCE(reminded_at, datetime('now')), nagged_at = datetime('now') WHERE id = ?", s.id);
       notify(store.owner_id, '⚠️ تحذير: ادفع الآن وإلا يُوقف متجرك مؤقتاً', `تأخرتم ${c.remindAfterHours} ساعة عن سداد ${owed} ج.س (كشف #${s.id}) وسُجّلت نقطة حمراء.${c.holdAfterHours ? ` يتوقف استقبال الطلبات بعد ${c.holdAfterHours} ساعة من الإقفال.` : ''} حوّل وأدخل رقم العملية من «التسويات».`, '#/statements');

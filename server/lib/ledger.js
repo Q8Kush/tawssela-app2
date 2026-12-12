@@ -15,7 +15,7 @@ import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
 // Journals that may exist at most once per reference (also enforced by a unique index — see db.js).
-export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'errand_delivered', 'reg_fee', 'ad_campaign', 'store_fine'];
+export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'errand_delivered', 'reg_fee', 'ad_campaign', 'store_fine', 'store_deposit', 'deposit_released', 'refund_on_behalf'];
 
 /** City dimension of a journal, so every report can be scoped to a supervisor's cities. */
 function cityOf(j) {
@@ -195,12 +195,30 @@ export function postAdjustment({ partyType, partyId, orderId, amount, reason, by
 /** Post a verified settlement payment. */
 export function postStatementPayment({ partyType, partyId, direction, amount, method, by, segment, memo }) {
   const party = partyType === 'store' ? 'STORE_RECEIVABLE' : 'COURIER_PAYABLE';
-  const money = method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK';
   const sign = direction === 'to_platform' ? 1 : -1; // to_platform: money in, party balance down
+  // Settled from the store's security deposit: the money is already in ZOL FOOD's account, held for the store.
+  const money = method === 'deposit' ? { account: 'STORE_DEPOSIT', partyType: 'store', partyId, amount: sign * amount }
+    : { account: method === 'cash_office' ? 'PLATFORM_CASH' : 'PLATFORM_BANK', amount: sign * amount };
   return postJournal({
     type: 'statement_payment', refType: partyType, refId: partyId, memo, by, segment,
-    lines: [{ account: money, amount: sign * amount }, { account: party, partyType, partyId, amount: -sign * amount }],
+    lines: [money, { account: party, partyType, partyId, amount: -sign * amount }],
   });
+}
+
+/** Store security deposit: what ZOL FOOD holds for a store (a liability; credit balance). */
+export const depositBalance = (storeId) => -bal('STORE_DEPOSIT', 'store', storeId);
+export function postDepositReceived(dep, store, by = null) {
+  return postJournal({ type: 'store_deposit', refType: 'store_deposit', refId: dep.id, memo: `تأمين ${store.name}${dep.reference ? ` — ${dep.reference}` : ''}`, by, segment: store.vertical, cityId: store.city_id,
+    lines: [{ account: 'PLATFORM_BANK', amount: dep.amount }, { account: 'STORE_DEPOSIT', partyType: 'store', partyId: store.id, amount: -dep.amount }] });
+}
+export function postDepositReleased(dep, store, by = null) {
+  return postJournal({ type: 'deposit_released', refType: 'store_deposit', refId: dep.id, memo: `إرجاع تأمين ${store.name} — ${dep.reference || ''}`, by, segment: store.vertical, cityId: store.city_id,
+    lines: [{ account: 'PLATFORM_BANK', amount: -dep.amount }, { account: 'STORE_DEPOSIT', partyType: 'store', partyId: store.id, amount: dep.amount }] });
+}
+/** ZOL FOOD returned a customer's transfer because the store did not: cash out now, the store owes it (an adjustment). */
+export function postRefundOnBehalf(refund, by) {
+  return postJournal({ type: 'refund_on_behalf', refType: 'order_refund', refId: refund.id, memo: `استرداد للعميل نيابة عن المتجر — ${refund.zol_ref}`, by,
+    lines: [{ account: 'ADJUSTMENTS', amount: refund.amount }, { account: 'PLATFORM_BANK', amount: -refund.amount }] });
 }
 
 /** Registration fee confirmed as received in Tawseela's bank account → revenue. Idempotent per store. */

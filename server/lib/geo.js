@@ -82,7 +82,12 @@ export function nextOpening(store, now = new Date()) {
 }
 export function storeAvailability(store, now = new Date()) {
   if (store.finance_hold || store.fine_hold || store.banned_at) return { open: false, reason: 'المتجر غير متاح مؤقتاً' };
-  if (store.owner_id && q.get('SELECT 1 FROM users WHERE id = ? AND fraud_blocked_at IS NOT NULL', store.owner_id)) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // owner blocked by the financial shield // daily settlement overdue (reason not shown to customers)
+  if (store.owner_id && q.get('SELECT 1 FROM users WHERE id = ? AND fraud_blocked_at IS NOT NULL', store.owner_id)) return { open: false, reason: 'المتجر غير متاح مؤقتاً' }; // owner blocked by the financial shield
+  if (store.deposit_required) { // must keep its security deposit (lib/deposits.js)
+    const need = Number(getSetting('store_deposit_amount', 0)) || 0;
+    const held = need ? -q.get("SELECT COALESCE(SUM(amount),0) AS b FROM ledger_lines WHERE account = 'STORE_DEPOSIT' AND party_type = 'store' AND party_id = ?", store.id).b : 0;
+    if (need && held < need) return { open: false, reason: 'المتجر غير متاح مؤقتاً' };
+  } // daily settlement overdue (reason not shown to customers)
   if (store.op_status === 'closed') return { open: false, reason: 'المتجر مغلق حالياً' };
   if (store.closed_until && store.closed_until >= localDate(now)) {
     const n = nextOpening(store, now);

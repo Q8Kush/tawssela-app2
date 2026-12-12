@@ -1,4 +1,5 @@
 // Background operations: merchant-acceptance timeout, unassigned-order alerts, daily database backups.
+import { refundsJob } from './refunds.js';
 import { q, getSetting } from '../db.js';
 import { cancelOrder } from './orders.js';
 import { audit } from './auth.js';
@@ -135,7 +136,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, chaseUnconfirmedPayments, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping]) {
+    for (const fn of [expireUnacceptedOrders, chaseUnconfirmedPayments, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping, refundsJob]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { checkReceipt, keepReceipt } from '../lib/fraud.js';
 import { applyReferral } from '../lib/loyalty.js';
 import fs from 'node:fs';
-import { q, tx } from '../db.js';
+import { q, tx, getSetting } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
 import { v, parse, phone, password } from '../lib/validate.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, canAccessCity, audit, createSession, revokeSessions, trackStream, closeUserStreams, sessionPolicy } from '../lib/auth.js';
@@ -182,6 +182,7 @@ export function registerAuth(r) {
       const s = q.run(`INSERT INTO stores(owner_id, vertical, name, description, city_id, address, lat, lng, logo, owner_contact, approval_status)
         VALUES (?,?,?,?,?,?,?,?,?,?, 'pending')`, uid, b.store.vertical, b.store.name, b.store.description || '', b.store.cityId, b.store.address, b.store.lat, b.store.lng, logo, b.store.contact || b.phone);
       const storeId = Number(s.lastInsertRowid);
+      if (Number(getSetting('store_deposit_amount', 0)) > 0) q.run('UPDATE stores SET deposit_required = 1 WHERE id = ?', storeId); // new stores keep the security deposit
       saveStoreDocuments(storeId, b.store.vertical, b.documents);
       const f = applyRegistrationFee(storeId, { code: b.regCoupon || null, ref: paidNow ? String(b.regFeeRef).trim() : null, receiptFile: feeReceipt });
       keepReceipt(feeHash, 'reg_fee', storeId, uid);

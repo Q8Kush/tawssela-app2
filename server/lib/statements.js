@@ -252,7 +252,7 @@ export function verifyPayment(paymentId, by, approve, { kind = 'not_received', n
       }
       return getStatement(s.id);
     }
-    const journalId = postStatementPayment({ partyType: s.party_type, partyId: s.party_id, direction: p.direction, amount: p.amount, method: p.method, by: by.id, segment: s.segment, memo: `كشف #${s.id}${p.reference ? ` — ${p.reference}` : ''}` });
+    const journalId = postStatementPayment({ partyType: s.party_type, partyId: s.party_id, direction: p.direction, amount: p.amount, method: p.via_deposit ? 'deposit' : p.method, by: by.id, segment: s.segment, memo: `كشف #${s.id}${p.reference ? ` — ${p.reference}` : ''}` });
     const r = q.run("UPDATE statement_payments SET status = 'verified', verified_by = ?, verified_at = datetime('now'), journal_id = ? WHERE id = ? AND status = 'pending_verification'", by.id, journalId, p.id);
     if (!r.changes) throw conflict('تمت معالجة هذه الدفعة مسبقاً');
     const paid = s.verified_paid + p.amount;

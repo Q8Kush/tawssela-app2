@@ -24,12 +24,14 @@ export const ACCOUNTS = {
   MERCHANT_PAYABLE: { ar: 'مستحقات المتاجر — النموذج القديم', group: 'party', order: 13 },
   COURIER_PAYABLE: { ar: 'مستحقات المناديب (دائن = لهم)', group: 'party', order: 14 },
   COURIER_CASH: { ar: 'نقد لدى المناديب — النموذج القديم', group: 'party', order: 15 },
+  STORE_DEPOSIT: { ar: 'تأمينات المتاجر (دائن = محفوظ لهم)', group: 'party', order: 16 },
 };
 const PNL = Object.keys(ACCOUNTS).filter((k) => ['revenue', 'expense'].includes(ACCOUNTS[k].group));
 const inList = (arr) => `(${arr.map((a) => `'${a}'`).join(',')})`;
 export const JOURNAL_AR = {
   order_delivered_direct: 'طلب مسلَّم', order_delivered: 'طلب مسلَّم (قديم)', adjustment: 'تسوية مالية', statement_payment: 'دفعة كشف',
   reg_fee: 'رسوم تسجيل', ad_campaign: 'حملة ترويج', store_fine: 'غرامة تأخير', courier_settlement: 'تسوية مندوب (قديم)', merchant_settlement: 'تسوية متجر (قديم)',
+  store_deposit: 'تأمين متجر', deposit_released: 'إرجاع تأمين متجر', refund_on_behalf: 'استرداد للعميل نيابة عن متجر',
 };
 export const SEG_AR = { restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' };
 

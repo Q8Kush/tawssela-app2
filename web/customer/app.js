@@ -734,6 +734,23 @@ setInterval(() => document.querySelectorAll('[data-elapsed]').forEach((el) => {
   el.textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }), 1000);
 
+/** A paid order that will not be delivered: give the account to refund to, then confirm the money came back. */
+function refundCard(r) {
+  const sg = r.suggest || {};
+  return html`<div class="card" style="margin-top:.8rem;border:2px solid var(--orange)"><div class="row between wrap"><b>💸 استرداد مبلغك</b><b class="orange">${money(r.amount)}</b></div>
+    <div class="small" style="margin:.3rem 0"><span class="badge amber">${r.statusAr}</span></div>
+    ${r.status === 'awaiting_account' || r.status === 'due' ? html`<p class="tiny muted">${r.status === 'due' ? html`المتجر عنده مهلة لحد ${fmtDateTime(r.dueAt.replace(' ', 'T') + 'Z')} يرجّع المبلغ كامل. لو تأخر، زول فود بترجّعه ليك. تقدر تعدّل الحساب:` : 'أدخل الحساب اللي داير المبلغ يرجع ليه — بعدها المتجر عنده مهلة يرجّعه ويرفع الإيصال.'}</p>
+      <form id="refacc" class="stack" onsubmit="return false">
+        <div class="field"><label>البنك</label><select class="input" name="bank">${['بنكك', 'فوري'].map((b) => html`<option ${(r.bank || sg.bank) === b ? 'selected' : ''}>${b}</option>`)}</select></div>
+        <div class="field"><label>رقم الحساب</label><input class="input num" name="accountNo" dir="ltr" required minlength="6" maxlength="30" pattern="[0-9 ]+" value="${r.accountNo || sg.accountNo || ''}"></div>
+        <div class="field"><label>اسم صاحب الحساب</label><input class="input" name="accountName" required minlength="5" maxlength="80" value="${r.accountName || sg.accountName || ''}"></div>
+        <button class="btn btn-primary btn-sm" data-act="refacc">${r.status === 'due' ? 'تحديث الحساب' : 'إرسال الحساب'}</button></form>` : ''}
+    ${r.status === 'sent' || r.status === 'paid_by_zol' ? html`<p class="small">${r.status === 'sent' ? 'المتجر' : 'زول فود'} حوّل ليك — رقم العملية <b class="num">${r.storeRef || r.zolRef}</b>. اتأكد من حسابك:</p>
+      ${r.status === 'sent' ? html`<div class="row wrap" style="gap:.4rem"><button class="btn btn-success btn-sm" data-act="refok">✓ وصلني</button><button class="btn btn-outline btn-sm" data-act="refno">ما وصلني</button></div>` : ''}` : ''}
+    ${r.status === 'customer_not_received' || r.status === 'store_not_received' ? html`<p class="tiny muted">الإدارة بتراجع الحالة وحنبلّغك. ${r.status === 'store_not_received' ? 'لو متأكد إنك حوّلت، قدّم شكوى ومعاك إيصالك.' : ''}</p>` : ''}
+    ${r.status === 'confirmed' ? html`<p class="small green">وصلك المبلغ ✓</p>` : ''}</div>`;
+}
+
 async function pageOrder({ params }) {
   renderTop({ search: false, title: 'تتبع الطلب', back: '#/orders' });
   if (!requireLogin()) return;
@@ -751,9 +768,10 @@ async function pageOrder({ params }) {
         <div class="tiny" style="opacity:.7">طلب رقم <span class="num">${o.code}</span></div>
         <h2 style="margin:.3rem 0">${failed ? ({ REJECTED: 'تعذر على المتجر قبول طلبك', DELIVERY_FAILED: 'تعذّر توصيل الطلب', CANCELLED: 'تم إلغاء الطلب' }[o.status]) : o.status === 'READY_FOR_PICKUP' ? orderStageAr(o) : isErr && o.status === 'PLACED' ? 'بانتظار تأكيد تحويلك' : STEPS[idx]?.[1]}</h2>
         <p class="small" style="opacity:.85;max-width:70%">${failed ? (o.reject_reason || o.cancel_reason || o.failure_reason || '') : o.status === 'DELIVERED' ? 'بالهناء والشفاء! 🧡' : isErr && o.status === 'PLACED' ? 'فريق زول فود بيطابق تحويلك مع الحساب — عادة خلال دقائق، وبعدها نرسل أقرب مندوب' : eta !== null ? `الوصول المتوقع خلال ${eta} دقيقة تقريباً` : 'سنخبرك فور قبول المتجر'}</p>
-        ${failed && o.payment_status === 'confirmed' ? html`<p class="small" style="color:var(--gold-soft);margin-top:.4rem">دفعت للمتجر مسبقاً؟ تواصل مع الدعم لمتابعة الاسترداد مع المتجر</p>` : ''}
+        ${failed && o.payment_status === 'confirmed' && !o.refund ? html`<p class="small" style="color:var(--gold-soft);margin-top:.4rem">دفعت للمتجر مسبقاً؟ تواصل مع الدعم لمتابعة الاسترداد مع المتجر</p>` : ''}
         ${!failed ? html`<div class="progress" style="margin-top:.9rem;background:rgba(255,255,255,.15)"><i style="width:${((idx + 1) / STEPS.length) * 100}%"></i></div>` : ''}
       </div>
+      ${o.refund ? refundCard(o.refund) : ''}
       ${o.courier && !failed && o.status !== 'DELIVERED' ? html`<div class="card row" style="margin-top:.8rem"><div class="media" style="width:48px;height:48px;border-radius:50%"><span class="emoji" style="font-size:1.6rem">🛵</span></div>
         <div class="grow"><b>${o.courier.name}</b><div class="tiny muted">${VEHICLE_AR[o.courier.vehicle_type]} · ${o.courier.plate || ''} ${o.courier.rating ? html`· ⭐ <span class="num">${o.courier.rating}</span>` : ''}</div></div>
         <a class="btn btn-primary btn-sm" href="tel:${o.courier.phone}">📞 اتصال</a></div>` : ''}
@@ -825,6 +843,17 @@ async function pageOrder({ params }) {
       g.querySelectorAll('button').forEach((x) => x.classList.toggle('on', Number(x.dataset.n) <= rating[g.dataset.k]));
     })));
     view.__actions = {
+      refacc: (btn) => {
+        const f = view.querySelector('#refacc');
+        if (!f.reportValidity()) return;
+        busy(btn, async () => { await api.post(`/api/customer/orders/${o.id}/refund-account`, { bank: f.bank.value, accountNo: f.accountNo.value.trim(), accountName: f.accountName.value.trim() }); toast('تم — المتجر اتبلّغ يرجّع ليك المبلغ', 'success'); load(); });
+      },
+      refok: (btn) => busy(btn, async () => { await api.post(`/api/customer/orders/${o.id}/refund-answer`, { received: true }); toast('شكراً — تم إغلاق الاسترداد', 'success'); load(); }),
+      refno: async (btn) => {
+        const note = await confirmDialog({ title: 'المبلغ ما وصلك؟', message: 'اتأكد من حسابك أولاً. حنبلّغ المتجر والإدارة فوراً.', confirmText: 'إرسال', danger: true, input: { label: 'وش المشكلة؟', required: true, min: 3 } });
+        if (note === false) return;
+        busy(btn, async () => { await api.post(`/api/customer/orders/${o.id}/refund-answer`, { received: false, note }); toast('تم إبلاغ المتجر والإدارة'); load(); });
+      },
       cancel: async () => {
         const reason = await confirmDialog({ title: 'إلغاء الطلب', message: 'يمكنك إلغاء الطلب قبل قبول المتجر فقط.', confirmText: 'إلغاء الطلب', danger: true, choices: ['غيرت رأيي', 'طلبت بالخطأ', 'الوقت طويل'], input: { label: 'سبب الإلغاء', required: true } });
         if (reason) { try { await api.post(`/api/customer/orders/${o.id}/cancel`, { reason }); toast('تم إلغاء الطلب'); load(); } catch (e) { errorToast(e); } }

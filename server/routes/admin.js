@@ -30,6 +30,10 @@ import { saveDataUrl } from '../lib/files.js';
 import * as fraud from '../lib/fraud.js';
 import { assertFreshRef } from '../lib/payref.js';
 import { statsReport } from '../lib/stats.js';
+import * as deposits from '../lib/deposits.js';
+import { limit } from '../lib/security.js';
+import * as refunds from '../lib/refunds.js';
+import * as recon from '../lib/reconcile.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
 import { loyaltyConfig } from '../lib/loyalty.js';
@@ -103,8 +107,11 @@ export function registerAdmin(r) {
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       courierDevices: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE pending_device_id IS NOT NULL AND ${cs.sql}`, ...cs.params).n,
       fraud: q.get('SELECT COUNT(*) AS n FROM users WHERE fraud_blocked_at IS NOT NULL').n,
+      deposits: q.get("SELECT COUNT(*) AS n FROM store_deposits WHERE kind = 'payment' AND status = 'pending'").n,
+      refunds: q.get("SELECT COUNT(*) AS n FROM order_refunds WHERE status IN ('customer_not_received','store_not_received') OR (status = 'due' AND due_at < datetime('now'))").n,
       adjustments: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM adjustment_requests WHERE status = 'pending'").n : 0,
       get couriersNav() { return this.couriers + this.courierDevices; },
+      get payoutsNav() { return this.deposits + this.refunds; },
       liveOrders: q.get(`SELECT COUNT(*) AS n FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) AND ${cs.sql}`, ...ACTIVE, ...cs.params).n,
       codLocked: q.all(`SELECT c.user_id, c.city_id FROM courier_profiles c WHERE c.approval_status='approved' AND ${cs.sql.replace('city_id', 'c.city_id')}`, ...cs.params)
         .filter((c) => courierCodLocked(c.user_id, c.city_id).locked).length,
@@ -1124,6 +1131,65 @@ export function registerAdmin(r) {
     const st = daily.payStore(Number(params.id), user, { reference: b.reference, method: b.method || 'bank_transfer' });
     audit(user, 'payout.store', 'statement', st.id, { reference: b.reference });
     return { statement: st };
+  });
+  // ---------- Store security deposits («التأمين») ----------
+  r.get('/api/admin/deposits', P('finance.view'), () => ({
+    config: deposits.depositConfig(),
+    pending: q.all(`SELECT d.*, s.name AS store FROM store_deposits d JOIN stores s ON s.id = d.store_id WHERE d.kind = 'payment' AND d.status = 'pending' ORDER BY d.id`),
+    stores: q.all('SELECT id, name, deposit_required FROM stores ORDER BY name').map((s) => ({ id: s.id, name: s.name, required: !!s.deposit_required, balance: deposits.depositBalance(s.id), short: deposits.depositShort(s) })),
+  }));
+  r.put('/api/admin/deposits/config', P('finance.settle'), ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse({ amount: v.int({ min: 0, max: 100_000_000 }), refundHours: v.int({ min: 1, max: 168, optional: true }), requireAll: v.bool({ optional: true }) }, body);
+    const before = deposits.depositConfig();
+    const c = deposits.setDepositConfig(b);
+    if (b.requireAll) q.run('UPDATE stores SET deposit_required = 1');
+    audit(user, 'settings.deposit', 'setting', null, { before, after: c, requireAll: !!b.requireAll });
+    return { config: c };
+  });
+  r.put('/api/admin/deposits/store/:id', P('finance.settle'), ownerOnly, ({ user, params, body }) => {
+    const b = parse({ required: v.bool() }, body);
+    q.run('UPDATE stores SET deposit_required = ? WHERE id = ?', b.required ? 1 : 0, Number(params.id));
+    audit(user, 'store.deposit_required', 'store', Number(params.id), { required: b.required });
+    return { ok: true };
+  });
+  r.post('/api/admin/deposits/:id/decide', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ ok: v.bool(), note: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
+    const d = deposits.decideDeposit(Number(params.id), user, b.ok, b.fake ? `⛔ إيصال مزيف${b.note ? ` — ${b.note}` : ''}` : (b.note || ''));
+    audit(user, b.ok ? 'deposit.verified' : 'deposit.rejected', 'store', d.store_id, { amount: d.amount, reference: d.reference });
+    if (!b.ok && b.fake) {
+      const owner = q.get('SELECT owner_id FROM stores WHERE id = ?', d.store_id)?.owner_id;
+      if (owner) fraud.strike(q.get('SELECT * FROM users WHERE id = ?', owner), 'fake_receipt', `تأمين — رقم العملية ${d.reference}`, { reportedBy: user.id });
+    }
+    return { deposit: d };
+  });
+  r.post('/api/admin/deposits/store/:id/release', P('finance.settle'), ownerOnly, requireFreshAuth, ({ user, params, body }) => {
+    const b = parse({ amount: v.int({ min: 1, max: 100_000_000 }), reference: v.str({ min: 4, max: 60 }) }, body);
+    const out = deposits.releaseDeposit(Number(params.id), user, b);
+    audit(user, 'deposit.released', 'store', Number(params.id), b);
+    return { deposit: out };
+  });
+  // ---------- Customer refunds («الاسترداد») ----------
+  r.get('/api/admin/refunds', P('finance.view'), () => ({ refunds: refunds.refundsBoard(), statusAr: refunds.REFUND_AR }));
+  r.post('/api/admin/refunds/:id/zol-pay', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ reference: v.str({ min: 4, max: 60 }) }, body);
+    const out = refunds.zolRefunds(Number(params.id), user, b);
+    audit(user, 'refund.paid_by_zol', 'order', out.order_id, { amount: out.amount, reference: b.reference });
+    return { refund: out };
+  });
+  // ---------- Bank statement reconciliation («مطابقة كشف البنك») ----------
+  const statementShape = { text: v.str({ max: 2_000_000, optional: true }), fileDataUrl: v.str({ max: 14_000_000, optional: true }) };
+  r.post('/api/admin/reconcile', P('finance.settle'), ({ user, body }) => {
+    limit(`reconcile:${user.id}`, 30, 3600e3);
+    const b = parse(statementShape, body);
+    const out = recon.reconcile(b, user);
+    audit(user, 'finance.reconcile', 'settings', out.run, { rows: out.rows, matched: out.matched.length, wrongAmount: out.wrongAmount.length, missing: out.missing.length });
+    return out;
+  });
+  r.post('/api/admin/reconcile/:id/confirm', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ ...statementShape, items: v.arr(v.obj({ kind: v.oneOf(Object.keys(recon.KIND_AR)), id: v.int({ min: 1 }) }), { min: 1, max: 500 }) }, body);
+    const out = recon.confirmMatches(Number(params.id), b.items, user, b);
+    audit(user, 'finance.reconcile_confirm', 'settings', Number(params.id), { confirmed: out.confirmed, skipped: out.skipped.length });
+    return out;
   });
   r.post('/api/admin/payouts/close-now', P('finance.settle'), ({ user }) => {
     const out = daily.runDailyClose(daily.businessDay(), user.id);

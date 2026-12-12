@@ -17,7 +17,7 @@ export async function pagePayouts(_ctx, D) {
   if (!can('finance.view')) return denied(c);
   const settle = can('finance.settle');
   const isOwner = D.isGM ? D.isGM() : api.user?.role === 'super_admin';
-  const d = await api.get('/api/admin/payouts');
+  const [d, dep, rf] = await Promise.all([api.get('/api/admin/payouts'), api.get('/api/admin/deposits'), api.get('/api/admin/refunds')]);
   const cfg = d.config;
   const T = d.totals;
   const missingAcc = d.couriers.filter((x) => x.amount > 0 && !x.payoutAccount).length;
@@ -30,7 +30,7 @@ export async function pagePayouts(_ctx, D) {
         <div class="small muted" style="margin-top:.35rem">آخر إقفال: <b>${d.lastClose.label}</b> ${d.lastClose.done ? html`<span class="green">✓ تم</span>${d.lastClose.summary ? html` — ${d.lastClose.summary.stores} متجر · ${d.lastClose.summary.couriers} مندوب` : ''}` : html`<span class="amber">لم يُنفَّذ بعد</span>`} · الإقفال القادم: ${khTime(d.nextClose)}</div>
         <div class="tiny muted" style="margin-top:.25rem">تذكير المتجر بعد ${cfg.remindAfterHours} ساعة من الإقفال · ${cfg.holdAfterHours ? html`إيقاف استقبال الطلبات بعد ${cfg.holdAfterHours} ساعة حتى يُحوّل` : 'بدون إيقاف تلقائي'}</div>
       </div>
-      <div class="row wrap" style="gap:.4rem">${settle && cfg.cycle === 'daily' && !d.lastClose.done ? html`<button class="btn btn-primary btn-sm" id="close-now">🌙 إقفال الآن</button>` : ''}${isOwner ? html`<button class="btn btn-outline btn-sm" id="cfg">⚙️ إعدادات الإقفال</button>` : ''}</div>
+      <div class="row wrap" style="gap:.4rem">${settle ? html`<button class="btn btn-outline btn-sm" id="recon">📄 مطابقة كشف البنك</button>` : ''}${isOwner ? html`<button class="btn btn-outline btn-sm" id="depcfg">🔐 التأمين والاسترداد</button>` : ''}${settle && cfg.cycle === 'daily' && !d.lastClose.done ? html`<button class="btn btn-primary btn-sm" id="close-now">🌙 إقفال الآن</button>` : ''}${isOwner ? html`<button class="btn btn-outline btn-sm" id="cfg">⚙️ إعدادات الإقفال</button>` : ''}</div>
     </div>
     ${d.bank ? html`<div class="alert info small" style="margin-top:.8rem">🏦 حساب زول فود الذي تحوّل له المتاجر: <b>${d.bank.name}</b> — <b class="num">${d.bank.accountNo}</b> (${d.bank.accountName})</div>`
       : html`<div class="alert warn small" style="margin-top:.8rem">⚠️ لم يُحدَّد حساب زول فود لاستلام التحويلات — أضفه من «رسوم التسجيل والأكواد» (حساب الاستلام) حتى يظهر للمتاجر.</div>`}
@@ -92,6 +92,29 @@ export async function pagePayouts(_ctx, D) {
           <div class="tiny muted">النقاط الحالية ${x.red_points} · مجموع السجل ${x.red_points_total}${x.fine_status ? ` · الغرامة: ${{ awaiting_amount: 'بانتظار تحديد المبلغ', due: 'مستحقة', submitted: 'بانتظار التأكيد', paid: 'مدفوعة', waived: 'معفاة' }[x.fine_status] || ''}` : ''}${x.fine_amount ? ` (${nf.format(x.fine_amount)} ج.س)` : ''}</div></div>
         <a class="btn btn-outline btn-sm" href="#/merchants?open=${x.id}">فتح ملف المتجر</a></div>`)}</div>`
         : !d.fines.length ? html`<p class="small muted">لا توجد غرامات أو متاجر موقوفة ✅</p>` : ''}
+    </section>
+
+    <section class="fin-sec"><h3>⑤ تأمينات المتاجر — طابقها مع حساب زول فود</h3>
+      <p class="tiny muted">${dep.config.amount ? `التأمين المطلوب ${nf.format(dep.config.amount)} ج.س — المتجر الملزَم ما يستقبل طلبات قبل ما يكتمل، ولو تأخر في سداد كشف لحد الإيقاف يُسدَّد من تأمينه تلقائياً ويُطلب منه التكملة.` : 'التأمين غير مفعّل (المبلغ 0) — يفعّله المدير من «🔐 التأمين والاسترداد».'}</p>
+      ${dep.pending.length ? html`<div class="pay-list">${dep.pending.map((x) => html`<div class="card pay-row">
+        <div class="grow"><b>${x.store}</b> <span class="badge">🔐 تأمين</span><div class="small">رقم العملية: <b class="num">${x.reference}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.reference}" data-what="رقم العملية">📋</button></div><div class="tiny muted">${fmtDateTime(x.created_at)}</div></div>
+        <b class="pay-amt">${money(x.amount)}</b>
+        <div class="row wrap" style="gap:.25rem">${x.receipt_file ? html`<button class="btn btn-ghost btn-xs" data-file="${x.receipt_file}">📸 الإشعار</button>` : ''}</div>
+        ${settle ? html`<div class="row wrap" style="gap:.35rem"><button class="btn btn-success btn-sm" data-dep="${x.id}" data-ok="1">✓ وصل</button><button class="btn btn-outline btn-sm" data-dep="${x.id}">⏳ ما وصل</button><button class="btn btn-danger btn-sm" data-dep="${x.id}" data-fake="1">⛔ مزيف</button></div>` : ''}</div>`)}</div>`
+        : html`<p class="small muted">لا توجد تحويلات تأمين بانتظار المطابقة ✅</p>`}
+    </section>
+
+    <section class="fin-sec"><h3>⑥ استرداد مبالغ العملاء — متأخر أو عليه خلاف</h3>
+      <p class="tiny muted">طلب مدفوع ما اتوصّل: المتجر يرجّع المبلغ كامل لحساب العميل خلال ${dep.config.refundHours} ساعة ويرفع الإيصال، والعميل يأكّد. لو المتجر تأخر أو في خلاف، زول فود ممكن ترجّع للعميل من حسابها ويُضاف المبلغ على كشف المتجر.</p>
+      ${rf.refunds.length ? html`<div class="pay-list">${rf.refunds.map((x) => html`<div class="card pay-row">
+        <div class="grow"><b>${x.store}</b> ← <b>${x.customer}</b> <span class="tiny muted num">${x.customer_phone}</span> <span class="badge ${x.overdue || x.status !== 'due' ? 'red' : 'amber'}">${x.overdue ? '⛔ متأخر — ' : ''}${x.statusAr}</span> <span class="tiny muted">الطلب ${x.code}</span>
+          ${x.customer_account_no ? html`<div class="small">${x.customer_bank}: <b class="num">${x.customer_account_no}</b> <button class="btn btn-ghost btn-xs" data-copy="${x.customer_account_no}" data-what="رقم الحساب">📋</button> · ${x.customer_account_name}</div>` : html`<div class="small amber">العميل لسه ما أدخل حساب الاسترداد</div>`}
+          ${x.store_ref ? html`<div class="tiny">رقم عملية المتجر: <b class="num">${x.store_ref}</b> ${x.store_receipt ? html`<button class="btn btn-ghost btn-xs" data-file="${x.store_receipt}">📸 إيصال المتجر</button>` : ''}</div>` : ''}
+          ${x.note ? html`<div class="tiny red">«${x.note}»</div>` : ''}
+          ${x.due_at ? html`<div class="tiny muted">المهلة حتى ${fmtDateTime(x.due_at.replace(' ', 'T') + 'Z')}</div>` : ''}</div>
+        <b class="pay-amt">${money(x.amount)}</b>
+        ${settle && x.customer_account_no ? html`<form class="row pay-form" data-zolpay="${x.id}" style="gap:.35rem"><input class="input" name="ref" placeholder="رقم العملية" required minlength="4" style="width:9.5rem"><button class="btn btn-primary btn-sm" title="بعد ما تحوّل للعميل من حساب زول فود">💸 زول فود رجّعت للعميل</button></form>` : ''}</div>`)}</div>`
+        : html`<p class="small muted">ما في استرداد متأخر أو عليه خلاف ✅</p>`}
     </section>`);
 
   const reload = () => router.run();
@@ -110,6 +133,14 @@ export async function pagePayouts(_ctx, D) {
     if (fo) { if (!(await confirmDialog({ title: 'تأكيد دفع الغرامة', message: 'تأكدت أن المبلغ وصل لحساب زول فود؟ سيعود المتجر وتُصفَّر نقاطه.', confirmText: 'نعم، وصل' }))) return; return busy(fo, async () => { await api.post(`/api/admin/fines/${fo.dataset.fineOk}/decide`, { ok: true }); toast('تم — عاد المتجر للعمل', 'success'); reload(); }); }
     const fn = e.target.closest('[data-fine-no]');
     if (fn) { const kind = fn.dataset.kind || 'not_received'; const note = await confirmDialog({ title: kind === 'fake' ? '⛔ إيصال غرامة مزيف' : kind === 'rejected' ? 'رفض دفع الغرامة' : 'لم يتم استلام مبلغ الغرامة', message: kind === 'fake' ? 'يُسجَّل ⛔ تحذير على المتجر ويُحجب لو تكرر.' : 'يصل ذلك للمتجر ليصحّح ويعيد الإرسال.', confirmText: 'إرسال', danger: kind !== 'not_received', input: { label: kind === 'not_received' ? 'ملاحظة (اختياري)' : 'السبب', required: kind !== 'not_received', min: 3 } }); if (note === false) return; return busy(fn, async () => { await api.post(`/api/admin/fines/${fn.dataset.fineNo}/decide`, { ok: false, kind, note: note || '' }); toast('تم إبلاغ المتجر'); reload(); }); }
+    const dp = e.target.closest('[data-dep]');
+    if (dp) {
+      const ok = !!dp.dataset.ok, fake = !!dp.dataset.fake;
+      let note = '';
+      if (ok) { if (!(await confirmDialog({ title: 'تأكيد وصول التأمين', message: 'تأكدت إن المبلغ ظهر في حساب زول فود بنفس رقم العملية؟', confirmText: 'نعم، وصل' }))) return; }
+      else { note = await confirmDialog({ title: fake ? '⛔ إيصال تأمين مزيف' : 'تحويل التأمين ما وصل', message: fake ? 'يُسجَّل ⛔ تحذير على المتجر ويُحجب لو تكرر.' : 'يصل للمتجر ليتأكد ويعيد الإرسال.', confirmText: 'إرسال', danger: fake, input: { label: fake ? 'السبب' : 'ملاحظة (اختياري)', required: fake, min: 3 } }); if (note === false) return; }
+      return busy(dp, async () => { await api.post(`/api/admin/deposits/${dp.dataset.dep}/decide`, { ok, fake, note: note || '' }); toast(ok ? 'تم — أُضيف لرصيد تأمين المتجر' : 'تم إبلاغ المتجر', ok ? 'success' : undefined); reload(); });
+    }
     const rj = e.target.closest('[data-reject]');
     if (rj) {
       const kind = rj.dataset.kind || 'not_received';
@@ -128,6 +159,13 @@ export async function pagePayouts(_ctx, D) {
     const btn = f.querySelector('button');
     busy(btn, async () => { await api.post(`/api/admin/payouts/store/${f.dataset.paystore}`, { reference: f.ref.value.trim() }); toast('تم تسجيل التحويل — وصل للمتجر إشعار', 'success'); reload(); });
   }));
+  c.querySelectorAll('[data-zolpay]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!(await confirmDialog({ title: 'زول فود رجّعت المبلغ للعميل', message: 'حوّلت المبلغ كامل لحساب العميل من حساب زول فود؟ يُضاف المبلغ على كشف المتجر القادم ويوصل إشعار للعميل والمتجر.', confirmText: 'نعم، حوّلت' }))) return;
+    busy(f.querySelector('button'), async () => { await api.post(`/api/admin/refunds/${f.dataset.zolpay}/zol-pay`, { reference: f.ref.value.trim() }); toast('تم — أُضيف على كشف المتجر', 'success'); reload(); });
+  }));
+  c.querySelector('#recon')?.addEventListener('click', () => reconcileModal(api, reload));
+  c.querySelector('#depcfg')?.addEventListener('click', () => depositModal(api, dep, reload));
   c.querySelector('#close-now')?.addEventListener('click', async (e) => {
     if (!(await confirmDialog({ title: 'إقفال اليوم الآن', message: `سيُقفل يوم ${d.lastClose.label}: تصدر كشوف المتاجر وتُرسل لها، وتُجهَّز أرباح المناديب للصرف. يحدث هذا تلقائياً عادةً عند ${String(cfg.closeHour).padStart(2, '0')}:00.`, confirmText: 'إقفال' }))) return;
     busy(e.target, async () => { const r = await api.post('/api/admin/payouts/close-now'); toast(`تم الإقفال: ${r.stores} متجر · ${r.couriers} مندوب`, 'success'); reload(); });
@@ -153,4 +191,73 @@ export async function pagePayouts(_ctx, D) {
       m.close(); toast('تم حفظ إعدادات الإقفال', 'success'); reload();
     }));
   });
+}
+
+const readFile = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('تعذّر قراءة الملف')); r.readAsDataURL(file); });
+
+/** «مطابقة كشف البنك»: upload the statement, see what matched, confirm the ticked matches in one step. */
+function reconcileModal(api, reload) {
+  const m = modal({
+    title: '📄 مطابقة كشف البنك',
+    body: html`<div class="stack" id="rc">
+      <p class="small">نزّل كشف حساب زول فود (بنكك أو فوري) من تطبيق البنك وارفعه هنا — Excel أو CSV — أو انسخ نص الكشف والصقه. النظام بيدوّر على كل تحويل منتظر التأكيد برقم العملية والمبلغ.</p>
+      <div class="field"><label>ملف الكشف</label><input class="input" type="file" name="f" accept=".xlsx,.csv,.txt,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
+      <div class="field"><label>أو الصق نص الكشف</label><textarea class="input" name="t" rows="5" placeholder="كل عملية في سطر: التاريخ، رقم العملية، المبلغ…"></textarea></div>
+      <div id="rcout"></div></div>`,
+    foot: html`<button class="btn btn-primary" id="go">🔍 طابق</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+  let src = null, run = null;
+  const box = m.el.querySelector('#rc');
+  const out = m.el.querySelector('#rcout');
+  const row = (x, tick) => html`<label class="card pay-row" style="padding:.5rem">${tick ? html`<input type="checkbox" checked data-k="${x.kind}" data-i="${x.id}">` : ''}<div class="grow"><b>${x.kindAr}</b> — ${x.who || ''} <div class="tiny">رقم العملية <b class="num">${x.ref}</b>${x.line ? html` · <span class="muted">${x.line}</span>` : ''}</div></div><b class="num">${money(x.amount)}</b></label>`;
+  m.el.querySelector('#go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const file = box.querySelector('[name=f]').files[0];
+    src = file ? { fileDataUrl: await readFile(file) } : { text: box.querySelector('[name=t]').value };
+    const r = await api.post('/api/admin/reconcile', src);
+    run = r.run;
+    mount(out, html`<p class="small">قرأنا <b class="num">${r.rows}</b> سطر من الكشف.</p>
+      <h4 class="green">✅ مطابق (${r.matched.length})</h4>${r.matched.length ? html`<div class="pay-list">${r.matched.map((x) => row(x, true))}</div><button class="btn btn-success" id="cf">✓ تأكيد المحدد</button>` : html`<p class="tiny muted">لا شيء</p>`}
+      <h4 class="red">⚠️ الرقم موجود لكن المبلغ مختلف (${r.wrongAmount.length})</h4>${r.wrongAmount.length ? html`<div class="pay-list">${r.wrongAmount.map((x) => row(x))}</div><p class="tiny muted">راجعها يدوياً — ما بتتأكد من هنا.</p>` : html`<p class="tiny muted">لا شيء</p>`}
+      <h4 class="amber">⏳ ما ظهرت في الكشف (${r.missing.length})</h4>${r.missing.length ? html`<div class="pay-list">${r.missing.map((x) => row(x))}</div><p class="tiny muted">ممكن لسه ما وصلت، أو الرقم غلط — تابعها من أقسامها.</p>` : html`<p class="tiny muted">لا شيء</p>`}`);
+    out.querySelector('#cf')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+      const items = [...out.querySelectorAll('input[data-k]:checked')].map((i) => ({ kind: i.dataset.k, id: Number(i.dataset.i) }));
+      if (!items.length) return toast('حدد عمليات للتأكيد');
+      const c2 = await api.post(`/api/admin/reconcile/${run}/confirm`, { ...src, items });
+      toast(`تم تأكيد ${c2.confirmed} عملية${c2.skipped.length ? ` · ${c2.skipped.length} ما اتأكدت` : ''}`, 'success');
+      m.close(); reload();
+    }));
+  }));
+}
+
+/** Owner: deposit amount, refund deadline, which stores must keep a deposit, and returning a deposit. */
+function depositModal(api, dep, reload) {
+  const m = modal({
+    title: '🔐 التأمين والاسترداد',
+    body: html`<form id="df" class="stack">
+      <div class="field"><label>مبلغ التأمين المطلوب من المتجر (ج.س) — 0 = غير مفعّل</label><input class="input" type="number" min="0" name="amount" value="${dep.config.amount}"></div>
+      <div class="field"><label>مهلة المتجر لإرجاع مبلغ العميل (ساعات)</label><input class="input" type="number" min="1" max="168" name="hours" value="${dep.config.refundHours}"></div>
+      <label class="row" style="gap:.4rem"><input type="checkbox" name="all"> إلزام كل المتاجر الحالية بالتأمين (المتاجر الجديدة تُلزَم تلقائياً)</label>
+      <p class="tiny muted">المتجر الملزَم ما يستقبل طلبات قبل ما يكتمل تأمينه. لو تأخر في سداد كشف لحد الإيقاف، يُسدَّد من التأمين تلقائياً ويُطلب منه التكملة.</p>
+      <h4>المتاجر</h4><div class="pay-list">${dep.stores.map((s) => html`<div class="card pay-row" style="padding:.45rem">
+        <label class="grow row" style="gap:.4rem"><input type="checkbox" data-req="${s.id}" ${s.required ? 'checked' : ''}> <b>${s.name}</b></label>
+        <span class="small">رصيد: <b class="num">${nf.format(s.balance)}</b>${s.short ? html` <span class="red">· ناقص ${nf.format(s.short)}</span>` : ''}</span>
+        ${s.balance > 0 ? html`<button type="button" class="btn btn-ghost btn-xs" data-rel="${s.id}" data-bal="${s.balance}">💸 إرجاع</button>` : ''}</div>`)}</div></form>`,
+    foot: html`<button class="btn btn-primary" id="sv">حفظ</button><button class="btn btn-ghost" data-close>إغلاق</button>`,
+  });
+  const f = m.el.querySelector('#df');
+  f.addEventListener('change', async (e) => {
+    const cb = e.target.closest('[data-req]');
+    if (cb) { await api.put(`/api/admin/deposits/store/${cb.dataset.req}`, { required: cb.checked }); toast('تم'); }
+  });
+  f.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rel]');
+    if (!b) return;
+    const ref = await confirmDialog({ title: 'إرجاع التأمين للمتجر', message: `حوّل للمتجر من حساب زول فود أولاً (الرصيد ${nf.format(Number(b.dataset.bal))} ج.س)، ثم اكتب رقم العملية. يُرجَّع الرصيد كامل.`, confirmText: 'تم التحويل', input: { label: 'رقم العملية', required: true, min: 4 } });
+    if (ref === false) return;
+    busy(b, async () => { await api.post(`/api/admin/deposits/store/${b.dataset.rel}/release`, { amount: Number(b.dataset.bal), reference: ref }); toast('تم إرجاع التأمين', 'success'); m.close(); reload(); });
+  });
+  m.el.querySelector('#sv').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    await api.put('/api/admin/deposits/config', { amount: Number(f.amount.value) || 0, refundHours: Number(f.hours.value) || 24, requireAll: f.all.checked });
+    m.close(); toast('تم الحفظ', 'success'); reload();
+  }));
 }

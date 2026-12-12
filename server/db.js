@@ -502,6 +502,39 @@ CREATE TABLE IF NOT EXISTS receipt_hashes (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_receipt_hash ON receipt_hashes(hash);
+-- Store security deposit (تأمين): money the store leaves with ZOL FOOD that settles its overdue dues automatically.
+CREATE TABLE IF NOT EXISTS store_deposits (
+  id INTEGER PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id),
+  kind TEXT NOT NULL CHECK (kind IN ('payment','applied','released')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','verified','rejected')),
+  reference TEXT, receipt_file TEXT, statement_id INTEGER, note TEXT,
+  created_by INTEGER, decided_by INTEGER, decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_deposits_store ON store_deposits(store_id, status);
+-- A paid order that will not be delivered: the store returns the customer's transfer, within a deadline, with proof.
+CREATE TABLE IF NOT EXISTS order_refunds (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id),
+  store_id INTEGER NOT NULL, customer_id INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'awaiting_account' CHECK (status IN ('awaiting_account','due','sent','confirmed','customer_not_received','store_not_received','paid_by_zol','closed')),
+  customer_bank TEXT, customer_account_no TEXT, customer_account_name TEXT, account_at TEXT,
+  due_at TEXT, overdue_notified_at TEXT,
+  store_ref TEXT, store_receipt TEXT, sent_at TEXT,
+  zol_ref TEXT, zol_paid_at TEXT, zol_by INTEGER, adjustment_id INTEGER,
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Every bank statement the finance team matched against pending transfers (kept for the audit trail).
+CREATE TABLE IF NOT EXISTS bank_reconciliations (
+  id INTEGER PRIMARY KEY,
+  file_hash TEXT, rows INTEGER NOT NULL DEFAULT 0, matched INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Corrections that change what someone owes: staff ask, the owner decides.
 CREATE TABLE IF NOT EXISTS adjustment_requests (
   id INTEGER PRIMARY KEY,
@@ -1162,6 +1195,8 @@ const MIGRATIONS = [
   ['courier_profiles', 'pending_device_at', 'TEXT'],
   ['courier_profiles', 'pending_device_ua', 'TEXT'],
   ['statements', 'party_ack_issue', 'TEXT'],
+  ['stores', 'deposit_required', 'INTEGER NOT NULL DEFAULT 0'],
+  ['statement_payments', 'via_deposit', 'INTEGER NOT NULL DEFAULT 0'], // settled from the store's security deposit (no new bank transfer) // must keep the security deposit to receive orders
   ['users', 'fraud_blocked_at', 'TEXT'], // blocked after repeated fake/duplicate payment attempts — only the owner lifts it
   ['users', 'fraud_block_reason', 'TEXT'],
   ['users', 'fraud_contact_alert_at', 'TEXT'],

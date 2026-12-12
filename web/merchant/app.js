@@ -457,6 +457,28 @@ async function payDocs(f) {
   const [receiptDataUrl, invoiceDataUrl] = await Promise.all([conv(f.receipt?.files?.[0]), conv(f.invoice?.files?.[0])]);
   return { ...(receiptDataUrl ? { receiptDataUrl } : {}), ...(invoiceDataUrl ? { invoiceDataUrl } : {}) };
 }
+function depositDialog(dp, payTo) {
+  const m = modal({
+    title: '🔐 تحويل التأمين',
+    body: html`${payTo ? html`<p class="small">١. حوّل إلى <b>${payTo.name}</b> — <b class="num">${payTo.accountNo}</b> باسم <b>${payTo.accountName}</b>.</p>` : ''}
+      <form id="df"><div class="field"><label>المبلغ المحوّل (ج.س)</label><input class="input num" type="number" name="amount" min="1" required value="${dp.deposit.short}"></div>
+      <div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div>
+      <div class="field"><label>📸 إشعار الدفع *</label><input class="input" type="file" name="receipt" accept="image/*,application/pdf" required></div></form>
+      <p class="tiny muted">كل رقم عملية وكل إيصال يُستخدم مرة واحدة بس.</p>`,
+    foot: html`<button class="btn btn-primary" id="ds">✓ أرسلت التحويل</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  m.el.querySelector('#ds').addEventListener('click', (e) => { const f = m.el.querySelector('#df'); if (!f.reportValidity()) return; busy(e.currentTarget, async () => { const docs = await payDocs(f); await api.post('/api/merchant/deposit', { amount: Number(f.amount.value), reference: f.reference.value.trim(), receiptDataUrl: docs.receiptDataUrl }); m.close(); toast('تم الإرسال — بانتظار تأكيد زول فود', 'success'); router.run(); }); });
+}
+function refundSentDialog(id, amount) {
+  const m = modal({
+    title: '✓ رجّعت المبلغ للعميل',
+    body: html`<p class="small">حوّلت <b>${money(amount)}</b> كاملة لحساب العميل؟ اكتب رقم العملية وأرفق الإيصال — العميل حيأكّد الاستلام.</p>
+      <form id="rf"><div class="field"><label>رقم العملية</label><input class="input num" name="reference" required minlength="4" maxlength="60" dir="ltr" autocomplete="off"></div>
+      <div class="field"><label>📸 إشعار التحويل *</label><input class="input" type="file" name="receipt" accept="image/*,application/pdf" required></div></form>`,
+    foot: html`<button class="btn btn-primary" id="rs">إرسال</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
+  });
+  m.el.querySelector('#rs').addEventListener('click', (e) => { const f = m.el.querySelector('#rf'); if (!f.reportValidity()) return; busy(e.currentTarget, async () => { const docs = await payDocs(f); await api.post(`/api/merchant/refunds/${id}/sent`, { reference: f.reference.value.trim(), receiptDataUrl: docs.receiptDataUrl }); m.close(); toast('تم — بانتظار تأكيد العميل', 'success'); router.run(); }); });
+}
 function fineDialog() {
   const m = modal({
     title: '💳 دفع غرامة التأخير',
@@ -538,14 +560,26 @@ function startDuesWatch() {
 
 async function pageStatements() {
   const c = shell('statements', html`<div class="center"><div class="spinner"></div></div>`, 'التسويات');
-  const d = await api.get('/api/merchant/statements');
+  const [d, dp, rf] = await Promise.all([api.get('/api/merchant/statements'), api.get('/api/merchant/deposit').catch(() => null), api.get('/api/merchant/refunds').catch(() => null)]);
   const { statements } = d;
+  const openRefunds = (rf?.refunds || []).filter((x) => ['awaiting_account', 'due', 'customer_not_received'].includes(x.status));
   const due = statements.filter(canPay);
   const dueTotal = due.reduce((a, x) => a + owedNow(x), 0);
   const dir = (x) => (x.closing_balance > 0 ? 'مستحق لزول فود' : x.closing_balance < 0 ? 'مستحق لكم' : 'متوازن');
   mount(c, html`
     <div id="dues-countdown"></div>
     ${disciplineCard(d.discipline)}
+    ${openRefunds.length ? html`<div class="card" style="margin-bottom:1rem;border:2px solid var(--red)"><h3 style="margin-bottom:.4rem">💸 مبالغ لازم ترجعوها للعملاء</h3>
+      <p class="tiny muted">طلب مدفوع ما اتوصّل: رجّعوا المبلغ كامل لحساب العميل خلال المهلة وارفعوا الإيصال. التأخير = نقطة حمراء، وزول فود ممكن ترجعه للعميل وتضيفه على كشفكم.</p>
+      ${openRefunds.map((x) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between wrap"><b>الطلب ${x.code}</b><b class="orange">${money(x.amount)}</b></div>
+        <div class="small"><span class="badge ${x.overdue || x.status === 'customer_not_received' ? 'red' : 'amber'}">${x.overdue ? '⛔ متأخر — ' : ''}${rf.statusAr[x.status]}</span></div>
+        ${x.customer_account_no ? html`<div class="small" style="margin-top:.3rem">حوّل إلى <b>${x.customer_bank}</b> — <b class="num">${x.customer_account_no}</b> باسم <b>${x.customer_account_name}</b> <button class="btn btn-ghost btn-xs" data-act="copytxt" data-v="${x.customer_account_no}">📋</button>${x.due_at ? html`<div class="tiny muted">المهلة حتى ${fmtDateTime(x.due_at.replace(' ', 'T') + 'Z')}</div>` : ''}</div>` : html`<div class="tiny muted" style="margin-top:.3rem">بانتظار العميل يدخل رقم حسابه — يصلكم إشعار.</div>`}
+        ${x.note ? html`<div class="tiny red">العميل: «${x.note}»</div>` : ''}
+        <div class="row wrap" style="gap:.4rem;margin-top:.4rem">${x.customer_account_no ? html`<button class="btn btn-sm btn-primary" data-act="refsent" data-id="${x.id}" data-amt="${x.amount}">✓ رجّعت المبلغ</button>` : ''}${x.payment_status !== 'confirmed' && x.status !== 'customer_not_received' ? html`<button class="btn btn-sm btn-outline" data-act="refnot" data-id="${x.id}">التحويل ما وصلني أصلاً</button>` : ''}</div></div>`)}</div>` : ''}
+    ${dp?.deposit && (dp.deposit.required || dp.deposit.balance) && dp.deposit.amount ? html`<div class="card ${dp.deposit.short ? '' : 'flat'}" style="margin-bottom:1rem;${dp.deposit.short ? 'border:2px solid var(--orange)' : ''}">
+      <div class="row between wrap"><h3>🔐 التأمين</h3><span class="small">الرصيد <b class="num">${money(dp.deposit.balance)}</b> من ${money(dp.deposit.amount)}</span></div>
+      ${dp.deposit.short ? html`<p class="small" style="margin-top:.3rem">${dp.deposit.required ? html`<b class="red">متجركم ما بيستقبل طلبات قبل ما يكتمل التأمين.</b> ` : ''}الناقص <b>${money(dp.deposit.short)}</b>${dp.deposit.pending ? html` — ${money(dp.deposit.pending)} قيد التأكيد` : ''}. التأمين محفوظ ليكم عند زول فود ويُسدَّد منه أي كشف يتأخر لحد الإيقاف، ويرجع ليكم كامل عند إنهاء التعامل.</p>
+        <button class="btn btn-primary btn-sm" data-act="deposit" style="margin-top:.4rem">💸 حوّل التأمين</button>` : html`<p class="tiny muted">مكتمل ✓ — محفوظ ليكم ويُسدَّد منه أي كشف يتأخر لحد الإيقاف.</p>`}</div>` : ''}
     ${d.financeHold ? html`<div class="alert danger" style="margin-bottom:1rem">⛔ <b>استقبال الطلبات متوقف مؤقتاً</b> لتأخر تحويل التسوية. حوّل المبلغ وأدخل رقم العملية أدناه — يعود المتجر فوراً.</div>` : ''}
     ${dueTotal ? html`<div class="card" style="margin-bottom:1rem;background:var(--orange);color:var(--on-orange)">
         <div class="small">المطلوب تحويله لزول فود الآن</div><div style="font-size:1.8rem;font-weight:800">${money(dueTotal)}</div>
@@ -564,6 +598,14 @@ async function pageStatements() {
     pay: (el, e) => { e?.stopPropagation?.(); payDialog(statements.find((x) => x.id === Number(el.dataset.id)), d); },
     copyacc: async () => { try { await navigator.clipboard.writeText(d.payTo.accountNo); toast('تم نسخ رقم الحساب', 'success'); } catch { toast(d.payTo.accountNo); } },
     payfine: () => fineDialog(),
+    copytxt: async (el) => { try { await navigator.clipboard.writeText(el.dataset.v); toast('تم النسخ', 'success'); } catch { toast(el.dataset.v); } },
+    deposit: () => depositDialog(dp, d.payTo),
+    refsent: (el) => refundSentDialog(Number(el.dataset.id), Number(el.dataset.amt)),
+    refnot: async (el) => {
+      const note = await confirmDialog({ title: 'التحويل ما وصل حسابكم؟', message: 'استخدمه بس لو المبلغ فعلاً ما ظهر في حسابكم. العميل حيتبلّغ ويقدر يشتكي بإيصاله، والإدارة بتراجع.', confirmText: 'إرسال', danger: true, input: { label: 'ملاحظة', required: true, min: 3 } });
+      if (note === false) return;
+      busy(el, async () => { await api.post(`/api/merchant/refunds/${el.dataset.id}/not-received`, { note }); toast('تم إبلاغ العميل والإدارة'); router.run(); });
+    },
   });
   refreshDues();
 }

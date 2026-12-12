@@ -17,6 +17,8 @@ import { storeBalance } from '../lib/ledger.js';
 import { publish } from '../lib/events.js';
 import { config } from '../config.js';
 import { checkReceipt, keepReceipt, strike } from '../lib/fraud.js';
+import { depositView, submitDeposit } from '../lib/deposits.js';
+import { refundForOrder, storeRefundSent, storeRefundNotReceived, REFUND_AR } from '../lib/refunds.js';
 
 const guard = requireRole('merchant');
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -314,6 +316,7 @@ export function registerMerchant(r) {
     const o = merchantReject(myOrder(s, params.id), user, b.fakeReceipt ? `⛔ التحويل ما وصل حساب المتجر / الإيصال غير صحيح — ${b.reason}` : b.reason);
     // The store says the transfer never arrived or the receipt is fake: a strike on the customer's record (the management
     // sees who reported it, so a store cannot quietly punish a customer).
+    if (b.fakeReceipt) { const rf = refundForOrder(o.id); if (rf) storeRefundNotReceived(rf.id, s, 'المتجر رفض الطلب: التحويل ما وصل حسابه'); }
     if (b.fakeReceipt) strike(o.customer_id, 'store_report', `${s.name} — الطلب ${o.code} — رقم العملية ${o.payment_ref || '—'}`, { reportedBy: user.id });
     return { order: o };
   });
@@ -399,6 +402,47 @@ export function registerMerchant(r) {
       payTo: bank?.accountNo ? bank : null, financeHold: !!q.get('SELECT finance_hold FROM stores WHERE id = ?', s.id)?.finance_hold,
       discipline: storeDiscipline(s.id),
     };
+  });
+  // ---------- Security deposit («التأمين») ----------
+  r.get('/api/merchant/deposit', guard, ({ user }) => {
+    const s = myStore(user);
+    const bank = getSetting('store_reg_bank', null);
+    return { deposit: depositView(s), payTo: bank?.accountNo ? bank : null };
+  });
+  r.post('/api/merchant/deposit', guard, ({ user, body }) => {
+    limit(`deposit:${user.id}`, 10, 3600e3);
+    const b = parse({ amount: v.int({ min: 1, max: 100_000_000 }), reference: v.str({ min: 4, max: 60 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    const s = myStore(user);
+    const rh = checkReceipt(b.receiptDataUrl, user);
+    const f = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' });
+    const d = submitDeposit(s, user, { amount: b.amount, reference: b.reference, receiptFile: f.fileName });
+    keepReceipt(rh, 'deposit', d.id, user.id);
+    notifyAdmins('🔐 تحويل تأمين بانتظار التأكيد', `${s.name}: ${b.amount.toLocaleString('en-US')} ج.س — رقم العملية ${b.reference.trim()}`, '#/payouts');
+    return { deposit: depositView(myStore(user)) };
+  });
+  // ---------- Customer refunds («الاسترداد») ----------
+  r.get('/api/merchant/refunds', guard, ({ user }) => {
+    const s = myStore(user);
+    return {
+      statusAr: REFUND_AR,
+      refunds: q.all(`SELECT r.id, r.order_id, r.amount, r.status, r.customer_bank, r.customer_account_no, r.customer_account_name, r.due_at, r.store_ref, r.sent_at, r.zol_ref, r.note, r.created_at,
+          o.code, o.payment_status, CASE WHEN r.status = 'due' AND r.due_at < datetime('now') THEN 1 ELSE 0 END AS overdue
+        FROM order_refunds r JOIN orders o ON o.id = r.order_id WHERE r.store_id = ? ORDER BY CASE WHEN r.status IN ('due','customer_not_received','awaiting_account') THEN 0 ELSE 1 END, r.id DESC LIMIT 100`, s.id),
+    };
+  });
+  r.post('/api/merchant/refunds/:id/sent', guard, ({ user, params, body }) => {
+    limit(`refund-sent:${user.id}`, 20, 3600e3);
+    const b = parse({ reference: v.str({ min: 4, max: 60 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    const s = myStore(user);
+    const rh = checkReceipt(b.receiptDataUrl, user);
+    const f = saveDataUrl(b.receiptDataUrl, { visibility: 'private', field: 'receiptDataUrl' });
+    const out = storeRefundSent(Number(params.id), s, user, { reference: b.reference, receiptFile: f.fileName });
+    keepReceipt(rh, 'refund', out.id, user.id);
+    return { refund: out };
+  });
+  r.post('/api/merchant/refunds/:id/not-received', guard, ({ user, params, body }) => {
+    const b = parse({ note: v.str({ min: 3, max: 300 }) }, body);
+    return { refund: storeRefundNotReceived(Number(params.id), myStore(user), b.note) };
   });
   // Light poll for the store app: is anything overdue right now (drives the 20-minute sound), and the red-point record.
   r.get('/api/merchant/dues', guard, ({ user }) => {

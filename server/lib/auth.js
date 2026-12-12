@@ -162,8 +162,8 @@ export function citySql(user, column) {
 }
 
 // Money actions taken by staff always reach the owner («لازم يرجع للمدير في كل الأحوال»).
-const OWNER_WATCH = /^(statement\.(approved|cancelled|sent|payment_)|payout\.|finance\.|store\.fine_|merchant\.reg_fee_|errand\.(confirm|reject|config)|ads\.(approve|reject|pause|resume)|sponsor\.|settings\.|promo\.|loyalty\.|surge\.|daily_close\.|city\.updated|merchant\.updated)/;
-const WATCH_AR = { 'statement.approved': 'اعتمد كشف تسوية', 'statement.cancelled': 'ألغى كشف تسوية', 'statement.sent': 'أرسل كشف تسوية', 'statement.payment_recorded': 'سجّل دفعة على كشف', 'statement.payment_verified': 'أكّد وصول دفعة',
+const OWNER_WATCH = /^(statement\.(approved|cancelled|sent|payment_)|payout\.|finance\.|store\.fine_|merchant\.reg_fee_|errand\.(confirm|reject|config)|ads\.(approve|reject|pause|resume)|sponsor\.|settings\.|promo\.|loyalty\.|surge\.|daily_close\.|city\.updated|merchant\.updated|deposit\.|refund\.)/;
+const WATCH_AR = { 'deposit.verified': 'أكّد وصول تأمين متجر', 'deposit.rejected': 'رفض تحويل تأمين', 'deposit.released': 'رجّع تأمين متجر', 'refund.paid_by_zol': 'رجّع مبلغ عميل من حساب زول فود', 'finance.reconcile': 'طابق كشف البنك', 'finance.reconcile_confirm': 'أكّد تحويلات من مطابقة كشف البنك', 'statement.approved': 'اعتمد كشف تسوية', 'statement.cancelled': 'ألغى كشف تسوية', 'statement.sent': 'أرسل كشف تسوية', 'statement.payment_recorded': 'سجّل دفعة على كشف', 'statement.payment_verified': 'أكّد وصول دفعة',
   'statement.payment_not_received': 'سجّل «المبلغ ما وصل»', 'statement.payment_rejected': 'رفض دفعة', 'statement.payment_fake': 'رفض دفعة كمزيفة', 'payout.courier': 'حوّل أرباح مندوب', 'payout.store': 'حوّل مستحقات متجر', 'finance.settled': 'نفّذ تسوية مندوب',
   'finance.adjustment_requested': 'طلب تعديل مالي', 'store.fine_paid': 'أكّد دفع غرامة', 'store.fine_rejected': 'رفض دفع غرامة', 'merchant.reg_fee_confirm': 'أكّد رسوم تسجيل', 'merchant.reg_fee_reject': 'رفض إيصال رسوم تسجيل',
   'promo.created': 'أنشأ كود خصم', 'promo.updated': 'عدّل كود خصم', 'promo.deleted': 'حذف كود خصم', 'loyalty.config': 'عدّل برنامج النقاط', 'surge.updated': 'عدّل أسعار الذروة',

@@ -27,7 +27,7 @@ export const disciplineConfig = () => ({
 });
 
 export const POINT_KIND_AR = (kind) => (kind === 'late' ? 'تأخر السداد أكثر من ساعة بعد الإقفال'
-  : /^late_d(\d+)$/.test(kind) ? `استمرار التأخر — اليوم ${kind.slice(6)}` : kind === 'manual' ? 'نقطة من الإدارة' : kind);
+  : /^late_d(\d+)$/.test(kind) ? `استمرار التأخر — اليوم ${kind.slice(6)}` : kind === 'manual' ? 'نقطة من الإدارة' : kind === 'refund_late' ? 'تأخر إرجاع مبلغ عميل بعد المهلة' : kind);
 export const FINE_STATUS_AR = { awaiting_amount: 'بانتظار تحديد المبلغ من الإدارة', due: 'مستحقة الدفع', submitted: 'تم الدفع — بانتظار التأكيد', paid: 'مدفوعة', waived: 'أُعفي منها' };
 
 const getStore = (id) => q.get('SELECT * FROM stores WHERE id = ?', id);

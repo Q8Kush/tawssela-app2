@@ -11,6 +11,7 @@ import { once } from '../lib/idem.js';
 import { storeCard } from './public.js';
 import { assertFreshRef, normRef } from '../lib/payref.js';
 import { checkReceipt, keepReceipt } from '../lib/fraud.js';
+import { refundForOrder, lastRefundAccount, setRefundAccount, customerRefundAnswer, REFUND_AR } from '../lib/refunds.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
 
@@ -170,12 +171,27 @@ export function registerCustomer(r) {
       .map((o) => ({ ...o, status_ar: STATUS_AR[o.status] })),
   }));
 
+  r.post('/api/customer/orders/:id/refund-account', guard, ({ user, params, body }) => {
+    limit(`refund-acc:${user.id}`, 20, 3600e3);
+    const b = parse({ bank: v.oneOf(['بنكك', 'فوري']), accountNo: v.str({ min: 6, max: 30, pattern: /^[0-9 -]+$/ }), accountName: v.str({ min: 5, max: 80 }) }, body);
+    const o = ownOrder(user, params.id);
+    const r0 = setRefundAccount(o.id, user, { bank: b.bank, accountNo: b.accountNo.replace(/[ -]/g, ''), accountName: b.accountName.trim() });
+    return { refund: { status: r0.status, statusAr: REFUND_AR[r0.status], dueAt: r0.due_at } };
+  });
+  r.post('/api/customer/orders/:id/refund-answer', guard, ({ user, params, body }) => {
+    const b = parse({ received: v.bool(), note: v.str({ max: 300, optional: true }) }, body);
+    const o = ownOrder(user, params.id);
+    const r0 = customerRefundAnswer(o.id, user, b.received, b.note || '');
+    return { refund: { status: r0.status, statusAr: REFUND_AR[r0.status] } };
+  });
   r.get('/api/customer/orders/:id', guard, ({ user, params }) => {
     const o = ownOrder(user, params.id);
     const d = orderDetail(o.id);
     if (d.courier) { delete d.courier.photo; }
     d.fx = abroadCurrency(user.phone, d.total);
     delete d.handover_fails;
+    const rf = refundForOrder(o.id); // a paid order that will not be delivered: the store returns the transfer
+    if (rf) d.refund = { status: rf.status, statusAr: REFUND_AR[rf.status], amount: rf.amount, bank: rf.customer_bank, accountNo: rf.customer_account_no, accountName: rf.customer_account_name, dueAt: rf.due_at, storeRef: rf.store_ref, zolRef: rf.zol_ref, suggest: rf.customer_account_no ? null : lastRefundAccount(user.id) };
     // The handover code the courier scans; only the customer (and the recipient's tracking link) ever sees it.
     if (handoverRequired() && handoverVisible(o)) d.handover = { code: handoverCode(o), qr: handoverPayload(o), forRecipient: !!o.recipient_name, locked: (o.handover_fails || 0) >= 5 };
     // While the store checks a transfer, tell the customer how long it may take at most (then it auto-cancels).
