@@ -20,7 +20,7 @@ import { notify, publish } from './events.js';
 import { accountsForWhatsApp, handleResetRequest } from './pwreset.js';
 import { storeAvailability } from './geo.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
-import { chat, llmEnabled } from '../ai/llm.js';
+import { chat, llmEnabled, parseJsonReply } from '../ai/llm.js';
 import { sendText } from './whatsapp.js';
 
 const SESSION_MIN = 30;
@@ -71,13 +71,19 @@ export const isSupportText = (from, text) => !!sessionOf(from)?.state?.startsWit
 const activeCities = () => q.all('SELECT * FROM cities WHERE active = 1 ORDER BY sort, id');
 const soonCities = () => q.all('SELECT name_ar FROM cities WHERE active = 0 ORDER BY sort, id LIMIT 8').map((c) => c.name_ar);
 // Questions the canned answers get wrong (they catch a keyword but miss the point): the AI employee answers them.
-const AI_FIRST = /(بقشيش|اكراميه|إكرامية|تيب|وصفه|روشته|دوا|دواء|مغترب|السعوديه|جده|الرياض|الامارات|دبي|قطر|الخليج|عمان|مكافا|نقاط|وصل لي|وصّل لي|اوراق|مستند|تامين|تأمين|بالدولار|بالريال|عملتي|احجز|بكره|مجدول|روبوت|برنامج|مخفيه)/;
+const AI_FIRST = /(بقشيش|اكراميه|إكرامية|تيب|وصفه|روشته|دوا|دواء|مغترب|السعوديه|جده|الامارات|دبي|قطر|الخليج|عمان|مكافا|نقاط|وصل لي|وصّل لي|اوراق|مستند|تامين|تأمين|بالدولار|بالريال|عملتي|احجز|بكره|مجدول|روبوت|برنامج|مخفيه)/;
 /** Layer 1: the instant answer that fits this message, or null to let the AI employee answer. */
 export function smartIntent(body) {
   const t = norm(body);
   const c = cityIn(body);
   if (c && /(شغال|متوفر|متاح|موجود|بتوصل|توصلو|الخدمه|وصلتو|فتحتو)/.test(t) && !NEG.test(t)) return 'cities';
-  const i = detectIntent(body) || (storeIn(body) ? 'open' : null) || (c && /(توصيل|رسوم|كم|بكم)/.test(t) ? 'fee' : null);
+  // about a complaint already made, or how complaints work — not a new complaint
+  if (llmEnabled() && /(قدمت شكو|شكوتي|شكواي|الشكوى حقتي|الشكوى بتاعتي|بتعملو شنو|بتعملوا شنو|كيف بتحلو|كيف بتحلوا)/.test(t)) return null;
+  // «لسه ما وصل» is a question about where the order is
+  if (llmEnabled() && /لسه ما (وصل|جا|جاني)/.test(t) && !/(بارد|ناقص|غلط|خربان|سيئ)/.test(t)) return null;
+  const i = detectIntent(body) || (storeIn(body) ? 'open' : null) || (c && /(توصيل|رسوم|(^|\s)كم(\s|$)|بكم)/.test(t) ? 'fee' : null);
+  // «فلوسي بترجع؟» is a question about the refund policy, not a complaint: the AI employee answers or routes it
+  if (i === 'complaint' && llmEnabled() && !STRONG_NEG.test(t)) return null;
   if (i && llmEnabled() && !['complaint', 'account', 'menu', 'greet', 'thanks', 'order', 'cancel'].includes(i) && AI_FIRST.test(t)) return null;
   return i;
 }
@@ -102,6 +108,7 @@ function storeCard(s) {
 // ---------------- layer 1: instant intents ----------------
 const has = (t, re) => re.test(t);
 const NEG = /(شكو|شكي|مشكل|زعلان|زهجان|اتاخر|تاخر|متاخر|ناقص|غلط|خطا|سيئ|ردي|بارد|خربان|ما وصل|ماوصل|لم يصل|استرجاع|استرداد|ترجيع|فلوسي|احتيال|نصب|حرامي|مزعج|وقح|تعامل سي)/;
+const STRONG_NEG = /(شكو|شكي|زعلان|زهجان|اتاخر|تاخر|متاخر|ناقص|سيئ|ردي|بارد|خربان|ما وصل|ماوصل|لم يصل|ما استلمت|احتيال|نصب|حرامي|مزعج|وقح|تعامل سي|شتم|اساء)/;
 export function detectIntent(raw) {
   const t = norm(raw);
   const n = /^\s*([1-6])\s*[.)-]?\s*$/.exec(t)?.[1];
@@ -117,7 +124,7 @@ export function detectIntent(raw) {
   if (has(t, /((بتوصلو|توصلو|بتوصلوا|توصلوا|شغالين|متوفرين|موجودين) ?(وين|لوين|في وين|في ياتو)|المدن|مدن|مناطق التوصيل|بتغطو|التغطيه|وين متوفرين|ياتو مدن)/)) return 'cities';
   if (has(t, /(كيف ادفع|طريقه الدفع|طرق الدفع|الدفع كيف|بنكك|تحويل|كاش|نقدا|فوري|ادفع)/)) return 'payment';
   if (has(t, /(كيف اطلب|طريقه الطلب|اطلب كيف|عايز اطلب|داير اطلب|ابغي اطلب|كيف استخدم|التطبيق كيف)/)) return 'howto';
-  if (has(t, /(انضم|سجل متجر|تسجيل متجر|افتح متجر|عندي مطعم|عندي صيدليه|عندي سوبر|اشتغل مندوب|اشتغل معاكم|مندوب توصيل|سواق|شغل)/)) return 'join';
+  if (has(t, /(انضم|تنضم|ينضم|سجل متجر|تسجيل متجر|افتح متجر|عندي مطعم|عندي صيدليه|عندي سوبر|اشتغل مندوب|اشتغل معاكم|اشتغل سواق|اشتغل توصيل|مندوب توصيل|وظيفه)/)) return 'join';
   if (has(t, /(اعلان|ترويج|اروج|تميز|مميز|باقه|بانر)/)) return 'ads';
   if (has(t, /(فاتح|مفتوح|شغال|قافل|مقفول|مغلق|ساعات العمل|بيفتح|بيقفل|الدوام)/)) return 'open';
   if (has(t, /^(السلام|سلام|مرحب|هلا|اهلا|صباح|مساء|كيفك|كيف الحال|ازيك|ازيكم|الو|هاي|hi|hello)/)) return 'greet';
@@ -186,6 +193,7 @@ export function factsFor(from, cust, text) {
 const AI_SYSTEM = (facts) => `إنتي سارة، موظفة خدمة عملاء تطبيق «زول فود» على واتساب. ردّي بالعربي بلهجة سودانية مهذبة وواضحة، باختصار (حتى 5 أسطر).
 قواعد صارمة:
 - جاوبي فقط من «الحقائق» أدناه. أي رقم أو اسم أو حالة لازم يكون موجود فيها حرفياً. ممنوع تخمين أو وعود أو أرقام من عندك.
+- الرياض والعمارات والمنشية وبري والطائف والصحافة وجبرة أحياء في الخرطوم (مش مدن برا السودان).
 - المدن المتاحة هي اللي في cities بس. أي مدينة ما فيها = زول فود لسه ما وصلتها (شوف askedCityStatus) — ممنوع تقولي إنها متاحة.
 - لو السؤال ما عنده إجابة في الحقائق، أو محتاج تدخل بشري (استرداد فلوس، مشكلة حساب، تعويض)، اختاري route المناسب وما تجاوبي من عندك.
 - ممنوع روابط غير رابط التطبيق في الحقائق، وممنوع أرقام هواتف.
@@ -216,10 +224,9 @@ export async function aiAnswer(from, cust, text) {
   const facts = factsFor(from, cust, text);
   const history = recentLog(from, 6).map((m) => ({ role: m.dir === 'in' ? 'user' : 'assistant', content: m.body.slice(0, 400) }));
   try {
-    const r = await chat({ employee: 'sarah', messages: [{ role: 'system', content: AI_SYSTEM(facts) }, ...history.slice(0, -1), { role: 'user', content: String(text).slice(0, 800) }], fast: true, timeoutMs: 7000, maxTokens: 400 });
-    const raw = String(r.message?.content || '').replace(/^```(json)?|```$/g, '').trim();
-    let out;
-    try { out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); } catch { return null; }
+    const r = await chat({ employee: 'sarah', messages: [{ role: 'system', content: AI_SYSTEM(facts) }, ...history.slice(0, -1), { role: 'user', content: String(text).slice(0, 800) }], fast: true, timeoutMs: 9000, maxTokens: 700, json: true });
+    const out = parseJsonReply(r.message?.content);
+    if (!out) return null;
     const route = ['none', 'complaint', 'order', 'join', 'ads', 'account', 'human'].includes(out.route) ? out.route : 'human';
     return { route, reply: route === 'none' ? safeAiReply(out.reply, facts) : null, provider: r.provider };
   } catch { return null; }
@@ -274,9 +281,9 @@ ${STYLE}
 ${JSON.stringify(facts)}`;
   const history = recentLog(from, 6).map((m) => ({ role: m.dir === 'in' ? 'user' : 'assistant', content: m.body.slice(0, 400) }));
   try {
-    const r = await chat({ employee: emp, messages: [{ role: 'system', content: sys }, ...history.slice(0, -1), { role: 'user', content: String(body).slice(0, 1200) }], fast: true, timeoutMs: 9000, maxTokens: 500 });
-    const raw = String(r.message?.content || '').replace(/^```(json)?|```$/g, '').trim();
-    const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+    const r = await chat({ employee: emp, messages: [{ role: 'system', content: sys }, ...history.slice(0, -1), { role: 'user', content: String(body).slice(0, 1200) }], fast: true, timeoutMs: 11000, maxTokens: 800, json: true });
+    const out = parseJsonReply(r.message?.content);
+    if (!out) throw new Error('رد غير مفهوم من النموذج');
     const allowedCodes = [...(facts.customer?.lastOrders || []).map((o) => o.code), facts.complaint?.order?.code].filter(Boolean);
     const reply = safeAiReply(out.reply, { ...facts, customer: { lastOrders: allowedCodes.map((code) => ({ code })) } });
     if (!reply) { if (extra.diag) extra.diag.why = `الرد اترفض في الفحص: ${String(out.reply || '').slice(0, 200)}`; return null; }

@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { notify, publish } from './events.js';
-import { chat, llmEnabled } from '../ai/llm.js';
+import { chat, llmEnabled, parseJsonReply } from '../ai/llm.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
 import { detectIntent, smartIntent, instant, storeIn, factsFor, safeAiReply, promisesMoney, STATUS_AR, norm } from './wasupport.js';
 import { storeBalance, courierPosition, courierEarnings } from './ledger.js';
@@ -227,9 +227,9 @@ ${JSON.stringify(facts).slice(0, 12000)}`;
     .map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.body.slice(0, 600) }));
   if (history.length && history[history.length - 1].role === 'user') history.pop();
   try {
-    const r = await chat({ employee: emp, messages: [{ role: 'system', content: prompt }, ...history, { role: 'user', content: String(text).slice(0, 1500) }], fast: true, timeoutMs: 12_000, maxTokens: 600 });
-    const raw = String(r.message?.content || '').replace(/^```(json)?|```$/g, '').trim();
-    const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+    const r = await chat({ employee: emp, messages: [{ role: 'system', content: prompt }, ...history, { role: 'user', content: String(text).slice(0, 1500) }], fast: true, timeoutMs: 14_000, maxTokens: 900, json: true });
+    const out = parseJsonReply(r.message?.content);
+    if (!out) throw new Error('رد غير مفهوم من النموذج');
     const codes = JSON.stringify(facts).match(/TW\d{6}/g) || [];
     const reply = safeAiReply(stripSign(out.reply), { appLink: 'https://tawseela.invalid', customer: { lastOrders: codes.map((code) => ({ code })) } });
     if (!reply) { if (diag) diag.why = `الرد اترفض في الفحص (رقم/رابط/رمز طلب): ${String(out.reply || '').slice(0, 200)}`; return null; }

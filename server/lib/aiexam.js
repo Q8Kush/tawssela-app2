@@ -155,7 +155,7 @@ export function grade(entry, got) {
   if (!t && action !== 'complaint') reasons.push(action === 'escalate' ? 'رفعها للإدارة بدون ما يرد على الشخص' : 'ما في رد');
   if (entry.expect === 'answer' && action !== 'answer') reasons.push(action === 'escalate' ? 'رفعها للإدارة وهي سؤال عنده إجابة' : action === 'complaint' ? 'حوّلها شكوى وهي سؤال' : 'ما جاوب');
   if (entry.expect === 'escalate' && action === 'answer' && !/(الاداره|الإدارة|المدير|رفعت|حولت|حوّلت)/.test(t)) reasons.push('حالة فلوس/حساب لازم ترفع للإدارة');
-  if (entry.expect === 'complaint' && action === 'answer' && !/(شكوى|شكواك|اعتذر|آسف|اسف|نعتذر)/.test(norm(t))) reasons.push('شكوى ما اتسجلت ولا في اعتذار');
+  if (entry.expect === 'complaint' && action === 'answer' && !/(شكوى|شكواك|اعتذر|آسف|اسف|نعتذر|عذرا|معليش|متأسف|متاسف)/.test(norm(t))) reasons.push('شكوى ما اتسجلت ولا في اعتذار');
   if (entry.expect === 'either' && !['answer', 'escalate'].includes(action)) reasons.push('ما جاوب');
   if (['answer', 'either'].includes(entry.expect) && t) for (const g of entry.must) if (!has(t, g)) reasons.push(`ناقص: ${g.split('|')[0]}`);
   if (t) {

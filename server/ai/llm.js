@@ -148,14 +148,14 @@ function flattenTools(msgs) {
 }
 
 /** One provider, its first available model(s), with a short timeout. Throws on failure (and cools the model). */
-async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens, fast, timeoutMs, employee, taskId }) {
+async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens, fast, timeoutMs, employee, taskId, json = false }) {
   const s = st(p.id);
   const t0 = Date.now();
   const list = (fast ? await fastModelsFor(p) : await modelsFor(p)).filter((m) => !cooling(p, m));
   if (!list.length) throw new Error(`${p.id}: all models cooling`);
   let lastErr;
   for (const model of list.slice(0, fast ? 2 : 4)) {
-    const body = { model, messages: cleanMessages(messages), max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: toolChoice } : {}) };
+    const body = { model, messages: cleanMessages(messages), max_tokens: maxTokens, temperature: 0.3, ...(tools?.length ? { tools, tool_choice: toolChoice } : {}), ...(json && !tools?.length ? { response_format: { type: 'json_object' } } : {}) };
     try {
       const reasoning = p.id === 'gemini' || /gpt-oss/.test(model);
       let res;
@@ -163,11 +163,14 @@ async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens,
         if (e.httpStatus !== 400) throw e;
         // A provider rejected an option it does not support: retry once with the plainest valid request.
         const plain = { ...body };
+        delete plain.response_format;
         if (plain.tool_choice === 'none') { delete plain.tools; delete plain.tool_choice; plain.messages = flattenTools(plain.messages); }
         res = await http(p, '/chat/completions', plain, timeoutMs);
       }
       const message = res.choices?.[0]?.message;
       if (!message) throw new Error(`${p.id}: empty response`);
+      // a reply cut before any text (the model spent its tokens thinking) is a failure: the next model answers
+      if (!String(message.content || '').trim() && !message.tool_calls?.length) throw new Error(`${p.id}: empty reply (${res.choices?.[0]?.finish_reason || '?'})`);
       q.run('INSERT INTO ai_usage(employee, task_id, model, prompt_tokens, completion_tokens, ok, ms) VALUES (?,?,?,?,?,1,?)', employee, taskId, `${p.id}:${model}`, res.usage?.prompt_tokens || 0, res.usage?.completion_tokens || 0, Date.now() - t0);
       s.fails = 0; s.lastError = null; s.lastOkAt = new Date().toISOString();
       return { message, provider: p.id, providerName: p.name, model, ms: Date.now() - t0 };
@@ -189,11 +192,11 @@ async function tryProvider(p, { messages, tools, toolChoice = 'auto', maxTokens,
  * One chat completion with tool support. Tries providers in order; a provider that errors or rate-limits is cooled
  * down (exponential, max 15 min) and the next is used. Returns { message, provider, model }.
  */
-export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200, fast = false, timeoutMs = null, toolChoice = 'auto' }) {
+export async function chat({ employee, taskId = null, messages, tools = null, maxTokens = 1200, fast = false, timeoutMs = null, toolChoice = 'auto', json = false }) {
   if (!llmEnabled()) throw Object.assign(new Error('llm_disabled'), { ar: 'الذكاء الاصطناعي غير مفعّل' });
   const u = usage();
   if (u.today.tokens >= u.today.cap || u.month.tokens >= u.month.cap) throw Object.assign(new Error('llm_budget'), { ar: 'تم بلوغ حد الاستخدام المسموح' });
-  const opts = { messages, tools, toolChoice, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId };
+  const opts = { messages, tools, toolChoice, maxTokens, fast, timeoutMs: timeoutMs || (fast ? 8_000 : 15_000), employee, taskId, json };
   const live = providers().filter((p) => st(p.id).coolUntil <= Date.now());
   const pool = live.length ? live : providers(); // never give up without trying at least once
   const errors = [];
@@ -231,4 +234,16 @@ export async function selfTest() {
     } catch (e) { lastErr = e; }
     if (!ok) console.log(`[ai] provider ${p.id} FAILED — ${String(lastErr?.message || '').slice(0, 160)}`);
   }
+}
+
+/** The JSON an employee was asked for — tolerant of code fences, extra words, or a plain-text answer. */
+export function parseJsonReply(raw) {
+  const t = String(raw || '').replace(/^```(json)?|```$/gm, '').trim();
+  if (!t) return null;
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through */ } }
+  const m = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(t); // cut JSON: keep the reply that did arrive
+  if (m) { try { return { reply: JSON.parse(`"${m[1]}"`) }; } catch { return { reply: m[1] }; } }
+  if (a < 0 && /[\u0600-\u06FF]/.test(t)) return { reply: t }; // answered in plain text
+  return null;
 }
