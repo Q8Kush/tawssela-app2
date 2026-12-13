@@ -700,6 +700,54 @@ export function registerAdmin(r) {
     audit(user, 'customer.' + b.status, 'user', Number(params.id), {});
     return { ok: true };
   });
+  // ---------- Phone book: every customer, courier and store number in one place (named the way the app names them) ----------
+  const PHONE_PERM = { customer: 'orders.view', courier: 'couriers.view', store: 'merchants.view' };
+  r.get('/api/admin/phones', staff, ({ user, query }) => {
+    const type = ['customer', 'courier', 'store'].includes(query.type) ? query.type : 'customer';
+    if (user.role !== 'super_admin' && !user.permissions.includes(PHONE_PERM[type])) throw forbidden();
+    const where = [], params = [];
+    const search = (cols) => { if (query.q) { where.push(`(${cols.map((c) => `ar_norm(${c}) LIKE ?`).join(' OR ')})`); params.push(...cols.map(() => like(query.q))); } };
+    let rows;
+    if (type === 'customer') {
+      search(['u.name', 'u.phone']);
+      rows = q.all(`SELECT u.id AS user_id, u.id AS ref_id, u.name, u.phone, u.email, u.status, u.deleted_at, u.created_at, c.name_ar AS city_name, NULL AS city_id,
+        (SELECT COUNT(*) FROM orders o WHERE o.customer_id = u.id) AS orders_count,
+        (SELECT COALESCE(SUM(total),0) FROM orders o WHERE o.customer_id = u.id AND o.status='DELIVERED') AS spent
+        FROM users u LEFT JOIN cities c ON c.id = u.city_id WHERE u.role = 'customer' ${where.length ? 'AND ' + where.join(' AND ') : ''} ORDER BY u.id DESC LIMIT 500`, ...params);
+    } else if (type === 'courier') {
+      search(['u.name', 'u.phone', 'cp.plate']);
+      rows = q.all(`SELECT u.id AS user_id, u.id AS ref_id, u.name, u.phone, u.status, u.deleted_at, u.created_at, ci.name_ar AS city_name, cp.city_id,
+        cp.approval_status, cp.vehicle_type, cp.plate, cp.online,
+        (SELECT COUNT(*) FROM orders o WHERE o.courier_id = u.id AND o.status='DELIVERED') AS orders_count
+        FROM courier_profiles cp JOIN users u ON u.id = cp.user_id JOIN cities ci ON ci.id = cp.city_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY u.id DESC LIMIT 500`, ...params);
+    } else {
+      search(['s.name', 'u.name', 'u.phone']);
+      rows = q.all(`SELECT u.id AS user_id, s.id AS ref_id, s.name, u.phone, u.name AS owner_name, u.status, u.deleted_at, u.created_at, ci.name_ar AS city_name, s.city_id,
+        s.vertical, s.approval_status, s.op_status,
+        (SELECT COUNT(*) FROM orders o WHERE o.store_id = s.id AND o.status='DELIVERED') AS orders_count,
+        (SELECT COUNT(*) FROM stores s2 WHERE s2.owner_id = s.owner_id) AS owner_stores
+        FROM stores s JOIN users u ON u.id = s.owner_id JOIN cities ci ON ci.id = s.city_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`, ...params);
+    }
+    if (type !== 'customer') rows = rows.filter((x) => canAccessCity(user, x.city_id));
+    const counts = {
+      customer: q.get("SELECT COUNT(*) AS n FROM users WHERE role = 'customer' AND deleted_at IS NULL").n,
+      courier: q.get('SELECT COUNT(*) AS n FROM courier_profiles cp JOIN users u ON u.id = cp.user_id WHERE u.deleted_at IS NULL').n,
+      store: q.get('SELECT COUNT(*) AS n FROM stores s JOIN users u ON u.id = s.owner_id WHERE u.deleted_at IS NULL').n,
+    };
+    return { type, rows, counts };
+  });
+  // The general manager deletes a customer, courier or store-owner account: the same erase as «حذف حسابي» (personal data
+  // goes, the phone number becomes free again, orders and money records stay without the personal details).
+  r.post('/api/admin/accounts/:id/delete', superOnly, requireFreshAuth, ({ user, params }) => {
+    const target = q.get("SELECT * FROM users WHERE id = ? AND role IN ('customer','courier','merchant')", Number(params.id));
+    if (!target) throw notFound('الحساب غير موجود');
+    if (target.deleted_at) throw conflict('هذا الحساب محذوف مسبقاً، ورقمه متاح للتسجيل.');
+    const blockers = deletionBlockers(target);
+    if (blockers.length) throw conflict(`لا يمكن حذف الحساب الآن: ${blockers.join(' ').replace(/عندك/g, 'عنده').replace(/حسابك/g, 'حسابه')}`);
+    deleteAccount(target);
+    audit(user, `${target.role}.deleted`, 'user', target.id, { name: target.name });
+    return { ok: true };
+  });
   // The general manager deletes a customer account (e.g. a test account, or a number that must become a staff account):
   // same erase as «حذف حسابي» — personal data goes, the phone number becomes free again, orders stay as financial records.
   r.post('/api/admin/customers/:id/delete', superOnly, requireFreshAuth, ({ user, params }) => {
@@ -880,7 +928,7 @@ export function registerAdmin(r) {
   r.post('/api/admin/staff', superOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse(staffShape(true), body);
     const taken = q.get('SELECT role FROM users WHERE phone = ?', b.phone);
-    if (taken) throw conflict(taken.role === 'customer' ? 'هذا الرقم مسجّل كحساب عميل — احذف حساب العميل من صفحة «العملاء» (زر 🗑) ثم أضفه كموظف.' : 'رقم الهاتف مسجل مسبقاً');
+    if (taken) throw conflict(taken.role === 'customer' ? 'هذا الرقم مسجّل كحساب عميل — احذف حساب العميل من «أرقام الهواتف» (زر حذف) ثم أضفه كموظف.' : 'رقم الهاتف مسجل مسبقاً');
     if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw conflict('البريد الإلكتروني مسجل مسبقاً');
     const id = tx(() => {
       const nid = Number(q.run("INSERT INTO users(role, name, phone, email, password_hash, owner_approved_at) VALUES ('staff',?,?,?,?, datetime('now'))", b.name, b.phone, b.email || null, hashPassword(b.password)).lastInsertRowid);

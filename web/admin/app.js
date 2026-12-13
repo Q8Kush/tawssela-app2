@@ -30,7 +30,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 const NAV = [
   ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriersNav'], ['customers', '👥', 'العملاء', 'orders.view'], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
+  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriersNav'], ['phones', '📞', 'أرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', 'orders.view', 'chats']]],
   ['المالية', [['errands', '📦', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['payouts', '💸', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
     ['adjustments', '🧮', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', '⛔', 'الدرع المالي', 'finance.view', 'fraud'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
   ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
@@ -40,7 +40,7 @@ function shell(active, title, actions = '') {
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
     <aside class="sidebar">${brand(true)}
       ${NAV.map(([g, items]) => {
-        const vis = items.filter(([, , , perm]) => !perm || can(perm));
+        const vis = items.filter(([, , , perm]) => !perm || (Array.isArray(perm) ? perm.some(can) : can(perm)));
         return vis.length ? html`<div class="grp">${g}</div>${vis.map(([k, i, t, , badge]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}" title="${t}"><span class="i">${i}</span><span class="lbl">${t}</span>${badge && st.badges[badge] ? html`<span class="cnt num" data-badge="${badge}">${st.badges[badge]}</span>` : ''}</a>`)}` : '';
       })}
       <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
@@ -973,19 +973,72 @@ async function orderDrawer(id) {
   });
 }
 
-// ---------------- Customers ----------------
-async function pageCustomers({ query }) {
-  const c = shell('customers', 'العملاء');
-  if (!can('orders.view')) return denied(c);
-  const { customers } = await api.get(`/api/admin/customers?${qs({ q: query.q })}`);
-  mount(c, html`<div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف…" value="${query.q || ''}"><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>العميل</th><th>المدينة</th><th>الطلبات</th><th>الإنفاق</th><th>التسجيل</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${customers.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}</div></td><td>${u.city_name || '—'}</td><td class="num">${u.orders_count}</td><td>${money(u.spent)}</td><td class="small muted">${fmtDay(u.created_at)}</td>
-      <td>${u.deleted_at ? html`<span class="badge">محذوف</span>` : u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}</td>
-      <td>${can('orders.intervene') ? html`<div class="row"><button class="btn btn-sm ${u.status === 'active' ? 'btn-danger' : 'btn-success'}" data-act="toggle" data-id="${u.id}" data-s="${u.status === 'active' ? 'suspended' : 'active'}">${u.status === 'active' ? 'إيقاف' : 'تفعيل'}</button><button class="btn btn-sm btn-ghost" data-act="resetpw" data-uid="${u.id}" data-name="${u.name}" title="كلمة مرور مؤقتة">🔑</button>${isGM() && !u.deleted_at ? html`<button class="btn btn-sm btn-ghost" data-act="remove" data-id="${u.id}" data-name="${u.name}" title="حذف الحساب نهائياً">🗑</button>` : ''}</div>` : ''}</td></tr>`)}</tbody></table></div>`);
-  wireFilters(c, '#/customers', {});
-  bind(c, { remove: async (el) => { if (await confirmDialog({ title: `حذف حساب «${el.dataset.name}» نهائياً`, message: 'تُحذف بيانات العميل الشخصية (الاسم، الرقم، العناوين) ولا يمكن التراجع. تبقى طلباته السابقة كسجل مالي بدون بياناته، ويصبح رقمه متاحاً للتسجيل من جديد (مثلاً كموظف).', danger: true, confirmText: 'حذف نهائياً' })) { try { await api.post(`/api/admin/customers/${el.dataset.id}/delete`, {}); toast('تم حذف الحساب — الرقم متاح الآن', 'success'); router.run(); } catch (e) { errorToast(e); } } },
-    resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name), toggle: async (el) => { if (await confirmDialog({ title: 'تغيير حالة العميل', message: el.dataset.s === 'suspended' ? 'لن يتمكن العميل من تسجيل الدخول.' : 'سيتم إعادة تفعيل الحساب.', danger: el.dataset.s === 'suspended' })) { await api.post(`/api/admin/customers/${el.dataset.id}/status`, { status: el.dataset.s }).catch(errorToast); router.run(); } } });
+// ---------------- Phone book: customers, couriers and stores, each under the name the app knows them by ----------------
+const PHONE_TABS = [['customer', '👥 العملاء', 'orders.view'], ['courier', '🛵 المناديب', 'couriers.view'], ['store', '🏪 المنشآت', 'merchants.view']];
+const ACCOUNT_STATE = (x) => x.deleted_at ? html`<span class="badge">محذوف</span>`
+  : x.status !== 'active' ? html`<span class="badge red">موقوف</span>`
+  : x.approval_status === 'pending' ? html`<span class="badge amber">بانتظار التنشيط</span>`
+  : x.approval_status === 'rejected' ? html`<span class="badge red">مرفوض</span>`
+  : x.approval_status === 'suspended' ? html`<span class="badge red">موقوف</span>`
+  : html`<span class="badge green">نشط</span>`;
+async function pagePhones({ query }) {
+  const c = shell('phones', 'أرقام الهواتف');
+  const tabs = PHONE_TABS.filter(([, , perm]) => can(perm));
+  if (!tabs.length) return denied(c);
+  const tab = tabs.some(([k]) => k === query.tab) ? query.tab : tabs[0][0];
+  const d = await api.get(`/api/admin/phones?${qs({ type: tab, q: query.q })}`);
+  const manage = { customer: 'orders.intervene', courier: 'couriers.approve', store: 'merchants.approve' }[tab];
+  const label = { customer: 'العميل', courier: 'المندوب', store: 'المنشأة' }[tab];
+  const details = (x) => tab === 'customer'
+    ? html`${x.city_name || 'بدون مدينة'} · <span class="num">${x.orders_count}</span> طلب · ${money(x.spent)}`
+    : tab === 'courier'
+      ? html`${x.city_name} · ${VEHICLE_AR[x.vehicle_type] || ''} ${x.plate ? html`<span class="num">${x.plate}</span>` : ''} · <span class="num">${x.orders_count}</span> توصيلة${x.online ? ' · 🟢 متصل' : ''}`
+      : html`${VERTICAL_AR[x.vertical] || ''} · ${x.city_name} · المالك: ${x.owner_name} · <span class="num">${x.orders_count}</span> طلب${x.owner_stores > 1 ? html` · <span class="badge">${x.owner_stores} منشآت لنفس المالك</span>` : ''}`;
+  const actions = (x) => {
+    if (x.deleted_at) return '';
+    const out = [];
+    if (can(manage)) {
+      const st = tab === 'customer' ? (x.status === 'active' ? 'approved' : 'suspended') : (x.status !== 'active' ? 'suspended' : x.approval_status);
+      if (st === 'pending') out.push(html`<button class="btn btn-sm btn-success" data-act="activate" data-id="${x.ref_id}">تنشيط</button>`);
+      if (st === 'approved') out.push(html`<button class="btn btn-sm btn-danger" data-act="suspend" data-id="${x.ref_id}" data-name="${x.name}">إيقاف</button>`);
+      if (st === 'suspended' || st === 'rejected') out.push(html`<button class="btn btn-sm btn-success" data-act="enable" data-id="${x.ref_id}" data-name="${x.name}">تفعيل</button>`);
+    }
+    if (isGM()) out.push(html`<button class="btn btn-sm btn-ghost" data-act="remove" data-uid="${x.user_id}" data-name="${x.name}" data-stores="${x.owner_stores || 1}">حذف</button>`);
+    if (tab !== 'customer') out.push(html`<button class="btn btn-sm btn-ghost" data-act="open" data-id="${x.ref_id}">التفاصيل</button>`);
+    else if (can('orders.intervene')) out.push(html`<button class="btn btn-sm btn-ghost" data-act="resetpw" data-uid="${x.user_id}" data-name="${x.name}" title="كلمة مرور مؤقتة">🔑</button>`);
+    return html`<div class="row wrap" style="gap:.3rem">${out}</div>`;
+  };
+  mount(c, html`<div class="tabs">${tabs.map(([k, t]) => html`<a href="#/phones?${qs({ tab: k, q: query.q })}" class="${tab === k ? 'active' : ''}">${t} <span class="n num">${d.counts[k] || 0}</span></a>`)}</div>
+    <div class="filters"><input class="input search" name="q" placeholder="ابحث بالاسم أو رقم الهاتف…" value="${query.q || ''}" inputmode="search"><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
+    <p class="tiny muted" style="margin:.3rem 0 .6rem">${query.q ? html`نتائج البحث: <b class="num">${d.rows.length}</b>` : html`<b class="num">${d.rows.length}</b> رقم`} — العميل باسمه، المندوب باسمه، والمنشأة باسمها.</p>
+    <style>.pb-cards{display:none}@media (max-width:760px){.pb-table{display:none}.pb-cards{display:grid;gap:.6rem}}.pb-card{padding:.8rem}.pb-card .phone{font-size:1.05rem}</style>
+    <div class="pb-cards">${d.rows.length ? d.rows.map((x) => html`<div class="card pb-card"><div class="row between"><b>${x.name}</b>${ACCOUNT_STATE(x)}</div>
+      <a class="num phone" href="tel:${x.phone}" dir="ltr">${x.deleted_at ? '—' : x.phone}</a><div class="small muted" style="margin:.25rem 0 .5rem">${details(x)} · ${fmtDay(x.created_at)}</div>${actions(x)}</div>`)
+      : html`<p class="muted center" style="padding:1.5rem">لا توجد أرقام${query.q ? ' تطابق البحث' : ''}.</p>`}</div>
+    <div class="table-wrap pb-table"><table class="table"><thead><tr><th>${label}</th><th>الرقم</th><th>التفاصيل</th><th>التسجيل</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${d.rows.length ? d.rows.map((x) => html`<tr><td><b>${x.name}</b></td><td><a class="num" href="tel:${x.phone}" dir="ltr">${x.deleted_at ? '—' : x.phone}</a></td><td class="small">${details(x)}</td><td class="small muted">${fmtDay(x.created_at)}</td><td>${ACCOUNT_STATE(x)}</td><td>${actions(x)}</td></tr>`)
+      : html`<tr><td colspan="6" class="muted center" style="padding:1.5rem">لا توجد أرقام${query.q ? ' تطابق البحث' : ''}.</td></tr>`}</tbody></table></div>`);
+  wireFilters(c, '#/phones', { tab });
+  const post = async (url, body, msg) => { try { await api.post(url, body); toast(msg, 'success'); refreshBadges(); router.run(); } catch (e) { errorToast(e); } };
+  const base = { customer: '/api/admin/customers', courier: '/api/admin/couriers', store: '/api/admin/merchants' }[tab];
+  bind(c, {
+    open: (el) => (tab === 'courier' ? courierDrawer(Number(el.dataset.id)) : merchantDrawer(Number(el.dataset.id))),
+    resetpw: (el) => resetPassword(Number(el.dataset.uid), el.dataset.name),
+    activate: async (el) => { if (await confirmDialog({ title: `تنشيط ${label}`, message: 'سيتم اعتماد الحساب وتشغيله في التطبيق.', confirmText: 'تنشيط' })) await post(`${base}/${el.dataset.id}/approve`, {}, 'تم التنشيط'); },
+    suspend: async (el) => {
+      if (tab === 'customer') { if (await confirmDialog({ title: `إيقاف «${el.dataset.name}»`, message: 'لن يتمكن من تسجيل الدخول حتى تفعّله من جديد. رقمه يبقى محجوزاً له.', danger: true, confirmText: 'إيقاف' })) await post(`${base}/${el.dataset.id}/status`, { status: 'suspended' }, 'تم الإيقاف'); return; }
+      const reason = await promptText(`إيقاف «${el.dataset.name}»`, 'سبب الإيقاف (يظهر له):'); if (reason) await post(`${base}/${el.dataset.id}/suspend`, { reason }, 'تم الإيقاف');
+    },
+    enable: async (el) => {
+      if (!(await confirmDialog({ title: `تفعيل «${el.dataset.name}»`, message: 'سيعود الحساب للعمل في التطبيق.', confirmText: 'تفعيل' }))) return;
+      await post(tab === 'customer' ? `${base}/${el.dataset.id}/status` : `${base}/${el.dataset.id}/reactivate`, tab === 'customer' ? { status: 'active' } : {}, 'تم التفعيل');
+    },
+    remove: async (el) => {
+      const many = Number(el.dataset.stores) > 1;
+      const msg = `تُحذف البيانات الشخصية (الاسم، الرقم، العناوين، المستندات) ولا يمكن التراجع، ويصبح الرقم متاحاً للتسجيل من جديد (مثلاً كموظف). الطلبات والحسابات المالية السابقة تبقى كسجل بدون البيانات الشخصية.${tab === 'store' ? ` الحذف يشمل حساب المالك${many ? ' وكل منشآته' : ''}، وتُغلق المنشأة.` : ''}`;
+      if (await confirmDialog({ title: `حذف «${el.dataset.name}» نهائياً`, message: msg, danger: true, confirmText: 'حذف نهائياً' })) await post(`/api/admin/accounts/${el.dataset.uid}/delete`, {}, 'تم الحذف — الرقم متاح الآن');
+    },
+  });
 }
 
 // ---------------- Content: banners ----------------
@@ -2070,7 +2123,7 @@ const router = createRouter([
   ['/errands', authed(pageErrands)],
   ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile, isGM }))],
   ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
-  ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/fraud', authed(pageFraud)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(pageCustomers)],
+  ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/fraud', authed(pageFraud)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(({ query }) => router.go(`#/phones?${qs({ tab: 'customer', q: query.q })}`))], ['/phones', authed(pagePhones)],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 

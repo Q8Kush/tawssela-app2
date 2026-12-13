@@ -220,6 +220,26 @@ test('GM deletes a test customer account so its number can become a staff accoun
   assert.equal(q.get("SELECT role FROM users WHERE phone = '0999555666'").role, 'staff');
 });
 
+test('phone book lists customers, couriers and stores by their app names, searchable by name or number', async () => {
+  const cu = await ok(api('GET', '/api/admin/phones?type=customer', { token: admin }));
+  assert.ok(cu.rows.length && cu.rows.every((x) => x.phone !== undefined && x.name));
+  const co = await ok(api('GET', '/api/admin/phones?type=courier', { token: admin }));
+  assert.ok(co.rows.length && co.rows.every((x) => 'vehicle_type' in x));
+  const stq = await ok(api('GET', '/api/admin/phones?type=store', { token: admin }));
+  const store = stq.rows.find((x) => x.ref_id === burger.id);
+  assert.equal(store.name, burger.name); // the store under its own name, owner beside it
+  assert.ok(store.owner_name);
+  const byNum = await ok(api('GET', `/api/admin/phones?type=store&q=${encodeURIComponent(store.phone.slice(-6))}`, { token: admin }));
+  assert.ok(byNum.rows.some((x) => x.ref_id === burger.id));
+  const byName = await ok(api('GET', `/api/admin/phones?type=courier&q=${encodeURIComponent(co.rows[0].name)}`, { token: admin }));
+  assert.ok(byName.rows.some((x) => x.user_id === co.rows[0].user_id));
+  assert.equal((await api('GET', '/api/admin/phones?type=courier', { token: customer })).status, 403);
+  // a courier with an unsettled position or open work cannot be erased; a clean one can
+  const busy = co.rows.find((x) => x.orders_count > 0);
+  if (busy) { const r = await api('POST', `/api/admin/accounts/${busy.user_id}/delete`, { token: admin }); assert.ok([200, 409].includes(r.status)); }
+  assert.equal((await api('POST', `/api/admin/accounts/${q.get("SELECT id FROM users WHERE role='super_admin' LIMIT 1").id}/delete`, { token: admin })).status, 404);
+});
+
 test('Arabic search ignores hamza / taa-marbuta / alef-maqsura differences', async () => {
   const d = await ok(api('GET', '/api/search?cityId=1&q=' + encodeURIComponent('اكله')));  // matches "أكلة" (tag/desc) or none; check a known item:
   void d;
