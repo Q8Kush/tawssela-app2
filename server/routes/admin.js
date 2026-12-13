@@ -5,6 +5,7 @@ import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { surgeConfig, surgeNow } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
+import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
 import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions, closeUserStreams } from '../lib/auth.js';
 const canAccessCityFor = (user, cityId) => !cityId || canAccessCity(user, cityId);
 import { notify, publish } from '../lib/events.js';
@@ -686,7 +687,7 @@ export function registerAdmin(r) {
     const where = ["u.role = 'customer'"], params = [];
     if (query.q) { where.push('(ar_norm(u.name) LIKE ? OR ar_norm(u.phone) LIKE ?)'); params.push(like(query.q), like(query.q)); }
     return {
-      customers: q.all(`SELECT u.id, u.name, u.phone, u.email, u.status, u.created_at, c.name_ar AS city_name,
+      customers: q.all(`SELECT u.id, u.name, u.phone, u.email, u.status, u.created_at, u.deleted_at, c.name_ar AS city_name,
         (SELECT COUNT(*) FROM orders o WHERE o.customer_id = u.id) AS orders_count,
         (SELECT COALESCE(SUM(total),0) FROM orders o WHERE o.customer_id = u.id AND o.status='DELIVERED') AS spent
         FROM users u LEFT JOIN cities c ON c.id = u.city_id WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT 300`, ...params),
@@ -697,6 +698,18 @@ export function registerAdmin(r) {
     const r2 = q.run("UPDATE users SET status = ? WHERE id = ? AND role = 'customer'", b.status, Number(params.id));
     if (!r2.changes) throw notFound('العميل غير موجود');
     audit(user, 'customer.' + b.status, 'user', Number(params.id), {});
+    return { ok: true };
+  });
+  // The general manager deletes a customer account (e.g. a test account, or a number that must become a staff account):
+  // same erase as «حذف حسابي» — personal data goes, the phone number becomes free again, orders stay as financial records.
+  r.post('/api/admin/customers/:id/delete', superOnly, requireFreshAuth, ({ user, params }) => {
+    const target = q.get("SELECT * FROM users WHERE id = ? AND role = 'customer'", Number(params.id));
+    if (!target) throw notFound('العميل غير موجود');
+    if (target.deleted_at) throw conflict('هذا الحساب محذوف مسبقاً، ورقمه متاح للتسجيل.');
+    const blockers = deletionBlockers(target);
+    if (blockers.length) throw conflict(`لا يمكن حذف الحساب الآن: ${blockers.join(' ')}`);
+    deleteAccount(target);
+    audit(user, 'customer.deleted', 'user', target.id, { name: target.name });
     return { ok: true };
   });
 
@@ -866,7 +879,8 @@ export function registerAdmin(r) {
   };
   r.post('/api/admin/staff', superOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse(staffShape(true), body);
-    if (q.get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('رقم الهاتف مسجل مسبقاً');
+    const taken = q.get('SELECT role FROM users WHERE phone = ?', b.phone);
+    if (taken) throw conflict(taken.role === 'customer' ? 'هذا الرقم مسجّل كحساب عميل — احذف حساب العميل من صفحة «العملاء» (زر 🗑) ثم أضفه كموظف.' : 'رقم الهاتف مسجل مسبقاً');
     if (b.email && q.get('SELECT 1 FROM users WHERE email = ?', b.email)) throw conflict('البريد الإلكتروني مسجل مسبقاً');
     const id = tx(() => {
       const nid = Number(q.run("INSERT INTO users(role, name, phone, email, password_hash, owner_approved_at) VALUES ('staff',?,?,?,?, datetime('now'))", b.name, b.phone, b.email || null, hashPassword(b.password)).lastInsertRowid);

@@ -202,6 +202,24 @@ test('registration requires accepting terms', async () => {
   await ok(api('POST', '/api/auth/register', { body: { ...body, acceptTerms: true } }));
 });
 
+test('GM deletes a test customer account so its number can become a staff account', async () => {
+  const body = { name: 'بلسم تجربة', phone: '0999555666', password: 'Customer@1', cityId: 1, acceptTerms: true, phoneVerification: await H.verifyPhone(api, '0999555666', 'customer') };
+  await ok(api('POST', '/api/auth/register', { body }));
+  const staffBody = { name: 'بلسم', phone: '0999555666', password: 'Staff@1234', permissions: ['orders.view'], cityIds: [] };
+  const taken = await api('POST', '/api/admin/staff', { token: admin, body: staffBody });
+  assert.equal(taken.status, 409);
+  assert.match(taken.data.error, /حساب عميل/);
+  const id = q.get("SELECT id FROM users WHERE phone = '0999555666'").id;
+  const sup = await login('0912000002', 'admin').catch(() => null);
+  if (sup) assert.equal((await api('POST', `/api/admin/customers/${id}/delete`, { token: sup })).status, 403); // only the general manager
+  await ok(api('POST', `/api/admin/customers/${id}/delete`, { token: admin }));
+  const gone = q.get('SELECT phone, name, deleted_at FROM users WHERE id = ?', id);
+  assert.ok(gone.deleted_at && gone.phone.startsWith('deleted-') && gone.name === 'حساب محذوف');
+  assert.equal((await api('POST', `/api/admin/customers/${id}/delete`, { token: admin })).status, 409);
+  await ok(api('POST', '/api/admin/staff', { token: admin, body: staffBody }));
+  assert.equal(q.get("SELECT role FROM users WHERE phone = '0999555666'").role, 'staff');
+});
+
 test('Arabic search ignores hamza / taa-marbuta / alef-maqsura differences', async () => {
   const d = await ok(api('GET', '/api/search?cityId=1&q=' + encodeURIComponent('اكله')));  // matches "أكلة" (tag/desc) or none; check a known item:
   void d;
