@@ -1,14 +1,20 @@
 // In-app support chat: customers, stores and couriers ↔ the AI team ↔ the manager.
 import { q } from '../db.js';
-import { notFound, bad } from '../lib/http.js';
+import { notFound, bad, forbidden } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
-import { requireRole, requirePerm, audit } from '../lib/auth.js';
+import { requireRole, requirePerm, requireAuth, audit } from '../lib/auth.js';
 import { casesForThread, managerAction } from '../lib/disputes.js';
 import { blockedContact } from '../lib/fraud.js';
-import { sendFromUser, myThread, rateThread, unreadFor, listThreads, chatCounts, staffThread, staffReply, staffAction } from '../lib/appchat.js';
+import { sendFromUser, myThread, rateThread, unreadFor, listThreads, chatCounts, staffThread, staffReply, staffAction, staffSees, reload } from '../lib/appchat.js';
 
 const member = requireRole('customer', 'merchant', 'courier');
-const staffPerm = requirePerm('orders.view');
+// The owner sees every conversation; a staff member sees the conversations handed to their desk (see appchat.pickDesk).
+const staffPerm = (ctx) => {
+  requireAuth(ctx);
+  if (!['staff', 'super_admin'].includes(ctx.user.role)) throw forbidden();
+  if (!ctx.user.permissions.includes('orders.view') && !ctx.user.permissions.includes('chats.desk')) throw forbidden('هذا الإجراء يتطلب الصلاحية: orders.view');
+};
+const mine = (user, id) => { const t = reload(Number(id)); if (!t) throw notFound('المحادثة غير موجودة'); if (!staffSees(user, t)) throw forbidden('هذه المحادثة ليست محوّلة إليك'); return t; };
 
 export function registerChat(r) {
   r.get('/api/chat', member, ({ user, query }) => ({ thread: myThread(user, { after: Number(query.after) || 0 }) }));
@@ -33,11 +39,13 @@ export function registerChat(r) {
   });
 
   // ---- manager / staff ----
-  r.get('/api/admin/chats', staffPerm, ({ query }) => ({
-    threads: listThreads({ stage: ['manager', 'dept', 'reception', 'closed', 'open', 'all'].includes(query.stage) ? query.stage : 'manager', role: ['customer', 'merchant', 'courier'].includes(query.role) ? query.role : '' }),
-    counts: chatCounts(),
+  r.get('/api/admin/chats', staffPerm, ({ user, query }) => ({
+    threads: listThreads({ stage: ['manager', 'dept', 'reception', 'closed', 'open', 'all'].includes(query.stage) ? query.stage : 'manager', role: ['customer', 'merchant', 'courier'].includes(query.role) ? query.role : '', viewer: user }),
+    counts: chatCounts(user),
+    desk: user.role !== 'super_admin',
   }));
-  r.get('/api/admin/chats/:id', staffPerm, ({ params }) => {
+  r.get('/api/admin/chats/:id', staffPerm, ({ user, params }) => {
+    mine(user, params.id);
     const t = staffThread(Number(params.id));
     if (!t) throw notFound('المحادثة غير موجودة');
     const f = q.get(`SELECT u.fraud_blocked_at, u.fraud_block_reason, (SELECT COUNT(*) FROM fraud_events e WHERE e.user_id = u.id) AS strikes FROM users u WHERE u.id = ?`, t.user.id);
@@ -51,6 +59,7 @@ export function registerChat(r) {
     return { ok: true };
   });
   r.post('/api/admin/chats/:id/reply', staffPerm, ({ user, params, body }) => {
+    mine(user, params.id);
     const b = parse({ text: v.str({ min: 1, max: 2000 }) }, body);
     if (q.get("SELECT 1 FROM chat_threads WHERE id = ? AND stage = 'closed'", Number(params.id))) throw bad('المحادثة مؤرشفة — اضغط «إعادة فتح المحادثة» أولاً');
     const t = staffReply(user, Number(params.id), b.text);
@@ -59,7 +68,9 @@ export function registerChat(r) {
     return { thread: t };
   });
   r.post('/api/admin/chats/:id/action', staffPerm, ({ user, params, body }) => {
-    const b = parse({ action: v.oneOf(['close', 'handback', 'reopen']), dept: v.str({ max: 30, optional: true }) }, body);
+    mine(user, params.id);
+    const b = parse({ action: v.oneOf(['close', 'handback', 'reopen', 'to_management']), dept: v.str({ max: 30, optional: true }) }, body);
+    if (b.action === 'reopen' && user.role !== 'super_admin') throw forbidden('إعادة فتح المحادثات للإدارة فقط');
     const t = staffAction(user, Number(params.id), b.action, b.dept || '');
     if (!t) throw notFound('المحادثة غير موجودة');
     audit(user, `chat.${b.action}`, 'chat_thread', t.id, { code: t.code, dept: b.dept || null });

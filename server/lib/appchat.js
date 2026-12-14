@@ -1,7 +1,7 @@
 // In-app support chat ("تواصل مع الموظفين") for customers, stores and couriers — the same team as WhatsApp:
 //   reception (Sarah) → understands the request → transfers to the responsible department, whose AI employee talks
 //   with the person and solves the case from verified data → anything an AI may not decide (money, compensation,
-//   account action) or cannot solve goes to the manager (a human) at once, who answers in the same chat.
+//   account action) or cannot solve goes to a human at once — the human employee of that speciality, or the management.
 // Rules: answers come only from the database (facts) — never guesses or money promises; replies are checked before
 // they are shown; if AI is unavailable the case goes straight to the manager instead of leaving the person waiting.
 import crypto from 'node:crypto';
@@ -166,16 +166,49 @@ function record(t, emp, summary) {
     setTaskStatus(id, 'completed', { result: { summary } });
   } catch (e) { console.warn('[appchat] record', e.message); }
 }
+// ---------------- human desks: every AI employee can have human counterparts ----------------
+// A conversation that needs a human goes first to the human employee of the same speciality (the one the owner gave
+// that AI employee's «desk», e.g. a customer-service employee for Sarah, a disputes employee for Omar), least busy
+// first and within their cities. With no such employee — or when the person asks for the management while already
+// with one — it goes to the management (the general manager).
+const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'الموظف';
+const desksOf = (u) => { try { return JSON.parse(u?.chat_desks || '[]'); } catch { return []; } };
+function cityOfThread(t) {
+  if (t.role === 'courier') return q.get('SELECT city_id FROM courier_profiles WHERE user_id = ?', t.user_id)?.city_id || null;
+  if (t.role === 'merchant') return q.get('SELECT city_id FROM stores WHERE owner_id = ? ORDER BY id LIMIT 1', t.user_id)?.city_id || null;
+  return q.get('SELECT city_id FROM users WHERE id = ?', t.user_id)?.city_id || null;
+}
+export function pickDesk(t, emp = t.assignee || 'sarah') {
+  const city = cityOfThread(t);
+  const rows = q.all(`SELECT u.id, u.name, u.chat_desks,
+      (SELECT COUNT(*) FROM chat_threads c WHERE c.desk_staff_id = u.id AND c.stage = 'manager' AND c.human_level = 'desk') AS load,
+      (SELECT GROUP_CONCAT(city_id) FROM staff_cities sc WHERE sc.user_id = u.id) AS cities
+    FROM users u WHERE u.role = 'staff' AND u.status = 'active' AND u.deleted_at IS NULL AND u.owner_approved_at IS NOT NULL AND u.chat_desks LIKE ?`, `%"${emp}"%`)
+    .filter((u) => desksOf(u).includes(emp) && (!u.cities || !city || String(u.cities).split(',').map(Number).includes(Number(city))));
+  rows.sort((a, b) => a.load - b.load || a.id - b.id);
+  return rows[0] || null;
+}
+export const deskStaff = (t) => (t?.desk_staff_id ? q.get('SELECT id, name FROM users WHERE id = ?', t.desk_staff_id) : null);
+const owners = () => q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
 export function alertManagers(t, title, body) {
-  const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'orders.view')))`);
-  for (const s of staff) notify(s.id, title, body, `#/chats/${t.id}`);
+  const desk = t.human_level === 'desk' ? deskStaff(t) : null;
+  for (const s of desk ? [desk] : owners()) notify(s.id, title, body, `#/chats/${t.id}`);
   publish('admin', 'badges', {});
 }
-export function escalate(t, reason, emp = null) {
-  t = setThread(t, { stage: 'manager', escalated_at: now(), escalation_reason: String(reason || '').slice(0, 300), manager_alerted_at: now(), pending: 0, unread_staff: 1 });
-  sys(t, '🧑🏾‍💼 تم تحويل محادثتك للمدير مباشرة، وحيرد عليك هنا في أقرب وقت. ما محتاج تعيد كتابة المشكلة — كل التفاصيل وصلت.');
-  alertManagers(t, `🧑🏾‍💼 محادثة تحتاج المدير — ${ROLE_AR[t.role]}`, `${t.code}: ${String(reason || '').slice(0, 120)}`);
-  if (emp) record(t, emp, `رفعت المحادثة ${t.code} للمدير: ${String(reason || '').slice(0, 200)}`);
+/** Hand the conversation to a human: the specialist human employee (desk), or the management. */
+export function escalate(t, reason, emp = null, { management = false } = {}) {
+  const from = emp || t.assignee || 'sarah';
+  const desk = management ? null : pickDesk(t, from);
+  t = setThread(t, { stage: 'manager', escalated_at: now(), escalation_reason: String(reason || '').slice(0, 300), manager_alerted_at: now(), pending: 0, unread_staff: 1,
+    human_level: desk ? 'desk' : 'management', ...(desk ? { desk_staff_id: desk.id } : {}) });
+  if (desk) {
+    sys(t, `🙋🏾 تم تحويل محادثتك إلى ${firstName(desk.name)} — ${EMP[from]?.title || 'الموظف المختص'}، وحيرد عليك هنا في أقرب وقت. ما محتاج تعيد كتابة المشكلة — كل التفاصيل وصلت.`);
+    alertManagers(t, `🙋🏾 محادثة محوّلة ليك — ${ROLE_AR[t.role]}`, `${t.code}: ${String(reason || '').slice(0, 120)}`);
+  } else {
+    sys(t, '🧑🏾‍💼 تم تحويل محادثتك للإدارة مباشرة، وحيرد عليك هنا في أقرب وقت. ما محتاج تعيد كتابة المشكلة — كل التفاصيل وصلت.');
+    alertManagers(t, `🧑🏾‍💼 محادثة تحتاج الإدارة — ${ROLE_AR[t.role]}`, `${t.code}: ${String(reason || '').slice(0, 120)}`);
+  }
+  if (emp) record(t, emp, `رفعت المحادثة ${t.code} ${desk ? `للموظف ${desk.name}` : 'للإدارة'}: ${String(reason || '').slice(0, 200)}`);
   return t;
 }
 
@@ -412,9 +445,11 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
     return reload(t.id);
   }
   if (choice === 'manager') {
-    addMsg(t, 'user', '🧑🏾‍💼 أريد التحدث مع المدير');
-    if (t.stage === 'manager') { sys(t, 'محادثتك عند المدير الآن، وحيرد عليك هنا.'); return t; }
-    return escalate(t, `${ROLE_AR[t.role]} طلب التحدث مع المدير${t.dept ? ` (${deptLabel(t.role, t.dept)})` : ''}`, t.assignee);
+    addMsg(t, 'user', '🧑🏾‍💼 أريد التحدث مع الإدارة');
+    if (t.stage === 'manager' && t.human_level !== 'desk') { sys(t, 'محادثتك عند الإدارة الآن، وحيرد عليك هنا.'); return t; }
+    // already with the human employee of the department → up to the management; otherwise to that human employee
+    if (t.stage === 'manager') return escalate(t, `${ROLE_AR[t.role]} طلب التحدث مع الإدارة بعد ${firstName(deskStaff(t)?.name)}${t.dept ? ` (${deptLabel(t.role, t.dept)})` : ''}`, null, { management: true });
+    return escalate(t, `${ROLE_AR[t.role]} طلب التحدث مع الإدارة${t.dept ? ` (${deptLabel(t.role, t.dept)})` : ''}`, t.assignee);
   }
   if (choice === 'more') { addMsg(t, 'user', 'عندي سؤال تاني'); say(t, t.assignee, 'اتفضل، اكتب سؤالك 🙂'); return t; }
   const dchoice = /^dept:([a-z_]+)$/.exec(choice || '');
@@ -434,7 +469,7 @@ export function sendFromUser(user, { text = '', choice = '', orderId = null } = 
     // a human handles it: remind the managers if nobody answered for 5 minutes
     if (!t.manager_alerted_at || Date.now() - Date.parse(`${t.manager_alerted_at.replace(' ', 'T')}Z`) > 5 * 60e3) {
       setThread(t, { manager_alerted_at: now() });
-      alertManagers(t, `💬 رسالة جديدة في محادثة عند المدير — ${ROLE_AR[t.role]}`, `${t.code}: ${body.slice(0, 120)}`);
+      alertManagers(t, `💬 رسالة جديدة في محادثة ${t.human_level === 'desk' ? 'محوّلة ليك' : 'عند الإدارة'} — ${ROLE_AR[t.role]}`, `${t.code}: ${body.slice(0, 120)}`);
     }
     return t;
   }
@@ -458,19 +493,26 @@ export function rateThread(user, threadId, stars) {
   return cur;
 }
 
-const msgView = (m) => ({ id: m.id, sender: m.sender, key: m.sender_key, name: m.sender_name, body: m.body, at: m.created_at, meta: m.meta ? JSON.parse(m.meta) : null,
-  avatar: m.sender === 'ai' ? EMP[m.sender_key]?.avatar : m.sender === 'staff' ? MANAGER.avatar : null,
-  title: m.sender === 'ai' ? EMP[m.sender_key]?.title : m.sender === 'staff' ? MANAGER.title : null });
+const msgView = (m) => { const meta = m.meta ? JSON.parse(m.meta) : null; return { id: m.id, sender: m.sender, key: m.sender_key, name: m.sender_name, body: m.body, at: m.created_at, meta,
+  avatar: m.sender === 'ai' ? EMP[m.sender_key]?.avatar : m.sender === 'staff' ? (meta?.desk ? '🙋🏾' : MANAGER.avatar) : null,
+  title: m.sender === 'ai' ? EMP[m.sender_key]?.title : m.sender === 'staff' ? (meta?.title || MANAGER.title) : null }; };
+const withWhom = (t) => {
+  if (t.stage !== 'manager') return EMP[t.assignee] || EMP.sarah;
+  const d = t.human_level === 'desk' ? deskStaff(t) : null;
+  return d ? { name: firstName(d.name), title: EMP[t.assignee]?.title || 'الموظف المختص', avatar: '🙋🏾' } : MANAGER;
+};
 export function threadView(t, { forStaff = false, after = 0 } = {}) {
   if (!t) return null;
-  const emp = t.stage === 'manager' ? MANAGER : EMP[t.assignee] || EMP.sarah;
+  const emp = withWhom(t);
   const user = q.get('SELECT id, name, phone, role FROM users WHERE id = ?', t.user_id);
   return {
-    id: t.id, code: t.code, role: t.role, roleAr: ROLE_AR[t.role], stage: t.stage, stageAr: STAGE_AR[t.stage], dept: t.dept, deptAr: deptLabel(t.role, t.dept),
+    id: t.id, code: t.code, role: t.role, roleAr: ROLE_AR[t.role], stage: t.stage, stageAr: t.stage === 'manager' ? (t.human_level === 'desk' ? 'لدى الموظف المختص' : 'لدى الإدارة') : STAGE_AR[t.stage], dept: t.dept, deptAr: deptLabel(t.role, t.dept),
+    atDesk: t.stage === 'manager' && t.human_level === 'desk',
     with: { name: emp.name, title: emp.title, avatar: emp.avatar }, pending: !!t.pending, rating: t.rating, createdAt: t.created_at, lastAt: t.last_msg_at,
     order: t.order_id ? q.get('SELECT id, code, status FROM orders WHERE id = ?', t.order_id) : null,
     complaint: t.complaint_id ? q.get('SELECT id, code, status FROM complaints WHERE id = ?', t.complaint_id) : null,
     escalationReason: forStaff ? t.escalation_reason : undefined, unreadStaff: forStaff ? t.unread_staff : undefined,
+    level: forStaff ? t.human_level || null : undefined, desk: forStaff ? deskStaff(t) : undefined, aiEmployee: forStaff ? EMP[t.assignee]?.name : undefined,
     user: forStaff ? user : undefined,
     store: forStaff && t.role === 'merchant' ? q.get('SELECT id, name FROM stores WHERE owner_id = ? LIMIT 1', t.user_id) : undefined,
     depts: forStaff ? DEPTS[t.role].map((d) => ({ key: d.key, label: d.label, emp: EMP[d.emp].name })) : DEPTS[t.role].map((d) => ({ id: `dept:${d.key}`, label: d.label })),
@@ -534,24 +576,33 @@ export function teamNote(userId, emp, body, { dept = 'finance', escalate = null,
   say(t, emp, body, choices ? { choices } : null);
   notify(u.id, `💬 رسالة من ${EMP[emp]?.name || 'فريق زول فود'}`, String(body).slice(0, 100), u.role === 'customer' ? '#/chat' : '#/support');
   if (escalate) {
-    t = setThread(reload(t.id), { stage: 'manager', escalated_at: now(), escalation_reason: String(escalate).slice(0, 300), manager_alerted_at: now(), unread_staff: 1 });
+    const desk = pickDesk(t, emp);
+    t = setThread(reload(t.id), { stage: 'manager', escalated_at: now(), escalation_reason: String(escalate).slice(0, 300), manager_alerted_at: now(), unread_staff: 1,
+      human_level: desk ? 'desk' : 'management', ...(desk ? { desk_staff_id: desk.id } : {}) });
     alertManagers(t, `🧑🏾‍💼 ${String(escalate).slice(0, 60)}`, `${ROLE_AR[t.role]}: ${u.name}`);
   }
   return t;
 }
 
 // ---------------- staff (manager) side ----------------
-export function listThreads({ stage = 'manager', role = '' } = {}) {
+/** A staff member (not the owner) sees only the conversations handed to their desk. */
+export const staffSees = (staff, t) => staff.role === 'super_admin' || (t && t.desk_staff_id === staff.id);
+export function listThreads({ stage = 'manager', role = '', viewer = null } = {}) {
   const where = [], p = [];
+  if (viewer && viewer.role !== 'super_admin') { where.push('t.desk_staff_id = ?'); p.push(viewer.id); }
   if (stage === 'open') where.push("t.stage != 'closed'"); else if (stage && stage !== 'all') { where.push('t.stage = ?'); p.push(stage); }
   if (role) { where.push('t.role = ?'); p.push(role); }
   return q.all(`SELECT t.*, u.name AS user_name, u.phone AS user_phone, (SELECT body FROM chat_messages m WHERE m.thread_id = t.id ORDER BY id DESC LIMIT 1) AS last_body
     FROM chat_threads t JOIN users u ON u.id = t.user_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.last_msg_at DESC LIMIT 200`, ...p)
-    .map((t) => ({ id: t.id, code: t.code, role: t.role, roleAr: ROLE_AR[t.role], stage: t.stage, stageAr: STAGE_AR[t.stage], deptAr: deptLabel(t.role, t.dept), assignee: (t.stage === 'manager' ? MANAGER : EMP[t.assignee] || EMP.sarah).name,
+    .map((t) => ({ id: t.id, code: t.code, role: t.role, roleAr: ROLE_AR[t.role], stage: t.stage, stageAr: t.stage === 'manager' ? (t.human_level === 'desk' ? 'لدى الموظف المختص' : 'لدى الإدارة') : STAGE_AR[t.stage], level: t.human_level, deptAr: deptLabel(t.role, t.dept), assignee: withWhom(t).name,
       userName: t.user_name, userPhone: t.user_phone, last: String(t.last_body || '').slice(0, 120), lastAt: t.last_msg_at, unread: t.unread_staff, reason: t.escalation_reason, rating: t.rating }));
 }
-export const chatCounts = () => Object.fromEntries(q.all('SELECT stage, COUNT(*) AS n FROM chat_threads GROUP BY stage').map((x) => [x.stage, x.n]));
-export const managerWaiting = () => q.get("SELECT COUNT(*) AS n FROM chat_threads WHERE stage = 'manager'").n;
+export const chatCounts = (viewer = null) => (viewer && viewer.role !== 'super_admin'
+  ? Object.fromEntries(q.all('SELECT stage, COUNT(*) AS n FROM chat_threads WHERE desk_staff_id = ? GROUP BY stage', viewer.id).map((x) => [x.stage, x.n]))
+  : Object.fromEntries(q.all('SELECT stage, COUNT(*) AS n FROM chat_threads GROUP BY stage').map((x) => [x.stage, x.n])));
+export const managerWaiting = (viewer = null) => (viewer && viewer.role !== 'super_admin'
+  ? q.get("SELECT COUNT(*) AS n FROM chat_threads WHERE stage = 'manager' AND desk_staff_id = ? AND human_level = 'desk'", viewer.id).n
+  : q.get("SELECT COUNT(*) AS n FROM chat_threads WHERE stage = 'manager'").n);
 
 export function staffThread(id) {
   const t = reload(id);
@@ -561,10 +612,12 @@ export function staffThread(id) {
 export function staffReply(staff, id, text) {
   let t = reload(id);
   if (!t) return null;
-  if (t.stage !== 'manager') t = setThread(t, { stage: 'manager', escalated_at: t.escalated_at || now(), escalation_reason: t.escalation_reason || 'تدخّل المدير' });
-  addMsg(t, 'staff', String(text).trim().slice(0, 2000), { key: `u${staff.id}`, name: 'المدير' });
+  const isDesk = staff.role !== 'super_admin';
+  if (t.stage !== 'manager') t = setThread(t, { stage: 'manager', escalated_at: t.escalated_at || now(), escalation_reason: t.escalation_reason || (isDesk ? 'تدخّل الموظف المختص' : 'تدخّل الإدارة'), human_level: isDesk ? 'desk' : 'management', ...(isDesk ? { desk_staff_id: staff.id } : {}) });
+  const title = isDesk ? EMP[t.assignee]?.title || 'الموظف المختص' : MANAGER.title;
+  addMsg(t, 'staff', String(text).trim().slice(0, 2000), { key: `u${staff.id}`, name: isDesk ? firstName(staff.name) : 'المدير', meta: isDesk ? { desk: true, title } : null });
   t = setThread(t, { staff_id: staff.id, unread_staff: 0, manager_alerted_at: now() });
-  notify(t.user_id, '💬 رد من الإدارة على محادثتك', String(text).slice(0, 120), t.role === 'customer' ? '#/chat' : '#/support');
+  notify(t.user_id, `💬 رد من ${isDesk ? firstName(staff.name) : 'الإدارة'} على محادثتك`, String(text).slice(0, 120), t.role === 'customer' ? '#/chat' : '#/support');
   return threadView(t, { forStaff: true });
 }
 /** Manager hands the case back to a department's AI employee, or closes it. */
@@ -576,6 +629,9 @@ export function staffAction(staff, id, action, dept = '') {
     t = reload(t.id);
   } else if (action === 'reopen') {
     t = reopenThread(staff, t.id);
+  } else if (action === 'to_management') {
+    if (t.stage === 'closed') return threadView(t, { forStaff: true });
+    t = escalate(t, `${firstName(staff.name)} رفع المحادثة للإدارة`, null, { management: true });
   } else if (action === 'handback') {
     if (t.stage === 'closed') return threadView(t, { forStaff: true });
     const d = deptOf(t.role, dept) || deptOf(t.role, t.dept) || DEPTS[t.role][0];
@@ -590,7 +646,10 @@ export function chatSla() {
   const late = q.all("SELECT * FROM chat_threads WHERE stage = 'manager' AND unread_staff > 0 AND (julianday('now') - julianday(manager_alerted_at)) * 1440 >= 15 LIMIT 20");
   for (const t of late) {
     q.run("UPDATE chat_threads SET manager_alerted_at = datetime('now') WHERE id = ?", t.id);
-    for (const o of q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'")) notify(o.id, `⏰ محادثة ${t.code} بانتظار ردك منذ 15 دقيقة`, String(t.escalation_reason || '').slice(0, 120), `#/chats/${t.id}`);
+    const desk = t.human_level === 'desk' ? deskStaff(t) : null;
+    if (desk) notify(desk.id, `⏰ محادثة ${t.code} بانتظار ردك منذ 15 دقيقة`, String(t.escalation_reason || '').slice(0, 120), `#/chats/${t.id}`);
+    // the management always hears about a person left waiting — with the name of the employee it waits for
+    for (const o of owners()) notify(o.id, `⏰ محادثة ${t.code} بانتظار ${desk ? `رد ${firstName(desk.name)}` : 'ردك'} منذ 15 دقيقة`, String(t.escalation_reason || '').slice(0, 120), `#/chats/${t.id}`);
   }
   return late.length;
 }

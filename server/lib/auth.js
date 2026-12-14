@@ -102,7 +102,7 @@ export function loadUser(token) {
     tv = t.tv || 0;
     dv = t.dv || null;
   }
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at FROM users WHERE id = ?', uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
@@ -120,6 +120,9 @@ export function loadUser(token) {
   u.permissions = u.role === 'super_admin' ? [...PERMISSIONS]
     : u.role === 'staff' ? q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((r) => r.permission) : [];
   u.cityIds = u.role === 'staff' ? q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((r) => r.city_id) : [];
+  // A staff member who takes over AI employees' conversations sees «محادثات الدعم» (only the conversations handed to them).
+  u.chatDesks = u.role === 'staff' ? (() => { try { return JSON.parse(u.chat_desks || '[]'); } catch { return []; } })() : [];
+  if (u.chatDesks.length) u.permissions.push('chats.desk');
   return u;
 }
 

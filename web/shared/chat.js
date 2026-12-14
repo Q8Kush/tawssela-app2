@@ -42,7 +42,7 @@ export function renderChat(el, { api, orderId = null, title = 'تواصل مع �
   const head = (t) => html`<div class="chat-who"><span class="chat-av">${t.with.avatar}</span><div class="grow"><b>${t.with.name}</b><div class="tiny muted">${t.with.title}${t.deptAr ? ` · ${t.deptAr}` : ''}</div></div>
     <span class="badge ${t.stage === 'manager' ? 'amber' : t.stage === 'closed' ? 'dark' : 'green'}">${t.stageAr}</span></div>
     <div class="row chat-tools">${t.order ? html`<span class="tiny muted">🧾 الطلب <b class="num">${t.order.code}</b></span>` : ''}${t.complaint ? html`<span class="tiny muted">📝 الشكوى <b class="num">${t.complaint.code}</b></span>` : ''}
-      <span class="grow"></span>${t.stage !== 'manager' && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع المدير</button>` : ''}
+      <span class="grow"></span>${(t.stage !== 'manager' || t.atDesk) && t.stage !== 'closed' ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="manager">🧑🏾‍💼 تحدث مع الإدارة</button>` : ''}
       ${(t.stage === 'dept' || t.stage === 'manager') && t.messages.some((m) => m.sender === 'user') ? html`<button class="btn btn-sm btn-ghost" type="button" data-choice="resolved">✅ تم الحل — إنهاء المحادثة</button>` : ''}</div>`;
   const bubble = (m) => {
     if (m.sender === 'system') return `<div class="chat-sys">${linkify(m.body)}</div>`;

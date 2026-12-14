@@ -1144,6 +1144,9 @@ const MIGRATIONS = [
   ['promo_codes', 'user_id', 'INTEGER'],
   ['dispute_cases', 'kind', "TEXT NOT NULL DEFAULT 'customer_store'"],
   ['users', 'deleted_at', 'TEXT'],
+  ['users', 'chat_desks', "TEXT NOT NULL DEFAULT '[]'"], // which AI employees' conversations this human staff member takes over (e.g. ["sarah","omar"])
+  ['chat_threads', 'desk_staff_id', 'INTEGER'], // the human desk employee the conversation was handed to
+  ['chat_threads', 'human_level', 'TEXT'], // 'desk' (specialist human) | 'management' (the general manager)
   // Payment discipline: 20-minute nags, the 1-hour warning, red points, fines and the permanent ban.
   ['statements', 'nagged_at', 'TEXT'],
   ['statements', 'warned_at', 'TEXT'],

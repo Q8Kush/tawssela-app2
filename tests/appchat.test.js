@@ -163,3 +163,52 @@ test('with AI down twice the case is escalated; resolved chats can be rated', as
   C.rateThread(cust, before, 5);
   assert.equal(q.get('SELECT rating FROM chat_threads WHERE id = ?', before).rating, 5);
 });
+
+test('human desks: the AI employee hands over to the human of the same speciality; «الإدارة» from there goes to the owner', async () => {
+  const owner = q.get("SELECT * FROM users WHERE role = 'super_admin' LIMIT 1");
+  const custs = q.all("SELECT * FROM users WHERE role = 'customer' AND status = 'active' ORDER BY id DESC LIMIT 3");
+  let cust = custs[0];
+  reset(cust);
+  // no human desk yet → the management (the owner)
+  let t = C.myThread(cust) || C.openThread(cust);
+  C.sendFromUser(cust, { choice: 'manager' });
+  t = C.reload(t.id);
+  assert.equal(t.stage, 'manager');
+  assert.equal(t.human_level, 'management', 'no desk employee → straight to the management');
+  cust = custs[1]; reset(cust);
+  // a customer-service employee takes Sarah's desk
+  const emp = Number(q.run("INSERT INTO users(role, name, phone, password_hash, owner_approved_at, chat_desks) VALUES ('staff','هبة أحمد','0911777888','x',datetime('now'),'[\"sarah\"]')").lastInsertRowid);
+  const other = Number(q.run("INSERT INTO users(role, name, phone, password_hash, owner_approved_at, chat_desks) VALUES ('staff','عادل','0911777889','x',datetime('now'),'[\"omar\"]')").lastInsertRowid);
+  t = C.openThread(cust);
+  C.sendFromUser(cust, { choice: 'manager' });
+  t = C.reload(t.id);
+  assert.equal(t.human_level, 'desk');
+  assert.equal(t.desk_staff_id, emp, 'Sarah\'s conversation → the customer-service human');
+  let v = C.myThread(cust);
+  assert.equal(v.with.name, 'هبة');
+  assert.ok(v.atDesk);
+  assert.match(v.messages.at(-1).body, /تم تحويل محادثتك إلى هبة/);
+  // only her (and the owner) see it
+  const heba = { id: emp, role: 'staff' }, adel = { id: other, role: 'staff' };
+  assert.ok(C.listThreads({ stage: 'manager', viewer: heba }).some((x) => x.id === t.id));
+  assert.ok(!C.listThreads({ stage: 'manager', viewer: adel }).some((x) => x.id === t.id), 'another desk does not see it');
+  assert.ok(C.staffSees(owner, t) && C.staffSees(heba, t) && !C.staffSees(adel, t));
+  assert.equal(C.managerWaiting(heba), 1);
+  // she answers under her own name and department
+  C.staffReply({ id: emp, role: 'staff', name: 'هبة أحمد' }, t.id, 'أهلاً، معاك هبة — شنو المشكلة؟');
+  v = C.myThread(cust);
+  assert.equal(v.messages.at(-1).name, 'هبة');
+  assert.equal(v.messages.at(-1).title, 'خدمة العملاء');
+  // the person asks for the management again → the owner
+  C.sendFromUser(cust, { choice: 'manager' });
+  t = C.reload(t.id);
+  assert.equal(t.human_level, 'management');
+  assert.match(C.myThread(cust).messages.at(-1).body, /للإدارة مباشرة/);
+  // or she raises it herself
+  cust = custs[2]; reset(cust);
+  t = C.openThread(cust);
+  C.sendFromUser(cust, { choice: 'manager' });
+  C.staffAction({ id: emp, role: 'staff', name: 'هبة أحمد' }, t.id, 'to_management');
+  assert.equal(C.reload(t.id).human_level, 'management');
+  q.run('UPDATE users SET status = ? WHERE id IN (?,?)', 'suspended', emp, other);
+});

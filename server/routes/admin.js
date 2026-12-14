@@ -1,6 +1,6 @@
 // Super Admin Command Center API. Every route is guarded by a granular permission and city scope.
 import { supportPhone } from './public.js';
-import { managerWaiting } from '../lib/appchat.js';
+import { managerWaiting, EMP } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
 import { surgeConfig, surgeNow } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
@@ -120,7 +120,7 @@ export function registerAdmin(r) {
       review: q.get(`SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1 AND ${cs.sql}`, ...cs.params).n,
       complaints: q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n + q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
       support: q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
-      chats: managerWaiting(),
+      chats: managerWaiting(user),
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
     };
   });
@@ -897,11 +897,13 @@ export function registerAdmin(r) {
 
   // ---------- Staff & RBAC (General Manager only) ----------
   r.get('/api/admin/staff', superOnly, () => ({
-    staff: q.all("SELECT id, name, phone, email, status, role, created_at, owner_approved_at FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
+    staff: q.all("SELECT id, name, phone, email, status, role, created_at, owner_approved_at, chat_desks FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
       ...u, phone: u.role === 'super_admin' ? '' : u.phone,
       permissions: u.role === 'super_admin' ? ['*'] : q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((x) => x.permission),
       cityIds: q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((x) => x.city_id),
+      chatDesks: (() => { try { return JSON.parse(u.chat_desks || '[]'); } catch { return []; } })(),
     })),
+    desks: Object.entries(EMP).map(([key, e]) => ({ key, name: e.name, title: e.title, avatar: e.avatar })),
     permissions: ASSIGNABLE_PERMISSIONS,
     templates: {
       supervisor: ASSIGNABLE_PERMISSIONS.filter((p) => !p.startsWith('finance.settle')),
@@ -914,12 +916,13 @@ export function registerAdmin(r) {
   const staffShape = (creating) => ({
     name: v.str({ min: 2, max: 80 }), phone, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }),
     password: creating ? password : v.str({ min: 8, max: 72, optional: true, trim: false }),
-    permissions: v.arr(v.oneOf(ASSIGNABLE_PERMISSIONS), { max: 30 }), cityIds: v.arr(v.int({ min: 1 }), { max: 29 }), status: v.oneOf(['active', 'suspended'], { optional: true }),
+    permissions: v.arr(v.oneOf(ASSIGNABLE_PERMISSIONS), { max: 30 }), cityIds: v.arr(v.int({ min: 1 }), { max: 29 }), chatDesks: v.arr(v.oneOf(Object.keys(EMP)), { max: 10, optional: true }), status: v.oneOf(['active', 'suspended'], { optional: true }),
   });
   const writeStaffAccess = (id, b) => {
     q.run('DELETE FROM staff_permissions WHERE user_id = ?', id);
     q.run('DELETE FROM staff_cities WHERE user_id = ?', id);
     for (const p of new Set(b.permissions)) q.run('INSERT INTO staff_permissions(user_id, permission) VALUES (?,?)', id, p);
+    q.run('UPDATE users SET chat_desks = ? WHERE id = ?', JSON.stringify([...new Set(b.chatDesks || [])]), id);
     for (const c of new Set(b.cityIds)) {
       if (!q.get('SELECT 1 FROM cities WHERE id = ?', c)) throw bad('مدينة غير صالحة');
       q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?,?)', id, c);
@@ -935,7 +938,7 @@ export function registerAdmin(r) {
       writeStaffAccess(nid, b);
       return nid;
     });
-    audit(user, 'staff.created', 'user', id, { name: b.name, permissions: b.permissions, cityIds: b.cityIds });
+    audit(user, 'staff.created', 'user', id, { name: b.name, permissions: b.permissions, cityIds: b.cityIds, chatDesks: b.chatDesks || [] });
     return { id };
   });
   r.put('/api/admin/staff/:id', superOnly, requireFreshAuth, ({ user, params, body }) => {
@@ -953,7 +956,7 @@ export function registerAdmin(r) {
     });
     // Suspension or a new password ends every active session of that staff member immediately.
     if (b.password || b.status === 'suspended') revokeSessions(id, b.password ? 'password_reset_by_owner' : 'suspended');
-    audit(user, 'staff.updated', 'user', id, { permissions: b.permissions, cityIds: b.cityIds, status: b.status, passwordReset: !!b.password });
+    audit(user, 'staff.updated', 'user', id, { permissions: b.permissions, cityIds: b.cityIds, chatDesks: b.chatDesks || [], status: b.status, passwordReset: !!b.password });
     return { ok: true };
   });
   r.delete('/api/admin/staff/:id', superOnly, requireFreshAuth, ({ user, params }) => {
