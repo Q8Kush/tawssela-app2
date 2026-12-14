@@ -43,6 +43,7 @@ const balanced = () => assert.equal(q.get('SELECT COALESCE(SUM(amount),0) AS s F
 
 before(async () => {
   openDb(path.join(dir, 'test.db'));
+  setSetting('delivery_pricing', { mode: 'distance' }); // these money checks use the per-city formula's small fees (tiers: tests/pricing)
   seed({ demo: true });
   q.run("UPDATE stores SET open_time = '00:00', close_time = '00:00'");
   server = createServer({ quiet: true });

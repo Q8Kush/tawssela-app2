@@ -312,3 +312,17 @@ test('backups: GM can create and list consistent snapshots; staff cannot', async
   const sup = await login('0911000001', 'admin');
   assert.equal((await api('GET', '/api/admin/backups', { token: sup })).status, 403);
 });
+
+test('delivery prices by distance: the general manager sets them; a supervisor only reads them', async () => {
+  const cur = await ok(api('GET', '/api/admin/delivery-pricing', { token: admin }));
+  assert.equal(cur.config.mode, 'tiers');
+  assert.deepEqual(cur.examples.find((e) => e.km === 4), { km: 4, fee: 15000, pct: 40 });
+  const sup = await login('0911000001', 'admin');
+  assert.equal((await api('PUT', '/api/admin/delivery-pricing', { token: sup, body: cur.config })).status, 403);
+  const bad = await api('PUT', '/api/admin/delivery-pricing', { token: admin, body: { ...cur.config, tiers: [{ upTo: 3, fee: 20000 }, { upTo: 5, fee: 10000 }] } });
+  assert.equal(bad.status, 400, 'a farther band cannot be cheaper');
+  const next = { ...cur.config, tiers: cur.config.tiers.map((t) => ({ ...t, fee: t.fee + 1000 })) };
+  const saved = await ok(api('PUT', '/api/admin/delivery-pricing', { token: admin, body: next }));
+  assert.equal(saved.config.tiers[0].fee, 11000);
+  await ok(api('PUT', '/api/admin/delivery-pricing', { token: admin, body: cur.config }));
+});

@@ -87,7 +87,7 @@ test('booking → finance confirms → courier delivers → courier owed 40%, ZO
   q.run("UPDATE orders SET status = 'ON_THE_WAY', courier_id = ? WHERE id = ?", courierId, o.id);
   const d = (await ok(api('POST', `/api/courier/orders/${o.id}/deliver`, { token: courier, body: {} }))).order;
   assert.equal(d.status, 'DELIVERED');
-  assert.equal(d.courier_share, Math.round(o.courier_fee * 0.4));
+  assert.equal(d.courier_share, Math.round(o.courier_fee * q.get('SELECT courier_share_pct FROM orders WHERE id = ?', o.id).courier_share_pct / 100), 'the share fixed for that distance when booked');
   assert.equal(d.courier_share + d.platform_delivery_share, o.courier_fee);
   const j = q.get("SELECT id FROM ledger_journals WHERE type = 'errand_delivered' AND ref_id = ?", o.id);
   assert.ok(j);

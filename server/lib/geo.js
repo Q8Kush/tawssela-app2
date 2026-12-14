@@ -34,8 +34,44 @@ export function surgeNow(cityId, now = new Date()) {
   for (const p of c.peaks) if (p.on && Number(p.pct) > 0 && withinHours(p.from, p.to, hhmm)) found.push({ pct: Number(p.pct), reason: p.label || 'وقت ذروة' });
   return found.sort((a, b) => b.pct - a.pct)[0] || null;
 }
+// Distance tiers (owner settings, approved Dec 2026): a fixed charge per distance band, then a price per extra km; the
+// courier's share of the charge grows with the distance so long trips stay worth it after fuel. mode 'distance' keeps
+// the older per-city «base + per km» formula.
+export const PRICING_DEFAULTS = {
+  mode: 'tiers',
+  tiers: [{ upTo: 3, fee: 10000 }, { upTo: 5, fee: 15000 }, { upTo: 8, fee: 22000 }, { upTo: 12, fee: 27000 }, { upTo: 15, fee: 32000 }],
+  extraPerKm: 3000,
+  shares: [{ upTo: 5, pct: 40 }, { upTo: 12, pct: 50 }, { upTo: null, pct: 60 }],
+};
+export function pricingConfig() {
+  const c = getSetting('delivery_pricing', null) || {};
+  return { ...PRICING_DEFAULTS, ...c, tiers: (c.tiers?.length ? c.tiers : PRICING_DEFAULTS.tiers), shares: (c.shares?.length ? c.shares : PRICING_DEFAULTS.shares) };
+}
+/** The delivery charge for a distance under the tier table (before busy-time pricing). */
+export function tierFee(km, cfg = pricingConfig()) {
+  const t = [...cfg.tiers].sort((a, b) => a.upTo - b.upTo);
+  for (const x of t) if (km <= x.upTo) return x.fee;
+  const last = t[t.length - 1];
+  return last.fee + cfg.extraPerKm * Math.ceil(km - last.upTo);
+}
+/** The courier's % of the delivery charge for a trip of `km` (tiers), or the single owner setting in 'distance' mode. */
+export function courierPctFor(km) {
+  const cfg = pricingConfig();
+  if (cfg.mode !== 'tiers') return Number(getSetting('courier_delivery_share_pct', 40));
+  const sh = [...cfg.shares].sort((a, b) => (a.upTo ?? Infinity) - (b.upTo ?? Infinity));
+  return Number((sh.find((x) => x.upTo == null || km <= x.upTo) || sh[sh.length - 1]).pct);
+}
+/** Words for the AI employees and help pages: the live price list. */
+export function pricingText() {
+  const cfg = pricingConfig();
+  if (cfg.mode !== 'tiers') return null;
+  const f = (n) => Number(n).toLocaleString('en-US');
+  const t = [...cfg.tiers].sort((a, b) => a.upTo - b.upTo);
+  return `${t.map((x, i) => `${i ? `أكثر من ${t[i - 1].upTo} حتى ${x.upTo}` : `حتى ${x.upTo}`} كم: ${f(x.fee)} ج.س`).join('، ')}، وأكثر من ${t[t.length - 1].upTo} كم: ${f(cfg.extraPerKm)} ج.س لكل كيلو زيادة`;
+}
 export function deliveryFee(city, km, { surge = true } = {}) {
-  const raw = city.base_fee + city.per_km * Math.max(0, km - 2);
+  const cfg = pricingConfig();
+  const raw = cfg.mode === 'tiers' ? tierFee(km, cfg) : city.base_fee + city.per_km * Math.max(0, km - 2);
   const s = surge && city.id ? surgeNow(city.id) : null;
   return Math.ceil((raw * (1 + (s ? s.pct / 100 : 0))) / 50) * 50;
 }

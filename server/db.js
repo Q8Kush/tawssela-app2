@@ -1149,6 +1149,7 @@ const MIGRATIONS = [
   ['chat_threads', 'human_level', 'TEXT'], // 'desk' (specialist human) | 'management' (the general manager)
   ['support_tickets', 'desk_staff_id', 'INTEGER'], // WhatsApp cases handed to a human desk employee (see lib/desks.js)
   ['support_tickets', 'human_level', 'TEXT'], // 'desk' | 'management'
+  ['orders', 'courier_share_pct', 'INTEGER'], // the courier's % of the delivery charge, fixed when the order is placed (grows with distance)
   // Payment discipline: 20-minute nags, the 1-hour warning, red points, fines and the permanent ban.
   ['statements', 'nagged_at', 'TEXT'],
   ['statements', 'warned_at', 'TEXT'],

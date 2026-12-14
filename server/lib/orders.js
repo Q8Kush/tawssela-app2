@@ -5,7 +5,7 @@ import { attributeOrder } from './ads.js';
 import crypto from 'node:crypto';
 import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound, forbidden } from './http.js';
-import { roadKm, deliveryFee, storeAvailability, etaMinutes, surgeNow } from './geo.js';
+import { roadKm, deliveryFee, storeAvailability, etaMinutes, surgeNow, courierPctFor } from './geo.js';
 import { publishOrder, notify } from './events.js';
 import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
 import { dispatchOrder, withdrawOffers } from './dispatch.js';
@@ -178,6 +178,7 @@ export function placeOrder({ user, input, address, rxFile }) {
     input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
     const orderId = Number(r.lastInsertRowid);
     const rc = input.recipient;
+    q.run('UPDATE orders SET courier_share_pct = ? WHERE id = ?', courierPctFor(qt.distanceKm), orderId);
     if (qt.surge) q.run('UPDATE orders SET surge_pct = ?, surge_reason = ? WHERE id = ?', qt.surge.pct, qt.surge.reason, orderId);
     if (qt.pointsUsed) q.run('UPDATE orders SET points_used = ? WHERE id = ?', qt.pointsUsed, orderId);
     q.run('UPDATE orders SET track_token = ?, recipient_name = ?, recipient_phone = ?, gift_note = ?, abroad = ?, abroad_fee = ? WHERE id = ?',
@@ -349,7 +350,7 @@ export function courierDeliver(order, courier, proofPhoto = null) {
   return tx(() => {
     if (proofPhoto) q.run('UPDATE orders SET proof_photo = ? WHERE id = ?', proofPhoto, order.id);
     const direct = order.payment_method === 'direct_store' || order.kind === 'errand';
-    const split = splitDelivery(order.courier_fee, Number(getSetting('courier_delivery_share_pct', 40)));
+    const split = splitDelivery(order.courier_fee, order.courier_share_pct ?? Number(getSetting('courier_delivery_share_pct', 40)));
     const o = transition({
       orderId: order.id, from: [STATUS.ON_THE_WAY], to: STATUS.DELIVERED, actor: { id: courier.id, role: 'courier' }, where: 'AND courier_id = ?', whereParams: [courier.id],
       set: { delivered_at: new Date().toISOString(), ...(direct ? { courier_share: split.courier, platform_delivery_share: split.platform } : {}) },

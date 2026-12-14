@@ -75,7 +75,7 @@ test('layer 2 — grounded AI answers unknown questions; unsafe answers are reje
   L.setLlmTransport(async (p, body, pth) => {
     if (pth === '/models') return { data: [{ id: 'llama-3.3-70b-versatile' }] };
     const facts = body.messages[0].content;
-    assert.match(facts, /الحقائق/); assert.match(facts, /baseFee/);
+    assert.match(facts, /الحقائق/); assert.match(facts, /deliveryPrices|baseFee/); // the live delivery price list is in the facts
     if (mode === 'down') throw Object.assign(new Error('503'), { httpStatus: 503 });
     if (mode === 'unsafe') return { choices: [{ message: { content: '{"reply":"اتصل على 0912345678 أو ادخل www.evil.com","route":"none"}' } }] };
     if (mode === 'human') return { choices: [{ message: { content: '{"reply":"","route":"human"}' } }] };

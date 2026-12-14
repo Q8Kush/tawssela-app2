@@ -1,4 +1,5 @@
 // Courier endpoints: availability, dispatch requests, active delivery workflow, wallet.
+import { policyNumbers } from '../ai/knowledge.js';
 import { q } from '../db.js';
 import { bad, forbidden, notFound } from '../lib/http.js';
 import { err } from '../lib/security.js';
@@ -32,7 +33,7 @@ function approved(user) {
 }
 const sharePct = () => Number(getSetting('courier_delivery_share_pct', 40));
 /** Courier's earning for an order: approved share of the delivery charge + tip (legacy orders: full fee + tip). */
-const payout = (o) => ((o.payment_method === 'direct_store' || o.kind === 'errand') ? (o.courier_share ?? Math.round((o.courier_fee * sharePct()) / 100)) + o.tip : o.courier_fee + o.tip);
+const payout = (o) => ((o.payment_method === 'direct_store' || o.kind === 'errand') ? (o.courier_share ?? Math.round((o.courier_fee * (o.courier_share_pct ?? sharePct())) / 100)) + o.tip : o.courier_fee + o.tip);
 
 export function registerCourier(r) {
   r.get('/api/courier/me', guard, ({ user }) => {
@@ -45,7 +46,7 @@ export function registerCourier(r) {
       profile: { ...p, rating: p.rating_count ? Math.round((p.rating_sum / p.rating_count) * 10) / 10 : null },
       city, position: courierPosition(user.id), earnings: courierEarnings(user.id), codLocked: lock.locked && lock.cashHeld > 0, codCap: lock.cap, today,
       shift: shift ? { ...shift, ...shiftSummary(user.id, shift.started_at) } : null,
-      eligibility: courierEligibility(user.id), gpsMaxAgeSec: gpsMaxAgeSec(), sharePct: sharePct(),
+      eligibility: courierEligibility(user.id), gpsMaxAgeSec: gpsMaxAgeSec(), sharePct: sharePct(), shareText: policyNumbers().courierShare,
     };
   });
 
@@ -118,7 +119,7 @@ export function registerCourier(r) {
         ? { store_name: `📦 مشوار: ${o.errand_item}`, store_address: `${o.pickup_label} — ${o.pickup_details}`, logo: '📦', errand: true }
         : { store_name: o.store_name, store_address: o.store_address, logo: o.logo }),
       vertical: o.vertical, address_label: o.address_label, toStoreKm: f.distance_km, tripKm: o.distance_km,
-      payout: payout(o), deliveryFee: o.courier_fee, payment: o.kind === 'errand' ? 'مدفوع مسبقاً لزول فود — لا تحصيل' : 'العميل يدفع للمتجر مباشرة — لا تحصيل',
+      payout: payout(o), deliveryFee: o.courier_fee, sharePct: o.courier_share_pct ?? sharePct(), payment: o.kind === 'errand' ? 'مدفوع مسبقاً لزول فود — لا تحصيل' : 'العميل يدفع للمتجر مباشرة — لا تحصيل',
     };
   };
   r.get('/api/courier/offers', guard, ({ user }) => {
@@ -215,7 +216,7 @@ export function registerCourier(r) {
     const statements = q.all("SELECT id FROM statements WHERE party_type = 'courier' AND party_id = ? ORDER BY id DESC LIMIT 30", user.id).map((x) => getStatement(x.id));
     const lock = courierCodLocked(user.id, p.city_id);
     const unstated = q.get("SELECT COUNT(*) AS n FROM orders WHERE courier_id = ? AND status = 'DELIVERED' AND courier_statement_id IS NULL AND settlement_id IS NULL", user.id).n;
-    return { position: courierPosition(user.id), earnings: courierEarnings(user.id), codCap: lock.cap, codLocked: lock.locked && lock.cashHeld > 0, trips, settlements, statements, unstated, sharePct: sharePct() };
+    return { position: courierPosition(user.id), earnings: courierEarnings(user.id), codCap: lock.cap, codLocked: lock.locked && lock.cashHeld > 0, trips, settlements, statements, unstated, sharePct: sharePct(), shareText: policyNumbers().courierShare };
   });
 
   r.post('/api/courier/resubmit', guard, ({ user, body }) => {

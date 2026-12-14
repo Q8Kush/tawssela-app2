@@ -1563,6 +1563,52 @@ async function handoverCard(c, dis) {
 }
 
 /** ⚡ Busy-time delivery pricing: night, lunch/dinner peaks, and a temporary surge per city. */
+// ---------------- Delivery prices by distance (general manager) ----------------
+async function pricingCard(c) {
+  const box = document.createElement('div');
+  c.appendChild(box);
+  let { config: g, examples } = await api.get('/api/admin/delivery-pricing');
+  const lock = isGM() ? '' : 'disabled';
+  const nf = (n) => Number(n).toLocaleString('en-US');
+  const draw = () => {
+    const tiers = [...g.tiers].sort((a, b) => a.upTo - b.upTo), shares = [...g.shares];
+    mount(box, html`<form id="pricef" class="card" style="max-width:640px;margin-top:1rem">
+      <h3>🛵 رسوم التوصيل حسب المسافة</h3>
+      <p class="hint" style="margin:.3rem 0 .6rem">العميل يدفع سعر الشريحة اللي فيها مسافة طلبه (من المتجر لعنوانه)، وفوق آخر شريحة يُضاف سعر لكل كيلو. نصيب المندوب يزيد مع المسافة عشان الطلبات البعيدة تفضل مجزية بعد البنزين. التعديل للمدير العام فقط، ويسري على الطلبات الجديدة فقط.</p>
+      <label class="check"><input type="checkbox" name="mode" ${g.mode === 'tiers' ? 'checked' : ''} ${lock}> <b>تشغيل التسعير بالشرائح</b> <span class="tiny muted">(لو أطفأته: «أساسي + لكل كم» من صفحة المدن، ونسبة المندوب الثابتة)</span></label>
+      <div class="table-wrap" style="margin-top:.5rem"><table class="table"><thead><tr><th>حتى (كم)</th><th>الرسوم (ج.س)</th><th></th></tr></thead><tbody>
+        ${tiers.map((t, i) => html`<tr><td><input class="input num" style="width:90px" type="number" step="0.5" min="0.5" data-tu="${i}" value="${t.upTo}" ${lock}></td><td><input class="input num" style="width:130px" type="number" step="500" min="0" data-tf="${i}" value="${t.fee}" ${lock}></td><td>${isGM() && tiers.length > 1 ? html`<button type="button" class="btn btn-sm btn-ghost" data-deltier="${i}">✕</button>` : ''}</td></tr>`)}</tbody></table></div>
+      ${isGM() ? html`<button type="button" class="btn btn-sm btn-outline" id="addtier">+ شريحة</button>` : ''}
+      <div class="field" style="margin-top:.6rem"><label>بعد آخر شريحة: لكل كيلو زيادة (ج.س)</label><input class="input num" style="max-width:160px" type="number" step="500" min="0" name="extraPerKm" value="${g.extraPerKm}" ${lock}></div>
+      <hr><h4>نصيب المندوب من رسوم التوصيل</h4>
+      <div class="table-wrap"><table class="table"><thead><tr><th>المسافة</th><th>نصيب المندوب %</th><th>زول فود %</th></tr></thead><tbody>
+        ${shares.map((x, i) => html`<tr><td>${x.upTo == null ? html`فوق ${shares[i - 1]?.upTo ?? 0} كم` : html`${i ? `من ${shares[i - 1].upTo} ` : ''}حتى <input class="input num" style="width:80px;display:inline-block" type="number" step="0.5" min="0.5" data-su="${i}" value="${x.upTo}" ${lock}> كم`}</td>
+          <td><input class="input num" style="width:80px" type="number" min="0" max="100" data-sp="${i}" value="${x.pct}" ${lock}></td><td class="num">${100 - x.pct}%</td></tr>`)}</tbody></table></div>
+      <hr><h4>أمثلة بالأسعار الحالية</h4>
+      <div class="table-wrap"><table class="table"><thead><tr><th>المسافة</th><th>العميل يدفع</th><th>المندوب</th><th>زول فود</th></tr></thead><tbody>
+        ${examples.map((e) => html`<tr><td><span class="num">${e.km}</span> كم</td><td class="num">${nf(e.fee)}</td><td class="num">${nf(Math.round(e.fee * e.pct / 100))} (${e.pct}%)</td><td class="num">${nf(e.fee - Math.round(e.fee * e.pct / 100))}</td></tr>`)}</tbody></table></div>
+      <p class="tiny muted">لا تشمل زيادة الذروة إن كانت مفعّلة، ولا الإكرامية (كاملة للمندوب).</p>
+      ${isGM() ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="priceok">حفظ أسعار التوصيل</button>` : ''}</form>`);
+    const f = $('#pricef', box);
+    const read = () => ({
+      mode: f.querySelector('[name=mode]').checked ? 'tiers' : 'distance',
+      tiers: tiers.map((t, i) => ({ upTo: Number(f.querySelector(`[data-tu="${i}"]`).value), fee: Number(f.querySelector(`[data-tf="${i}"]`).value) })),
+      extraPerKm: Number(f.querySelector('[name=extraPerKm]').value) || 0,
+      shares: shares.map((x, i) => ({ upTo: x.upTo == null ? null : Number(f.querySelector(`[data-su="${i}"]`).value), pct: Number(f.querySelector(`[data-sp="${i}"]`).value) })),
+    });
+    $('#addtier', box)?.addEventListener('click', () => { const cur = read(); const last = cur.tiers.sort((a, b) => a.upTo - b.upTo).at(-1); g = { ...g, ...cur, tiers: [...cur.tiers, { upTo: last.upTo + 3, fee: last.fee + 5000 }] }; draw(); });
+    box.querySelectorAll('[data-deltier]').forEach((b) => b.addEventListener('click', () => { const cur = read(); cur.tiers.splice(Number(b.dataset.deltier), 1); g = { ...g, ...cur }; draw(); }));
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy($('#priceok', box), async () => {
+        const r = await api.put('/api/admin/delivery-pricing', read());
+        ({ config: g, examples } = await api.get('/api/admin/delivery-pricing')); void r;
+        draw(); toast('تم حفظ أسعار التوصيل — تسري على الطلبات الجديدة', 'success');
+      });
+    });
+  };
+  draw();
+}
 async function surgeCard(c, dis) {
   const box = document.createElement('div');
   c.appendChild(box);
@@ -1574,7 +1620,7 @@ async function surgeCard(c, dis) {
     <div class="field"><label>زيادة التوصيل %</label><input class="input" type="number" min="0" max="100" name="${k}_pct" value="${r.pct}" ${dis}></div></div>`;
   mount(box, html`<form id="surgef" class="card" style="max-width:640px;margin-top:1rem">
     <h3>⚡ رسوم الذروة والليل</h3>
-    <p class="hint" style="margin:.3rem 0 .8rem">زيادة مؤقتة على رسوم التوصيل في أوقات الضغط. الزيادة تدخل في رسوم التوصيل، فالمندوب ياخد 40% منها وزول فود 60%. العميل يشوف السبب قبل ما يطلب. لو انطبقت أكثر من قاعدة تُحسب الأعلى فقط.</p>
+    <p class="hint" style="margin:.3rem 0 .8rem">زيادة مؤقتة على رسوم التوصيل في أوقات الضغط. الزيادة تدخل في رسوم التوصيل وتتقسم بنفس نسبة المندوب حسب المسافة. العميل يشوف السبب قبل ما يطلب. لو انطبقت أكثر من قاعدة تُحسب الأعلى فقط.</p>
     ${row('night', g.night, '🌙 الليل')}
     ${g.peaks.map((p, i) => row(`peak${i}`, p, i === 0 ? '🍽️ الغداء' : '🌆 العشاء'))}
     <hr><h4 style="margin-bottom:.4rem">🌧️ زيادة طارئة لمدينة (مطر، عيد، نقص مناديب)</h4>
@@ -1657,7 +1703,7 @@ async function pageSettings() {
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);
-  surgeCard(c, dis).then(() => loyaltyCard(c, dis)).then(() => handoverCard(c, dis));
+  pricingCard(c).then(() => surgeCard(c, dis)).then(() => loyaltyCard(c, dis)).then(() => handoverCard(c, dis));
   $('#sf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#ok'), async () => { await api.put('/api/admin/settings', { ...formData($('#sf')), courier_delivery_share_pct: s.courier_delivery_share_pct, ...(isGM() ? { courier_delivery_share_pct: Number($('#sf [name=courier_delivery_share_pct]').value) } : {}) }); toast('تم الحفظ', 'success'); }); });
 }
 

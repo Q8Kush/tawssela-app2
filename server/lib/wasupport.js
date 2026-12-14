@@ -20,7 +20,7 @@ import { DESK_TITLE, firstName as deskFirst, pickDeskFor, cityOfUser, owners } f
 import { q } from '../db.js';
 import { notify, publish } from './events.js';
 import { accountsForWhatsApp, handleResetRequest } from './pwreset.js';
-import { storeAvailability } from './geo.js';
+import { storeAvailability, pricingText } from './geo.js';
 import { createTask, setTaskStatus, postMessage } from '../ai/engine.js';
 import { chat, llmEnabled, parseJsonReply } from '../ai/llm.js';
 import { sendText } from './whatsapp.js';
@@ -200,7 +200,8 @@ export function factsFor(from, cust, text) {
   return {
     platform: 'زول فود — تطبيق توصيل في السودان (مطاعم، صيدليات، سوبر ماركت). الطلب من التطبيق فقط.',
     appLink: `${publicUrl()}/customer/`,
-    cities: activeCities().map((c) => ({ name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
+    cities: activeCities().map((c) => (pricingText() ? { name: c.name_ar, minOrder: c.min_order } : { name: c.name_ar, baseFee: c.base_fee, perKmAfter2: c.per_km, minOrder: c.min_order })),
+    deliveryPrices: pricingText() || undefined,
     comingSoon: soonCities(),
     cityInQuestion: city?.name_ar || null, storesInThatCity: stores,
     askedCityStatus: (() => { const c = cityIn(text); return c ? `${c.name_ar}: ${c.active ? 'متاحة — زول فود شغالة فيها' : 'غير متاحة حالياً — زول فود لسه ما وصلتها'}` : null; })(),
@@ -368,6 +369,8 @@ export function instant(intent, from, cust, accounts, text) {
       const c = cityIn(text);
       if (c && !c.active) return `زول فود لسه ما وصلت ${c.name_ar} 🙏 قريباً إن شاء الله.\nالمدن المتاحة الآن: ${activeCities().map((x) => x.name_ar).join('، ')}.\n${SIGN.sarah}`;
       const list = c ? [c] : activeCities();
+      const table = pricingText();
+      if (table) return `💰 رسوم التوصيل حسب المسافة من المتجر لعنوانك:\n${table.split('، ').map((x) => `• ${x}`).join('\n')}\n${c ? `الحد الأدنى للطلب في ${c.name_ar}: ${money(c.min_order)}.\n` : ''}الرسوم الدقيقة تظهر لك في التطبيق قبل تأكيد الطلب، وما في رسوم خدمة إضافية.\n${SIGN.sarah}`;
       return `💰 رسوم التوصيل حسب المسافة:\n${list.map(feeLine).join('\n')}\nالرسوم الدقيقة تظهر لك في التطبيق قبل تأكيد الطلب، وما في رسوم خدمة إضافية.\n${SIGN.sarah}`;
     }
     case 'cities': {

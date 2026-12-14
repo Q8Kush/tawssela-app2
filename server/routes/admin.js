@@ -2,7 +2,7 @@
 import { supportPhone } from './public.js';
 import { managerWaiting, EMP } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
-import { surgeConfig, surgeNow } from '../lib/geo.js';
+import { surgeConfig, surgeNow, pricingConfig, tierFee, courierPctFor } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
 import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
@@ -844,6 +844,30 @@ export function registerAdmin(r) {
     return { ok: true };
   });
 
+  // Distance-tier delivery prices and the courier's share per distance — the general manager only.
+  r.get('/api/admin/delivery-pricing', staff, () => {
+    const cfg = pricingConfig();
+    return { config: cfg, examples: [2, 4, 7, 10, 14, 20].map((km) => ({ km, fee: tierFee(km, cfg), pct: courierPctFor(km) })) };
+  });
+  r.put('/api/admin/delivery-pricing', superOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse({
+      mode: v.oneOf(['tiers', 'distance']),
+      tiers: v.arr(v.obj({ upTo: v.num({ min: 0.5, max: 200 }), fee: v.int({ min: 0, max: 10_000_000 }) }), { min: 1, max: 12 }),
+      extraPerKm: v.int({ min: 0, max: 1_000_000 }),
+      shares: v.arr(v.obj({ upTo: v.num({ min: 0.5, max: 200, optional: true, nullable: true }), pct: v.int({ min: 0, max: 100 }) }), { min: 1, max: 6 }),
+    }, body);
+    const tiers = [...b.tiers].sort((a, c) => a.upTo - c.upTo);
+    for (let i = 1; i < tiers.length; i++) {
+      if (tiers[i].upTo === tiers[i - 1].upTo) throw bad('في شريحتين بنفس المسافة');
+      if (tiers[i].fee < tiers[i - 1].fee) throw bad('سعر الشريحة الأبعد لازم يكون أكبر أو يساوي الأقرب');
+    }
+    const shares = [...b.shares].map((x) => ({ upTo: x.upTo ?? null, pct: x.pct })).sort((a, c) => (a.upTo ?? Infinity) - (c.upTo ?? Infinity));
+    if (shares[shares.length - 1].upTo !== null) throw bad('آخر شريحة لنسبة المندوب لازم تكون «فوق ذلك» (بدون حد)');
+    const before = pricingConfig();
+    setSetting('delivery_pricing', { mode: b.mode, tiers, extraPerKm: b.extraPerKm, shares });
+    audit(user, 'delivery_pricing.updated', 'setting', null, { before, after: { mode: b.mode, tiers, extraPerKm: b.extraPerKm, shares } });
+    return { config: pricingConfig() };
+  });
   // Busy-time delivery pricing: late night, lunch/dinner peaks, and a manual surge per city (rain, holidays…).
   r.get('/api/admin/surge', P('content.view'), () => ({
     config: surgeConfig(), cities: q.all('SELECT id, name_ar AS name FROM cities WHERE active = 1 ORDER BY id').map((c) => ({ ...c, now: surgeNow(c.id) })),

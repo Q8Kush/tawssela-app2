@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { q, tx, getSetting } from '../db.js';
 import { bad, conflict, notFound } from './http.js';
-import { roadKm, deliveryFee, surgeNow } from './geo.js';
+import { roadKm, deliveryFee, surgeNow, courierPctFor } from './geo.js';
 import { publishOrder, notify } from './events.js';
 import { postJournal } from './ledger.js';
 import { dispatchOrder } from './dispatch.js';
@@ -67,6 +67,7 @@ export function placeErrand({ user, b, pickup, dropoff, receipt }) {
     pickup.label, pickup.details, pickup.lat, pickup.lng, b.pickupName, b.pickupPhone, b.item, b.size, receipt, crypto.randomBytes(12).toString('base64url'),
     rc?.name || null, rc?.phone || null, rc?.note || null, qt.bank.name || null, qt.bank.accountNo, qt.bank.accountName || null, qt.surge?.pct || 0, qt.surge?.reason || null);
     const id = Number(r.lastInsertRowid);
+    q.run('UPDATE orders SET courier_share_pct = ? WHERE id = ?', courierPctFor(qt.distanceKm), id);
     q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', id, null, STATUS.PLACED, user.id, 'customer', 'مشوار وصّل لي');
     const o = getOrder(id);
     publishOrder(o);
