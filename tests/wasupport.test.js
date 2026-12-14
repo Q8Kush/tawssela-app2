@@ -137,13 +137,28 @@ test('layer 3 — the department resolves the case itself (no human); money requ
   assert.equal(comp.status, 'investigating'); assert.equal(comp.wa_phone, cust);
   // money request → escalated to the owner, customer told it went for approval
   reply = { reply: 'أنا عمر، رفعت طلب الاسترداد للإدارة للموافقة وحيتم الرد عليك.', escalate: true, reason: 'العميل يطلب استرداد قيمة الطلب' };
-  q.run("DELETE FROM notifications WHERE title LIKE '⚠️%'");
+  q.run("DELETE FROM notifications WHERE title LIKE '%واتساب%'");
   const b = '966500002222';
   await say(b, '6');
   const r3 = await say(b, 'عايز فلوسي ترجع كلها هسي');
   assert.match(r3, /رفعت طلب الاسترداد/); assert.match(r3, /SUP-/);
-  assert.ok(q.get("SELECT 1 FROM notifications WHERE title LIKE '⚠️%رفع حالة واتساب للإدارة%'"));
-  assert.equal(q.get('SELECT status FROM support_tickets WHERE wa_phone = ? ORDER BY id DESC LIMIT 1', b).status, 'open', 'stays open for the owner');
+  assert.ok(q.get("SELECT 1 FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.role = 'super_admin' AND n.title LIKE '%واتساب%للإدارة%'"), 'no desk employee → the owner');
+  const tb = q.get('SELECT * FROM support_tickets WHERE wa_phone = ? ORDER BY id DESC LIMIT 1', b);
+  assert.equal(tb.status, 'open', 'stays open for the owner');
+  assert.equal(tb.human_level, 'management');
+  // with a human employee on Omar's desk, the next escalation goes to him — and «الإدارة» from there goes to the owner
+  const omarDesk = Number(q.run("INSERT INTO users(role, name, phone, password_hash, owner_approved_at, chat_desks) VALUES ('staff','عادل محمد','0911555444','x',datetime('now'),'[\"omar\",\"sarah\"]')").lastInsertRowid);
+  const b2 = '966500002299';
+  await say(b2, '6');
+  const rd = await say(b2, 'عايز فلوسي ترجع كلها هسي');
+  assert.match(rd, /مع عادل/);
+  const tb2 = q.get('SELECT * FROM support_tickets WHERE wa_phone = ? ORDER BY id DESC LIMIT 1', b2);
+  assert.equal(tb2.human_level, 'desk'); assert.equal(tb2.desk_staff_id, omarDesk);
+  assert.ok(q.get("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE '%محوّلة ليك%'", omarDesk));
+  const rm = await say(b2, 'عايز اتكلم مع الادارة');
+  assert.match(rm, /للإدارة مباشرة/);
+  assert.equal(q.get('SELECT human_level FROM support_tickets WHERE id = ?', tb2.id).human_level, 'management');
+  q.run("UPDATE users SET status = 'suspended' WHERE id = ?", omarDesk);
   // a reply promising money without escalation is never sent
   reply = { reply: 'أنا سارة، حيتم تعويضك بمبلغ 5000 جنيه أكيد.', escalate: false, reason: '' };
   const c2 = '966500003333';

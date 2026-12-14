@@ -842,6 +842,7 @@ async function pageChats({ query }) {
     const tabsFor = d.desk ? [['manager', '🙋🏾 محوّلة ليك'], ['closed', '🗄️ الأرشيف'], ['all', 'الكل']] : [['manager', '🙋🏾 لدى البشر (موظفين وإدارة)'], ['dept', 'لدى الأقسام'], ['reception', 'الاستقبال'], ['closed', '🗄️ الأرشيف'], ['all', 'الكل']];
     mount(c, html`<div class="tabs">${tabsFor.map(([k, t]) => html`<a href="#/chats?${qs({ stage: k, role })}" class="${stage === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
       <div class="row wrap" style="margin:.6rem 0">${[['', 'الكل'], ['customer', '👤 العملاء'], ['merchant', '🏪 المتاجر'], ['courier', '🛵 المناديب']].map(([k, t]) => html`<a class="chip ${role === k ? 'active' : ''}" href="#/chats?${qs({ stage, role: k })}">${t}</a>`)}</div>
+      ${d.desk ? html`<a class="btn btn-sm btn-outline" href="#/complaints?tab=whatsapp" style="margin-bottom:.5rem">💬 رسائل واتساب المحوّلة ليك${st.badges.support ? html` <span class="badge red num">${st.badges.support}</span>` : ''}</a>` : ''}
       <div class="alert info small">${d.desk ? '🙋🏾 هنا المحادثات اللي حوّلها ليك الموظف الإلكتروني اللي إنت مسؤول عن قسمه (أو طلب فيها الشخص التحدث مع موظف). رد مباشرة من المحادثة، ولو احتاجت قرار الإدارة اضغط «رفع للإدارة».' : '💬 كل محادثة تبدأ مع سارة (الاستقبال)، وتتحول تلقائياً للقسم المختص ويرد الموظف الإلكتروني فوراً. ما يحتاج تدخّل بشري يتحول للموظف البشري المسؤول عن نفس القسم (تحدده في صفحة الموظفين)، ولو ما في موظف أو طلب الشخص «الإدارة» يجيك إنت مباشرة.'}</div>
       ${d.threads.length ? html`<div class="col" style="gap:.5rem">${d.threads.map((t) => html`<a class="card flat row" href="#/chats/${t.id}" style="text-decoration:none;color:inherit;gap:.7rem">
         <span style="font-size:1.5rem">${{ customer: '👤', merchant: '🏪', courier: '🛵' }[t.role]}</span>
@@ -1284,19 +1285,21 @@ async function pageSupportTickets(c, query) {
   const d = await api.get(`/api/admin/support-tickets?status=${status}`);
   const CLS = { open: 'amber', handled: 'green', closed: '' };
   const wa = (n, code) => `https://wa.me/${n}?text=${encodeURIComponent(`مرحباً، معك فريق خدمة عملاء زول فود بخصوص طلبك ${code}`)}`;
-  mount(c, html`<div class="tabs"><a href="#/complaints">← الشكاوى</a>${[['open', 'جديدة'], ['handled', 'تم الرد'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/complaints?tab=whatsapp&status=${k}" class="${status === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
-    <div class="alert info small">💬 رسائل وصلت لواتساب زول فود، وسارة صنّفتها وحوّلتها للقسم المختص. الشكاوى من العملاء المسجلين تتحول تلقائياً لقائمة الشكاوى، وهنا يظهر الباقي. اضغط «رد عبر واتساب» ثم «تم الرد».</div>
+  mount(c, html`<div class="tabs">${d.desk ? html`<a href="#/chats">← محادثات التطبيق</a>` : html`<a href="#/complaints">← الشكاوى</a>`}${[['open', 'جديدة'], ['handled', 'تم الرد'], ['closed', 'مغلقة'], ['all', 'الكل']].map(([k, t]) => html`<a href="#/complaints?tab=whatsapp&status=${k}" class="${status === k ? 'active' : ''}">${t} ${k !== 'all' ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
+    <div class="alert info small">${d.desk ? '💬 رسائل واتساب حوّلها ليك الموظف الإلكتروني اللي إنت مسؤول عن قسمه. اضغط «رد عبر واتساب» ثم «تم الرد»، ولو احتاجت قرار الإدارة اضغط «رفع للإدارة».' : '💬 رسائل وصلت لواتساب زول فود، وسارة صنّفتها وحوّلتها للقسم المختص. ما يحتاج بشر يتحول للموظف البشري المسؤول عن نفس القسم، ولو ما في موظف أو طلب الشخص «الإدارة» تجيك إنت. اضغط «رد عبر واتساب» ثم «تم الرد».'}</div>
     <div class="col gap-lg" style="margin-top:1rem">${d.tickets.length ? d.tickets.map((t) => html`<div class="card">
       <div class="row between wrap"><div class="row wrap"><b class="num">${t.code}</b><span class="badge">${t.dept_ar}</span><span class="badge ${CLS[t.status]}">${t.status_ar}</span></div><span class="tiny muted">${timeAgo(t.created_at)}</span></div>
       <p class="small" style="white-space:pre-line;overflow-wrap:anywhere;margin:.5rem 0">${t.body}</p>
       ${t.transcript?.length > 1 ? html`<details class="small"><summary class="muted">💬 المحادثة (${t.transcript.length} رسالة)</summary><div class="wa-log">${t.transcript.map((m) => html`<div class="wa-msg ${m.dir}"><span>${m.body}</span><small>${m.dir === 'out' ? (m.by_layer?.startsWith('ai') ? '🤖 ذكي' : m.by_layer === 'rules' ? '⚡ فوري' : '') : ''} ${timeAgo(m.created_at)}</small></div>`)}</div></details>` : ''}
-      <div class="tiny muted">${t.user_name ? `العميل: ${t.user_name} · ` : 'رقم غير مسجّل · '}<span class="num" dir="ltr">+${t.wa_phone}</span> · محوّل إلى: ${t.assignee_ar}</div>
+      <div class="tiny muted">${t.user_name ? `العميل: ${t.user_name} · ` : 'رقم غير مسجّل · '}<span class="num" dir="ltr">+${t.wa_phone}</span> · القسم: ${t.assignee_ar}${t.with_ar ? html` · <b>لدى: ${t.with_ar}</b>` : ''}</div>
       ${t.note ? html`<div class="alert small" style="margin-top:.4rem">${t.note}</div>` : ''}
       <div class="row wrap" style="margin-top:.6rem"><a class="btn btn-sm btn-success" target="_blank" rel="noopener" href="${wa(t.wa_phone, t.code)}">💬 رد عبر واتساب</a>
         ${t.status === 'open' ? html`<button class="btn btn-sm btn-primary" data-act="st" data-id="${t.id}" data-s="handled">✓ تم الرد</button>` : ''}
+        ${d.desk && t.status === 'open' && t.human_level !== 'management' ? html`<button class="btn btn-sm btn-outline" data-act="mgmt" data-id="${t.id}">🧑🏾‍💼 رفع للإدارة</button>` : ''}
         ${t.status !== 'closed' ? html`<button class="btn btn-sm btn-ghost" data-act="st" data-id="${t.id}" data-s="closed">إغلاق</button>` : html`<button class="btn btn-sm btn-ghost" data-act="st" data-id="${t.id}" data-s="open">إعادة فتح</button>`}</div></div>`)
       : html`<div class="empty"><div class="big">💬</div>لا توجد رسائل في هذا القسم</div>`}</div>`);
   bind(c, {
+    mgmt: async (el) => { if (await confirmDialog({ title: 'رفع الرسالة للإدارة', message: 'ستتحول للمدير العام ليرد عليها.', confirmText: 'رفع للإدارة' })) await busy(el, async () => { await api.post(`/api/admin/support-tickets/${el.dataset.id}/to-management`, {}); toast('رفعتها للإدارة', 'success'); refreshBadges(); router.run(); }); },
     st: async (el) => {
       let note = '';
       if (el.dataset.s === 'handled') { note = await confirmDialog({ title: 'تم الرد على العميل', message: 'ملاحظة داخلية مختصرة عن الرد (اختياري).', confirmText: 'حفظ', input: { label: 'الملاحظة', required: false } }); if (note === false) return; }
@@ -2092,8 +2095,8 @@ async function pageSecurity() {
 // ---------------- Complaints ----------------
 async function pageComplaints({ query }) {
   const c = shell('complaints', 'الشكاوى والنزاعات');
+  if (query.tab === 'whatsapp' && (can('orders.view') || can('chats.desk'))) return pageSupportTickets(c, query);
   if (!can('orders.view')) return denied(c);
-  if (query.tab === 'whatsapp') return pageSupportTickets(c, query);
   const status = query.status ?? 'active';
   const { complaints } = await api.get(`/api/admin/complaints?${qs({ status })}`);
   const ST = { open: 'amber', investigating: 'blue', waiting_info: 'amber', resolved: 'green', rejected: 'red' };

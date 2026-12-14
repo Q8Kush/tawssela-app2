@@ -4,12 +4,12 @@ import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { bad, notFound, conflict, forbidden } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
-import { requireRole, requirePerm, audit } from '../lib/auth.js';
+import { requireRole, requirePerm, requireAuth, audit } from '../lib/auth.js';
 import { saveDataUrl } from '../lib/files.js';
 import { notify, publish } from '../lib/events.js';
 import { limit } from '../lib/security.js';
 import { CATEGORY_AR } from '../ai/tools.js';
-import { listTickets, whatsappComplaintUpdate } from '../lib/wasupport.js';
+import { listTickets, whatsappComplaintUpdate, ticketSees, ticketToHuman } from '../lib/wasupport.js';
 import { openCase, managerAction } from '../lib/disputes.js';
 import { archiveThread } from '../lib/appchat.js';
 
@@ -69,14 +69,32 @@ export function registerComplaints(r) {
     };
   });
   // WhatsApp support tickets routed by Sarah (answered by staff on WhatsApp).
-  r.get('/api/admin/support-tickets', requirePerm('orders.view'), ({ query }) => ({
-    tickets: listTickets(['open', 'handled', 'closed', 'all'].includes(query.status) ? query.status : 'open'),
-    counts: Object.fromEntries(q.all('SELECT status, COUNT(*) AS n FROM support_tickets GROUP BY status').map((x) => [x.status, x.n])),
-  }));
-  r.post('/api/admin/support-tickets/:id', requirePerm('orders.view'), ({ user, params, body }) => {
-    const b = parse({ status: v.oneOf(['handled', 'closed', 'open']), note: v.str({ max: 500, optional: true }) }, body);
-    const t = q.get('SELECT * FROM support_tickets WHERE id = ?', Number(params.id));
+  // The owner sees every ticket; a staff member sees the ones handed to their desk (lib/desks.js).
+  const deskOrView = (ctx) => {
+    requireAuth(ctx);
+    if (!['staff', 'super_admin'].includes(ctx.user.role)) throw forbidden();
+    if (!ctx.user.permissions.includes('orders.view') && !ctx.user.permissions.includes('chats.desk')) throw forbidden('هذا الإجراء يتطلب الصلاحية: orders.view');
+  };
+  const ticketFor = (user, id) => {
+    const t = q.get('SELECT * FROM support_tickets WHERE id = ?', Number(id));
     if (!t) throw notFound('الرسالة غير موجودة');
+    if (!ticketSees(user, t)) throw forbidden('هذه الرسالة ليست محوّلة إليك');
+    return t;
+  };
+  r.get('/api/admin/support-tickets', deskOrView, ({ user, query }) => ({
+    tickets: listTickets(['open', 'handled', 'closed', 'all'].includes(query.status) ? query.status : 'open', user),
+    counts: Object.fromEntries((user.role === 'super_admin' ? q.all('SELECT status, COUNT(*) AS n FROM support_tickets GROUP BY status') : q.all('SELECT status, COUNT(*) AS n FROM support_tickets WHERE desk_staff_id = ? GROUP BY status', user.id)).map((x) => [x.status, x.n])),
+    desk: user.role !== 'super_admin',
+  }));
+  r.post('/api/admin/support-tickets/:id/to-management', deskOrView, ({ user, params }) => {
+    const t = ticketFor(user, params.id);
+    ticketToHuman(t.id, `${user.name.split(' ')[0]} رفعها للإدارة`, { management: true });
+    audit(user, 'support.to_management', 'support_ticket', t.id, { code: t.code });
+    return { ok: true };
+  });
+  r.post('/api/admin/support-tickets/:id', deskOrView, ({ user, params, body }) => {
+    const b = parse({ status: v.oneOf(['handled', 'closed', 'open']), note: v.str({ max: 500, optional: true }) }, body);
+    const t = ticketFor(user, params.id);
     q.run("UPDATE support_tickets SET status = ?, note = COALESCE(?, note), handled_by = ?, handled_at = datetime('now') WHERE id = ?", b.status, b.note || null, user.id, t.id);
     audit(user, `support.${b.status}`, 'support_ticket', t.id, { code: t.code, note: b.note || null });
     publish('admin', 'badges', {});

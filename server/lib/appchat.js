@@ -17,6 +17,7 @@ import { relevantAnswers, STYLE } from '../ai/trainingbank.js';
 import { callName } from '../ai/names.js';
 import { HttpError } from './http.js';
 import { openCase, handleChoice, partyText, kindOf } from './disputes.js';
+import { firstName, pickDeskFor, cityOfUser, owners } from './desks.js';
 
 // ---------------- team + departments ----------------
 export const EMP = {
@@ -171,25 +172,9 @@ function record(t, emp, summary) {
 // that AI employee's «desk», e.g. a customer-service employee for Sarah, a disputes employee for Omar), least busy
 // first and within their cities. With no such employee — or when the person asks for the management while already
 // with one — it goes to the management (the general manager).
-const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'الموظف';
-const desksOf = (u) => { try { return JSON.parse(u?.chat_desks || '[]'); } catch { return []; } };
-function cityOfThread(t) {
-  if (t.role === 'courier') return q.get('SELECT city_id FROM courier_profiles WHERE user_id = ?', t.user_id)?.city_id || null;
-  if (t.role === 'merchant') return q.get('SELECT city_id FROM stores WHERE owner_id = ? ORDER BY id LIMIT 1', t.user_id)?.city_id || null;
-  return q.get('SELECT city_id FROM users WHERE id = ?', t.user_id)?.city_id || null;
-}
-export function pickDesk(t, emp = t.assignee || 'sarah') {
-  const city = cityOfThread(t);
-  const rows = q.all(`SELECT u.id, u.name, u.chat_desks,
-      (SELECT COUNT(*) FROM chat_threads c WHERE c.desk_staff_id = u.id AND c.stage = 'manager' AND c.human_level = 'desk') AS load,
-      (SELECT GROUP_CONCAT(city_id) FROM staff_cities sc WHERE sc.user_id = u.id) AS cities
-    FROM users u WHERE u.role = 'staff' AND u.status = 'active' AND u.deleted_at IS NULL AND u.owner_approved_at IS NOT NULL AND u.chat_desks LIKE ?`, `%"${emp}"%`)
-    .filter((u) => desksOf(u).includes(emp) && (!u.cities || !city || String(u.cities).split(',').map(Number).includes(Number(city))));
-  rows.sort((a, b) => a.load - b.load || a.id - b.id);
-  return rows[0] || null;
-}
+function cityOfThread(t) { return cityOfUser(t.user_id, t.role); }
+export function pickDesk(t, emp = t.assignee || 'sarah') { return pickDeskFor(emp, cityOfThread(t)); }
 export const deskStaff = (t) => (t?.desk_staff_id ? q.get('SELECT id, name FROM users WHERE id = ?', t.desk_staff_id) : null);
-const owners = () => q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
 export function alertManagers(t, title, body) {
   const desk = t.human_level === 'desk' ? deskStaff(t) : null;
   for (const s of desk ? [desk] : owners()) notify(s.id, title, body, `#/chats/${t.id}`);

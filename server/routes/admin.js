@@ -119,7 +119,7 @@ export function registerAdmin(r) {
       statements: q.get("SELECT (SELECT COUNT(*) FROM statement_payments WHERE status = 'pending_verification') + (SELECT COUNT(*) FROM statements WHERE status IN ('disputed','pending_review')) AS n").n,
       review: q.get(`SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1 AND ${cs.sql}`, ...cs.params).n,
       complaints: q.get("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('open','investigating','waiting_info')").n + q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
-      support: q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n,
+      support: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n : q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open' AND desk_staff_id = ?", user.id).n,
       chats: managerWaiting(user),
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
     };

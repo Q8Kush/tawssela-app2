@@ -16,6 +16,7 @@ import { relevantAnswers, confidentAnswer, STYLE } from '../ai/trainingbank.js';
 import { callName } from '../ai/names.js';
 import { publicHandbook } from '../ai/knowledge.js';
 import crypto from 'node:crypto';
+import { DESK_TITLE, firstName as deskFirst, pickDeskFor, cityOfUser, owners } from './desks.js';
 import { q } from '../db.js';
 import { notify, publish } from './events.js';
 import { accountsForWhatsApp, handleResetRequest } from './pwreset.js';
@@ -146,19 +147,32 @@ function record(dept, summary, refs, assignee = 'sarah') {
     return id;
   } catch (e) { console.error('[wasupport] office record failed', e.message); return null; }
 }
-function staffNotify(title, body, link) {
-  const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin' OR (u.role = 'staff' AND EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id AND p.permission = 'orders.view')))`);
-  for (const s of staff) notify(s.id, title, body, link);
-  publish('admin', 'badges', {});
-}
 function openTicket(from, dept, body, user) {
   const today = q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE wa_phone = ? AND julianday(created_at) > julianday('now','-1 day')", from).n;
   if (today >= 10) return null;
   const code = `SUP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const id = Number(q.run('INSERT INTO support_tickets(code, wa_phone, user_id, dept, body, assignee) VALUES (?,?,?,?,?,?)', code, from, user?.id || null, dept, String(body).slice(0, 1500), DEPT_EMP[dept][0]).lastInsertRowid);
-  staffNotify(`💬 رسالة واتساب: ${DEPT_AR[dept]}`, `${code} — ${String(body).slice(0, 90)}`, '#/complaints?tab=whatsapp');
-  return { id, code };
+  publish('admin', 'badges', {});
+  return { id, code, user };
 }
+/**
+ * The case needs a human: to the human employee of the same speciality (desk), or — with none, or when the person asks
+ * for the management again — to the general manager. Returns the human's first name and title (null = management).
+ */
+export function ticketToHuman(ticketId, reason = '', { management = false } = {}) {
+  const t = q.get('SELECT * FROM support_tickets WHERE id = ?', ticketId);
+  if (!t) return null;
+  const emp = t.assignee || DEPT_EMP[t.dept]?.[0] || 'sarah';
+  const u = t.user_id ? q.get('SELECT id, role FROM users WHERE id = ?', t.user_id) : null;
+  const desk = management ? null : pickDeskFor(emp, cityOfUser(u?.id, u?.role));
+  q.run("UPDATE support_tickets SET status = 'open', human_level = ?, desk_staff_id = COALESCE(?, desk_staff_id), sla_alerted_at = NULL, note = COALESCE(?, note) WHERE id = ?",
+    desk ? 'desk' : 'management', desk?.id || null, reason ? String(reason).slice(0, 300) : null, t.id);
+  const title = `💬 واتساب ${t.code}: ${DEPT_AR[t.dept]}${desk ? ' — محوّلة ليك' : ' — للإدارة'}`;
+  for (const s of desk ? [desk] : owners()) notify(s.id, title, String(reason || t.body).slice(0, 120), '#/complaints?tab=whatsapp');
+  publish('admin', 'badges', {});
+  return desk ? { name: deskFirst(desk.name), title: DESK_TITLE[emp] || 'الموظف المختص' } : null;
+}
+const toWhom = (h) => (h ? `${h.name} من ${h.title}` : 'الإدارة');
 function createComplaint(from, cust, body) {
   const m = ORDER_RE.exec(body);
   const order = m ? q.get('SELECT * FROM orders WHERE code = ? AND customer_id = ?', `TW${m[1]}`, cust.id) : null;
@@ -299,9 +313,8 @@ ${JSON.stringify(facts)}`;
     if (dry) return { text, escalate: !!out.escalate, reason: out.reason || '', emp, reply };
     record(dept, `${EMP_NAME[emp]} ردّ بنفسه على …${String(from).slice(-4)} عبر واتساب${out.escalate ? ` ورفع الحالة للإدارة (${String(out.reason || '').slice(0, 120)})` : ' وأغلق الحالة'}:\n${reply}`, { phone: `…${String(from).slice(-4)}`, ...(extra.code ? { complaint: extra.code } : {}) }, emp);
     if (extra.complaintId) q.run("UPDATE complaints SET status = CASE WHEN status = 'open' THEN 'investigating' ELSE status END, updated_at = datetime('now') WHERE id = ?", extra.complaintId);
-    if (out.escalate) {
-      const owners = q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
-      for (const o of owners) notify(o.id, `⚠️ ${EMP_NAME[emp]} رفع حالة واتساب للإدارة`, `${String(out.reason || DEPT_AR[dept]).slice(0, 120)}`, extra.complaintId ? '#/complaints' : '#/complaints?tab=whatsapp');
+    if (out.escalate && extra.complaintId) {
+      for (const o of owners()) notify(o.id, `⚠️ ${EMP_NAME[emp]} رفع حالة واتساب للإدارة`, `${String(out.reason || DEPT_AR[dept]).slice(0, 120)}`, extra.complaintId ? '#/complaints' : '#/complaints?tab=whatsapp');
     }
     return { text, escalate: !!out.escalate, reason: out.reason || '', emp };
   } catch (e) { if (extra.diag) extra.diag.why = `خطأ: ${e.message}`; return null; }
@@ -314,8 +327,9 @@ function handoff(from, dept, body, cust, accounts) {
   if (!t) return 'استلمنا رسائلك اليوم، وفريقنا شغال عليها.';
   return resolveByEmployee(from, dept, body, cust, accounts).then((r) => {
     if (r && !r.escalate) { q.run("UPDATE support_tickets SET status = 'handled', note = ?, handled_at = datetime('now') WHERE id = ?", `ردّ ${EMP_NAME[r.emp]} آلياً وحلّ الحالة`, t.id); publish('admin', 'badges', {}); return r.text; }
-    if (r && r.escalate) { q.run('UPDATE support_tickets SET note = ? WHERE id = ?', `رفعها ${EMP_NAME[r.emp]} للإدارة: ${String(r.reason).slice(0, 200)}`, t.id); return `${r.text}\n(رقم المتابعة: ${t.code})`; }
-    return `تم تسجيل طلبك برقم ${t.code} ✅ وحوّلته لـ ${DEPT_EMP[dept][1].split(' (')[0]}، وحيرد عليك هنا في أقرب وقت.\n${SIGN.sarah}`;
+    if (r && r.escalate) { const h = ticketToHuman(t.id, `رفعها ${EMP_NAME[r.emp]}: ${String(r.reason).slice(0, 200)}`); return `${r.text}\n(رقم المتابعة: ${t.code} — مع ${toWhom(h)})`; }
+    const h = ticketToHuman(t.id, `ما قدر ${EMP_NAME[DEPT_EMP[dept][0]] || 'الموظف'} يرد آلياً`);
+    return `تم تسجيل طلبك برقم ${t.code} ✅ وحوّلته لـ ${h ? toWhom(h) : DEPT_EMP[dept][1].split(' (')[0]}، وحيرد عليك هنا في أقرب وقت.\n${SIGN.sarah}`;
   });
 }
 
@@ -384,9 +398,14 @@ export function instant(intent, from, cust, accounts, text) {
       setSession(from, 'await_details', 'complaint');
       return cust ? `آسفين جداً على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة، ورقم الطلب (يبدأ بـ TW) لو موجود، وأنا أحوّلها فوراً لقسم حل النزاعات.\n${SIGN.sarah}`
         : `آسفين على الإزعاج 🙏 اكتب تفاصيل المشكلة في رسالة واحدة (ورقم الطلب لو موجود)، وعمر من قسم حل النزاعات حيرد عليك فوراً.\n${SIGN.sarah}`;
-    case 'human':
-      setSession(from, 'await_details', 'other');
-      return `أكيد 👍 اكتب سؤالك أو مشكلتك بالتفصيل في رسالة واحدة، والموظف المختص حيرد عليك فوراً هنا.\n${SIGN.sarah}`;
+    case 'human': {
+      // already with a human employee → up to the management at once
+      const open = q.get("SELECT * FROM support_tickets WHERE wa_phone = ? AND status = 'open' AND human_level = 'desk' AND julianday(created_at) > julianday('now','-3 days') ORDER BY id DESC LIMIT 1", from);
+      if (open) { ticketToHuman(open.id, 'طلب التحدث مع الإدارة', { management: true }); return `حوّلت طلبك ${open.code} للإدارة مباشرة ✅ وحيرد عليك هنا في أقرب وقت.\n${SIGN.sarah}`; }
+      // «6» is answered by the AI employee first; asking in words for the management / a human goes to a human at once
+      setSession(from, 'await_details', /(اداره|ادارة|مدير|مسؤول|بشري|انسان|زول حقيقي)/.test(norm(text || '')) ? 'human' : 'other');
+      return `أكيد 👍 اكتب سؤالك أو مشكلتك بالتفصيل في رسالة واحدة، والموظف المختص حيرد عليك هنا.\n${SIGN.sarah}`;
+    }
     default: return null;
   }
 }
@@ -420,6 +439,12 @@ export function handleSupportMessage(from, text) {
     if (s?.state === 'await_details' && body && !/^\s*[1-6]\s*$/.test(norm(body))) {
       clearSession(from);
       if (s.dept === 'complaint' && cust) return done(createComplaint(from, cust, body), 'employee');
+      if (s.dept === 'human') {
+        const t = openTicket(from, 'other', body, cust || accounts[0]);
+        if (!t) return done('استلمنا رسائلك اليوم، وفريقنا شغال عليها.', 'employee');
+        const h = ticketToHuman(t.id, 'طلب التحدث مع موظف');
+        return done(`تم تسجيل طلبك برقم ${t.code} ✅ وحوّلته لـ ${toWhom(h)}، وحيرد عليك هنا في أقرب وقت.\n${SIGN.sarah}`, 'employee');
+      }
       // a plain question typed after «6» may be one the instant layer knows
       const known = s.dept === 'other' && detectIntent(body);
       if (known === 'complaint') return done(cust ? createComplaint(from, cust, body) : handoff(from, 'complaint', body, cust, accounts), 'employee');
@@ -456,18 +481,26 @@ export function handleSupportMessage(from, text) {
 export function slaCheck() {
   const late = q.all("SELECT * FROM support_tickets WHERE status = 'open' AND sla_alerted_at IS NULL AND (julianday('now') - julianday(created_at)) * 1440 >= 15 LIMIT 20");
   if (!late.length) return 0;
-  for (const t of late) q.run("UPDATE support_tickets SET sla_alerted_at = datetime('now') WHERE id = ?", t.id);
-  const owners = q.all("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'");
-  for (const o of owners) notify(o.id, `⏰ ${late.length} رسالة واتساب بدون رد منذ 15 دقيقة`, `${late.map((t) => t.code).join('، ')} — افتح «رسائل واتساب» للرد`, '#/complaints?tab=whatsapp');
+  for (const t of late) {
+    q.run("UPDATE support_tickets SET sla_alerted_at = datetime('now') WHERE id = ?", t.id);
+    if (t.human_level === 'desk' && t.desk_staff_id) notify(t.desk_staff_id, `⏰ رسالة واتساب ${t.code} بانتظار ردك منذ 15 دقيقة`, String(t.body).slice(0, 100), '#/complaints?tab=whatsapp');
+  }
+  for (const o of owners()) notify(o.id, `⏰ ${late.length} رسالة واتساب بدون رد منذ 15 دقيقة`, `${late.map((t) => t.code).join('، ')} — افتح «رسائل واتساب» للرد`, '#/complaints?tab=whatsapp');
   record('other', `نبّهت المدير العام: ${late.length} رسالة واتساب بدون رد منذ 15 دقيقة (${late.map((t) => t.code).join('، ')}).`, { tickets: late.map((t) => t.code) }, 'ahmed');
   return late.length;
 }
 
 // ---------------- Admin ----------------
 export const TICKET_STATUS_AR = { open: 'جديدة', handled: 'تم الرد', closed: 'مغلقة' };
-export function listTickets(status = 'open') {
-  const rows = q.all(`SELECT t.*, u.name AS user_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${status === 'all' ? '' : 'WHERE t.status = ?'} ORDER BY t.id DESC LIMIT 200`, ...(status === 'all' ? [] : [status]));
+export const ticketSees = (staff, t) => staff.role === 'super_admin' || (t && t.desk_staff_id === staff.id);
+export function listTickets(status = 'open', viewer = null) {
+  const where = [], p = [];
+  if (status !== 'all') { where.push('t.status = ?'); p.push(status); }
+  if (viewer && viewer.role !== 'super_admin') { where.push('t.desk_staff_id = ?'); p.push(viewer.id); }
+  const rows = q.all(`SELECT t.*, u.name AS user_name, d.name AS desk_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN users d ON d.id = t.desk_staff_id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.id DESC LIMIT 200`, ...p);
   return rows.map((t) => ({ ...t, dept_ar: DEPT_AR[t.dept], status_ar: TICKET_STATUS_AR[t.status], assignee_ar: DEPT_EMP[t.dept]?.[1],
+    with_ar: t.human_level === 'desk' ? `${t.desk_name} (${DESK_TITLE[t.assignee] || 'الموظف المختص'})` : t.human_level === 'management' ? 'الإدارة' : null,
     transcript: q.all("SELECT dir, body, by_layer, created_at FROM wa_messages WHERE wa_phone = ? AND julianday(created_at) BETWEEN julianday(?) - 0.05 AND julianday(?) + 0.02 ORDER BY id LIMIT 12", t.wa_phone, t.created_at, t.created_at) }));
 }
 /** Support desk numbers for the AI office (answered instantly / by AI / handed off). */
