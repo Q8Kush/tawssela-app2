@@ -367,7 +367,7 @@ function pageLogin() {
     <p style="text-align:left;margin:-.4rem 0 .8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
     <button class="btn btn-primary btn-lg btn-block" id="go">دخول</button></form>
     <p class="small" style="text-align:center;margin-top:1rem">مندوب جديد؟ <a class="orange bold" href="#/register">قدّم الآن</a></p>
-    ${st.meta?.demo ? html`<div class="alert info small" style="margin-top:1rem">تجريبي: <span class="num">0933000001</span> / <span class="num">Demo@1234</span></div>` : ''}</div>`);
+    </div>`);
   $('#forgot').addEventListener('click', (e) => { e.preventDefault(); forgotPasswordDialog(st.meta.support, 'إدارة زول فود'); });
   $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => {
     try { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'courier', deviceId: deviceId() })); }

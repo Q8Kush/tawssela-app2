@@ -1077,7 +1077,7 @@ function authPage(mode) {
         <button class="btn btn-primary btn-lg btn-block" id="go">${isReg ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
       </form>
       <p class="small" style="text-align:center;margin-top:1rem">${isReg ? html`لديك حساب؟ <a class="orange bold" href="#/login">سجّل الدخول</a>` : html`ليس لديك حساب؟ <a class="orange bold" href="#/register">أنشئ حساباً</a>`}</p>
-      ${!isReg && state.meta.demo ? html`<div class="alert info small" style="margin-top:1rem">حساب تجريبي: <span class="num">0912000001</span> / <span class="num">Demo@1234</span></div>` : ''}
+      
       <p style="text-align:center;margin-top:.8rem"><a class="small muted" href="#/">← متابعة التصفح كزائر</a></p></div>`);
     const f = $('#af');
     const otp = isReg ? wirePhoneOtp(f, api, 'customer') : null;
