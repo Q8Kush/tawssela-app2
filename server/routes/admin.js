@@ -6,7 +6,7 @@ import { surgeConfig, surgeNow, pricingConfig, tierFee, courierPctFor } from '..
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
 import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
-import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, requireFreshAuth, revokeSessions, closeUserStreams } from '../lib/auth.js';
+import { requirePerm, requireRole, assertCity, citySql, audit, hashPassword, ASSIGNABLE_PERMISSIONS, canAccessCity, hasPerm, requireFreshAuth, revokeSessions, closeUserStreams } from '../lib/auth.js';
 const canAccessCityFor = (user, cityId) => !cityId || canAccessCity(user, cityId);
 import { notify, publish } from '../lib/events.js';
 import fs from 'node:fs';
@@ -84,7 +84,15 @@ export function registerAdmin(r) {
     const created7 = q.get(`SELECT COUNT(*) AS n, SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS d FROM orders ${w} AND created_at >= datetime('now','-7 day')`, ...p);
     const topStores = q.all(`SELECT s.id, s.name, s.logo, COUNT(o.id) AS orders, COALESCE(SUM(o.total),0) AS gmv FROM orders o JOIN stores s ON s.id = o.store_id
       WHERE o.status = 'DELIVERED' AND ${cityFilter.sql.replace('city_id', 'o.city_id')} AND o.created_at >= datetime('now','-30 day') GROUP BY s.id ORDER BY gmv DESC LIMIT 5`, ...p);
+    // Money figures (sales, platform revenue, store sales) only for the owner and staff with finance access.
+    if (!hasPerm(user, 'finance.view')) {
+      today.gmv = null; today.revenue = null;
+      for (const d of week) d.gmv = null;
+      for (const v0 of byVertical) v0.gmv = null;
+      for (const s0 of topStores) s0.gmv = null;
+    }
     return {
+      money: hasPerm(user, 'finance.view'),
       today, activeOrders: active, onlineCouriers,
       sla: { delivered7d: sla.n, avgMinutes: sla.avg_min ? Math.round(sla.avg_min) : null, onTimePct: sla.n ? Math.round((sla.on_time / sla.n) * 100) : null },
       completionPct: created7.n ? Math.round((created7.d / created7.n) * 100) : null,
@@ -289,7 +297,7 @@ export function registerAdmin(r) {
   });
 
   // ---- Registration fee settings and coupons (owner) ----
-  const ownerOnly = (ctx) => { if (ctx.user.role !== 'super_admin') throw forbidden('هذه الإعدادات للمدير العام فقط'); };
+  const ownerOnly = (ctx) => { if (ctx.user?.role !== 'super_admin') throw forbidden('هذه الإعدادات للمدير العام فقط'); };
   r.get('/api/admin/reg-fee', P('merchants.view'), () => ({
     ...regFeeConfig(), statusAr: FEE_STATUS_AR,
     counts: q.all('SELECT reg_fee_status AS status, COUNT(*) AS n FROM stores GROUP BY reg_fee_status'),
@@ -329,7 +337,7 @@ export function registerAdmin(r) {
     return { coupon: c };
   });
   // ---- Statistics («الإحصاء») + WhatsApp monthly counter (owner only) ----
-  r.get('/api/admin/stats', ownerOnly, ({ query }) => ({
+  r.get('/api/admin/stats', superOnly, ({ query }) => ({
     ...statsReport({ period: ['today', '7d', '30d', 'month', 'all'].includes(query.period) ? query.period : '30d', excludeDemo: query.demo !== '1' }),
     whatsapp: waUsage(/^\d{4}-\d{2}$/.test(query.month || '') ? query.month : undefined),
   }));
@@ -845,7 +853,7 @@ export function registerAdmin(r) {
   });
 
   // Distance-tier delivery prices and the courier's share per distance — the general manager only.
-  r.get('/api/admin/delivery-pricing', staff, () => {
+  r.get('/api/admin/delivery-pricing', P('content.view'), () => {
     const cfg = pricingConfig();
     return { config: cfg, examples: [2, 4, 7, 10, 14, 20].map((km) => ({ km, fee: tierFee(km, cfg), pct: courierPctFor(km) })) };
   });

@@ -326,3 +326,22 @@ test('delivery prices by distance: the general manager sets them; a supervisor o
   assert.equal(saved.config.tiers[0].fee, 11000);
   await ok(api('PUT', '/api/admin/delivery-pricing', { token: admin, body: cur.config }));
 });
+
+test('audit: money on the dashboard only for finance access; owner-only stats refuse guests cleanly; map links stay on Google', async () => {
+  const sup = await login('0911000001', 'admin'); // supervisor without finance access
+  const o1 = await ok(api('GET', '/api/admin/overview', { token: sup }));
+  assert.equal(o1.money, false);
+  assert.equal(o1.today.gmv, null);
+  assert.equal(o1.today.revenue, null);
+  assert.ok(o1.week.every((d) => d.gmv === null) && o1.topStores.every((s) => s.gmv === null));
+  const fin = await login('0911000002', 'admin');
+  const o2 = await ok(api('GET', '/api/admin/overview', { token: fin }));
+  assert.equal(o2.money, true);
+  assert.equal(typeof o2.today.gmv, 'number');
+  assert.equal((await api('GET', '/api/admin/stats')).status, 401, 'no crash for a signed-out visitor');
+  assert.equal((await api('GET', '/api/admin/stats', { token: fin })).status, 403);
+  assert.equal((await api('GET', '/api/admin/delivery-pricing', { token: fin })).status, 403, 'pricing settings need content access');
+  for (const url of ['https://google.evil.example/maps', 'https://evilgoogle.com/x', 'file:///etc/passwd', 'ftp://maps.google.com/x']) {
+    assert.equal((await api('POST', '/api/geo/link', { body: { url } })).status, 400, url);
+  }
+});

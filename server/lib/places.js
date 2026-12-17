@@ -108,7 +108,11 @@ export async function resolveLink(url) {
   if (direct) return direct;
   let u;
   try { u = new URL(String(url).trim()); } catch { throw bad('الرابط غير صالح'); }
-  if (!/^(maps\.app\.goo\.gl|goo\.gl|maps\.google\.com|www\.google\.com|google\.com)$/.test(u.hostname)) throw bad('الصق رابط موقع من خرائط قوقل');
+  // Only Google Maps links are opened, over https, and every redirect must stay on Google (no other host is ever fetched).
+  const GOOGLE = /^(maps\.app\.goo\.gl|goo\.gl|(www\.|maps\.)?google\.(com|com\.sd|ae|com\.sa|com\.eg))$/;
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw bad('الصق رابط موقع من خرائط قوقل');
+  if (!GOOGLE.test(u.hostname)) throw bad('الصق رابط موقع من خرائط قوقل');
+  u.protocol = 'https:';
   let next = u.toString();
   for (let i = 0; i < 4; i++) { // short links redirect to the full map URL that carries the coordinates
     const res = await fetch(next, { redirect: 'manual', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6000) });
@@ -117,7 +121,8 @@ export async function resolveLink(url) {
     if (found) return found;
     if (!loc) { const body = await res.text().catch(() => ''); const c = coordsInText(body.slice(0, 200000)); if (c) return c; break; }
     next = new URL(loc, next).toString();
-    if (!/google\.|goo\.gl/.test(new URL(next).hostname)) break;
+    const nu = new URL(next);
+    if (nu.protocol !== 'https:' || !GOOGLE.test(nu.hostname)) break;
   }
   throw bad('ما قدرنا نقرأ الموقع من الرابط — افتح الرابط وحدد المكان بالدبوس');
 }

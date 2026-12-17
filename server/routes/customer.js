@@ -28,7 +28,7 @@ const cartShape = {
   paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
   forOther: v.bool({ optional: true }), usePoints: v.bool({ optional: true }),
   recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone, note: v.str({ max: 200, optional: true }) }, { optional: true }),
-  adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true }), pharmacistNote: v.str({ max: 300, optional: true }),
+  adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true, pattern: /^[a-f0-9]{24}\.(jpg|png|webp|pdf)$/ }), pharmacistNote: v.str({ max: 300, optional: true }),
 };
 const addressShape = {
   label: v.str({ min: 1, max: 40 }), cityId: v.int({ min: 1 }), details: v.str({ min: 3, max: 250 }),

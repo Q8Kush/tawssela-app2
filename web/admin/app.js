@@ -105,13 +105,14 @@ async function pageOverview({ query }) {
   const c = shell('overview', 'نظرة عامة على المنصة', html`<select class="input" style="width:auto;min-height:38px" id="ovcity"><option value="">كل المدن</option>${visibleCities().map((x) => html`<option value="${x.id}" ${query.cityId === String(x.id) ? 'selected' : ''}>${x.name_ar}</option>`)}</select>`);
   $('#ovcity').addEventListener('change', (e) => { location.hash = `#/overview?${qs({ cityId: e.target.value })}`; });
   const d = await api.get(`/api/admin/overview?${qs({ cityId: query.cityId })}`);
-  const max = Math.max(1, ...d.week.map((w) => w.gmv));
+  const M = d.money !== false; // sales and revenue only for finance access
+  const max = Math.max(1, ...d.week.map((w) => (M ? w.gmv : w.orders) || 0));
   const vt = Object.fromEntries(d.byVertical.map((v) => [v.vertical, v]));
-  const vmax = Math.max(1, ...d.byVertical.map((v) => v.gmv));
+  const vmax = Math.max(1, ...d.byVertical.map((v) => (M ? v.gmv : v.orders) || 0));
   mount(c, html`
     <div class="grid grid-4">
-      <div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
-      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد زول فود من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>
+      ${M ? html`<div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
+      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد زول فود من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>` : ''}
       <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
       <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
       <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
@@ -128,13 +129,13 @@ async function pageOverview({ query }) {
       ${st.badges.courierDevices && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=devices">📱 <b class="num">${st.badges.courierDevices}</b> مندوب يطلب الدخول من جهاز جديد ←</a>` : ''}
       ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
     <div class="grid grid-2 stack-sm" style="margin-top:1rem">
-      <div class="card"><h3>GMV — آخر 7 أيام</h3><div class="bars">${d.week.map((w) => html`<div class="bar"><span class="tiny num">${w.gmv ? (w.gmv / 1000).toFixed(0) + 'k' : ''}</span><i style="height:${(w.gmv / max) * 100}%"></i><span>${w.date.slice(5)}</span></div>`)}</div>
+      <div class="card"><h3>${M ? 'GMV — آخر 7 أيام' : 'الطلبات — آخر 7 أيام'}</h3><div class="bars">${d.week.map((w) => { const val = (M ? w.gmv : w.orders) || 0; return html`<div class="bar"><span class="tiny num">${val ? (M ? (val / 1000).toFixed(0) + 'k' : val) : ''}</span><i style="height:${(val / max) * 100}%"></i><span>${w.date.slice(5)}</span></div>`; })}</div>
         <p class="small muted">عدد الطلبات: ${d.week.map((w) => w.orders).join(' · ')}</p></div>
       <div class="card"><h3 style="margin-bottom:.8rem">حسب القطاع (30 يوم)</h3>
-        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => html`<div style="margin-bottom:.8rem"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${vt[k]?.orders || 0}</span> طلب · ${money(vt[k]?.gmv || 0)}</span></div><div class="progress" style="margin-top:.3rem"><i style="width:${((vt[k]?.gmv || 0) / vmax) * 100}%;${k === 'pharmacy' ? 'background:var(--black)' : ''}"></i></div></div>`)}
+        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => html`<div style="margin-bottom:.8rem"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${vt[k]?.orders || 0}</span> طلب${M ? html` · ${money(vt[k]?.gmv || 0)}` : ''}</span></div><div class="progress" style="margin-top:.3rem"><i style="width:${(((M ? vt[k]?.gmv : vt[k]?.orders) || 0) / vmax) * 100}%;${k === 'pharmacy' ? 'background:var(--black)' : ''}"></i></div></div>`)}
         <hr><div class="grid grid-2"><div><div class="tiny muted">متاجر معتمدة</div><b class="num">${d.counts.stores}</b></div><div><div class="tiny muted">مناديب معتمدون</div><b class="num">${d.counts.couriers}</b></div><div><div class="tiny muted">العملاء</div><b class="num">${d.counts.customers}</b></div><div><div class="tiny muted">مدن مفعلة</div><b class="num">${d.counts.activeCities}</b> / 29</div></div></div>
     </div>
-    <div class="card" style="margin-top:1rem"><h3 style="margin-bottom:.6rem">أفضل المتاجر (30 يوم)</h3>${d.topStores.length ? d.topStores.map((s, i) => html`<div class="sum-row"><span>${i + 1}. ${s.logo} ${s.name}</span><span><span class="num">${s.orders}</span> طلب · <b>${money(s.gmv)}</b></span></div>`) : html`<p class="muted small">لا توجد بيانات</p>`}</div>`);
+    <div class="card" style="margin-top:1rem"><h3 style="margin-bottom:.6rem">أفضل المتاجر (30 يوم)</h3>${d.topStores.length ? d.topStores.map((s, i) => html`<div class="sum-row"><span>${i + 1}. ${s.logo} ${s.name}</span><span><span class="num">${s.orders}</span> طلب${M ? html` · <b>${money(s.gmv)}</b>` : ''}</span></div>`) : html`<p class="muted small">لا توجد بيانات</p>`}</div>`);
 }
 
 // ---------------- Cities ----------------

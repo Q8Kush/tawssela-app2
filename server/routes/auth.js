@@ -318,6 +318,7 @@ export function registerAuth(r) {
   // Public images (products, banners, logos) — merchants and staff only.
   r.post('/api/uploads', requireAuth, ({ user, body }) => {
     if (!['merchant', 'staff', 'super_admin'].includes(user.role)) throw forbidden();
+    limit(`upload:${user.id}`, 120, 3600e3, 'رفعت صوراً كثيرة، حاول بعد قليل', 'Too many uploads. Try again later.');
     const b = parse({ dataUrl: v.str({ max: 8_000_000 }) }, body);
     return saveDataUrl(b.dataUrl, { visibility: 'public', field: 'image' });
   });
