@@ -384,3 +384,13 @@ test('staff sections: one section per employee, its preset, and a read-only AI c
   const sup = await login('0911000001', 'admin');
   assert.equal((await api('GET', '/api/staff/assistant', { token: sup })).status, 403, 'no section, no assistant');
 });
+
+test('registration fees and codes belong to finance: finance staff read them and confirm receipts', async () => {
+  const fin = await login('0911000002', 'admin'); // finance.view + finance.settle, no merchant permissions
+  await ok(api('GET', '/api/admin/reg-fee', { token: fin }));
+  await ok(api('GET', '/api/admin/reg-coupons', { token: fin }));
+  await ok(api('GET', '/api/admin/merchants?fee=submitted', { token: fin }));
+  const r = await api('POST', '/api/admin/merchants/1/reg-fee', { token: fin, body: { action: 'confirm' } });
+  assert.notEqual(r.status, 403, 'finance may decide registration-fee receipts');
+  assert.equal((await api('PUT', '/api/admin/reg-fee', { token: fin, body: { fee: 0 } })).status, 403, 'the fee amount stays GM-only');
+});

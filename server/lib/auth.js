@@ -137,7 +137,8 @@ export const requireRole = (...roles) => (ctx) => {
 export const requirePerm = (perm) => (ctx) => {
   requireAuth(ctx);
   if (!['staff', 'super_admin'].includes(ctx.user.role)) throw forbidden();
-  if (!ctx.user.permissions.includes(perm)) throw forbidden(`هذا الإجراء يتطلب الصلاحية: ${perm}`);
+  const any = Array.isArray(perm) ? perm : [perm]; // a list means any one of them
+  if (!any.some((p) => ctx.user.permissions.includes(p))) throw forbidden(`هذا الإجراء يتطلب الصلاحية: ${any.join(' أو ')}`);
 };
 /** Require that an admin re-entered their credentials recently before a sensitive operation. */
 export const requireFreshAuth = (ctx) => {

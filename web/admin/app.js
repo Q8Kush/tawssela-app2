@@ -31,8 +31,8 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 const HUBS = [
   ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
-  ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['reg-fees', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
-  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['reg-fees', 'رسوم التسجيل والأكواد', ['finance.view', 'merchants.view'], 'regFees'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['support', '🎧', 'خدمة العملاء', [['chats', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats'], ['complaints', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['content', '📣', 'المحتوى والتسويق', [['banners', 'الواجهة والبانرات', 'content.view'], ['products', 'المنتجات والقوائم', 'content.view'], ['promos', 'أكواد الخصم', 'content.view'], ['ads', 'الإعلانات والتميّز', 'content.view', 'ads'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['admin', '⚙️', 'الإدارة', [['settings', 'إعدادات المنصة', 'content.view'], ['staff', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', 'سجل النشاط', 'staff.manage'], ['backups', 'النسخ الاحتياطي', 'staff.manage'], ['security', 'الأمان والجلسات', 'staff.manage'], ['account', 'حسابي والإشعارات', null]]],
@@ -152,7 +152,7 @@ function actionQueue() {
     [b.merchants, 'merchants.view', '#/merchants?status=pending', '🏪', 'تاجر بانتظار الاعتماد', 'warn'],
     [b.couriers, 'couriers.view', '#/couriers?status=pending', '🛵', 'مندوب بانتظار الاعتماد', 'warn'],
     [b.courierDevices, 'couriers.view', '#/couriers?status=devices', '📱', 'مندوب يطلب جهازاً جديداً', 'warn'],
-    [b.regFees, 'merchants.view', '#/reg-fees', '💳', 'إيصال رسوم تسجيل للتأكيد', 'warn'],
+    [b.regFees, ['finance.view', 'merchants.view'], '#/reg-fees', '💳', 'إيصال رسوم تسجيل للتأكيد', 'warn'],
     [b.errands, 'finance.view', '#/errands', '📦', 'تحويل مشوار بانتظار التأكيد', 'warn'],
     [b.payoutsNav, 'finance.view', '#/payouts', '💸', 'تأمين أو استرجاع للمتابعة', 'warn'],
     [b.statements, 'finance.view', '#/statements', '📒', 'دفعة أو اعتراض على كشف', 'warn'],
@@ -387,7 +387,7 @@ const feeBadge = (k) => html`<span class="badge ${FEE_CLS[k] || ''}">${FEE_AR[k]
 // ---------------- Registration fee + coupons ----------------
 async function pageRegFees() {
   const c = shell('reg-fees', 'رسوم تسجيل المنشآت وأكواد التسجيل', isGM() ? html`<button class="btn btn-primary" id="addc">+ كود تسجيل جديد</button>` : '');
-  if (!can('merchants.view')) return denied(c);
+  if (!can('finance.view') && !can('merchants.view')) return denied(c);
   const [cfg, { coupons }, sub] = await Promise.all([api.get('/api/admin/reg-fee'), api.get('/api/admin/reg-coupons'), api.get('/api/admin/merchants?fee=submitted')]);
   const cnt = Object.fromEntries(cfg.counts.map((x) => [x.status, x.n]));
   const gm = isGM();
@@ -498,7 +498,7 @@ async function merchantDrawer(id) {
         <dl class="kv" style="margin-top:.6rem">${f.base && f.amount < f.base ? html`<dt>الرسوم الأصلية</dt><dd>${money(f.base)}</dd>` : ''}${f.coupon ? html`<dt>كود التسجيل</dt><dd><span class="badge green">${f.coupon}</span></dd>` : ''}
           ${f.ref ? html`<dt>رقم العملية</dt><dd class="num" dir="ltr">${f.ref}</dd>` : ''}${f.submittedAt ? html`<dt>وقت الإرسال</dt><dd>${fmtDateTime(f.submittedAt)}</dd>` : ''}${f.verifiedAt ? html`<dt>وقت التأكيد</dt><dd>${fmtDateTime(f.verifiedAt)}</dd>` : ''}${f.note ? html`<dt>ملاحظة</dt><dd>${f.note}</dd>` : ''}</dl>
         <div class="row wrap" style="margin-top:.6rem">${f.receipt ? html`<button class="btn btn-sm btn-outline" data-act="file" data-file="${f.receipt}" data-mime="${/\.pdf$/i.test(f.receipt) ? 'application/pdf' : 'image/*'}">👁 عرض الإيصال</button>` : ''}
-          ${canAct && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="feeok">✓ تأكيد وصول الرسوم</button><button class="btn btn-sm btn-danger" data-act="feeno">✕ رفض الإيصال</button>` : ''}
+          ${(canAct || can('finance.settle')) && f.status === 'submitted' ? html`<button class="btn btn-sm btn-success" data-act="feeok">✓ تأكيد وصول الرسوم</button><button class="btn btn-sm btn-danger" data-act="feeno">✕ رفض الإيصال</button>` : ''}
           ${isGM() && !f.cleared ? html`<button class="btn btn-sm btn-ghost" data-act="feewaive">🎁 إعفاء من الرسوم</button>` : ''}</div>
         ${f.status === 'submitted' ? html`<p class="tiny muted" style="margin-top:.4rem">طابق رقم العملية والمبلغ مع كشف حساب زول فود قبل التأكيد.</p>` : ''}</div>` : ''}
       ${disciplineSection(d.discipline)}

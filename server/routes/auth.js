@@ -343,7 +343,7 @@ export function registerAuth(r) {
       || (cour && (cour.user_id === user.id || staff('couriers.view', cour)))
       || (rx && (rx.customer_id === user.id || rx.owner_id === user.id || staff('orders.view', rx)))
       || (receipt && (receipt.customer_id === user.id || receipt.owner_id === user.id || staff('orders.view', receipt)))
-      || (feeRcpt && (feeRcpt.owner_id === user.id || staff('merchants.view', feeRcpt)))
+      || (feeRcpt && (feeRcpt.owner_id === user.id || staff('merchants.view', feeRcpt) || staff('finance.view', feeRcpt)))
       || (adRcpt && (adRcpt.owner_id === user.id || staff('content.view', adRcpt)))
       || (payDoc && (payDoc.owner_id === user.id || staff('finance.view', payDoc)))
       || rxDraft;

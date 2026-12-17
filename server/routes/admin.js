@@ -244,7 +244,7 @@ export function registerAdmin(r) {
   });
 
   // ---------- Merchants ----------
-  r.get('/api/admin/merchants', P('merchants.view'), ({ user, query }) => {
+  r.get('/api/admin/merchants', P(['merchants.view', 'finance.view']), ({ user, query }) => {
     const cs = citySql(user, 's.city_id');
     const where = [cs.sql, 's.is_system = 0'], params = [...cs.params];
     if (query.status) { where.push('s.approval_status = ?'); params.push(query.status); }
@@ -260,7 +260,7 @@ export function registerAdmin(r) {
     const countsRows = q.all(`SELECT approval_status, COUNT(*) AS n FROM stores s WHERE ${cs.sql} GROUP BY approval_status`, ...cs.params);
     return { merchants: rows, counts: Object.fromEntries(countsRows.map((x) => [x.approval_status, x.n])) };
   });
-  r.get('/api/admin/merchants/:id', P('merchants.view'), ({ user, params }) => {
+  r.get('/api/admin/merchants/:id', P(['merchants.view', 'finance.view']), ({ user, params }) => {
     const s = storeOr404(params.id);
     assertCity(user, s.city_id);
     return {
@@ -357,7 +357,7 @@ export function registerAdmin(r) {
     return { config: errandConfig() };
   });
   // Registration fee decision for a store: confirm the transfer arrived in Tawseela's account, reject the receipt, or waive.
-  r.post('/api/admin/merchants/:id/reg-fee', P('merchants.approve'), ({ user, params, body }) => {
+  r.post('/api/admin/merchants/:id/reg-fee', P(['finance.settle', 'merchants.approve']), ({ user, params, body }) => {
     const b = parse({ action: v.oneOf(['confirm', 'reject', 'waive']), note: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
     const s0 = storeOr404(params.id);
     const fakeFee = b.action === 'reject' && b.fake;
@@ -377,7 +377,7 @@ export function registerAdmin(r) {
 
   // ---- Registration fee settings and coupons (owner) ----
   const ownerOnly = (ctx) => { if (ctx.user?.role !== 'super_admin') throw forbidden('هذه الإعدادات للمدير العام فقط'); };
-  r.get('/api/admin/reg-fee', P('merchants.view'), () => ({
+  r.get('/api/admin/reg-fee', P(['finance.view', 'merchants.view']), () => ({
     ...regFeeConfig(), statusAr: FEE_STATUS_AR,
     counts: q.all('SELECT reg_fee_status AS status, COUNT(*) AS n FROM stores GROUP BY reg_fee_status'),
     collected: q.get("SELECT COALESCE(SUM(reg_fee_amount),0) AS total, COUNT(*) AS n FROM stores WHERE reg_fee_status = 'paid'"),
@@ -397,7 +397,7 @@ export function registerAdmin(r) {
     }
     return c;
   });
-  r.get('/api/admin/reg-coupons', P('merchants.view'), () => ({ coupons: listCoupons() }));
+  r.get('/api/admin/reg-coupons', P(['finance.view', 'merchants.view']), () => ({ coupons: listCoupons() }));
   const couponShape = {
     discountPct: v.int({ min: 1, max: 100, optional: true }),
     startsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }), endsAt: v.str({ max: 10, optional: true, pattern: /^(\d{4}-\d{2}-\d{2})?$/ }),
