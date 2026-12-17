@@ -7,6 +7,8 @@ import { q, arNorm } from '../db.js';
 import { HttpError, notFound, bad } from '../lib/http.js';
 import { v, parse } from '../lib/validate.js';
 import { requireRole, requireFreshAuth, audit } from '../lib/auth.js';
+import { SECTIONS } from '../lib/sections.js';
+import { limit } from '../lib/security.js';
 import { EMPLOYEES, EMPLOYEE_KEYS } from '../ai/employees.js';
 import { TOOLS } from '../ai/tools.js';
 import { ALL_PLAYBOOKS, tick } from '../ai/worker.js';
@@ -65,6 +67,38 @@ const taskRow = (t) => ({ ...t, refs: J(t.refs, {}), result: J(t.result), status
 
 export function registerAi(r) {
   ensureEmployees();
+
+  // ---------- A staff member's own AI colleague (same field as their section). Read-only: answers, never acts. ----------
+  const staffAi = (ctx, to) => {
+    const u = ctx.user;
+    if (!u || u.role !== 'staff') throw new HttpError(403, 'المساعد الإلكتروني للموظفين — المدير العام يستعمل المكتب الإلكتروني');
+    const sec = SECTIONS[u.section];
+    if (!sec) throw new HttpError(403, 'حسابك ما مربوط بقسم — المدير العام يحدد قسمك من «الموظفون والصلاحيات»');
+    const key = to && sec.ai.includes(to) ? to : sec.ai[0];
+    return { sec, key, thread: `staff:${u.id}:${key}` };
+  };
+  r.get('/api/staff/assistant', requireRole('staff'), (ctx) => {
+    const { sec, key, thread } = staffAi(ctx, ctx.query.to);
+    return {
+      section: ctx.user.section, sectionTitle: sec.title, to: key, ai: llmEnabled(),
+      colleagues: sec.ai.map((k) => ({ key: k, name: EMPLOYEES[k].name, title: EMPLOYEES[k].title, avatar: EMPLOYEES[k].avatar, active: employee(k).status === 'active' })),
+      messages: q.all('SELECT id, sender, kind, body, created_at FROM ai_messages WHERE thread = ? ORDER BY id DESC LIMIT 60', thread).reverse(),
+    };
+  });
+  r.post('/api/staff/assistant', requireRole('staff'), asHttp(async (ctx) => {
+    const b = parse({ to: v.str({ max: 20, optional: true }), text: v.str({ min: 1, max: 1500 }) }, ctx.body);
+    const { sec, key, thread } = staffAi(ctx, b.to);
+    limit(`staff-ai:${ctx.user.id}`, 40, 3600e3, 'رسائل كثيرة للمساعد خلال ساعة، حاول بعد قليل', 'Too many messages. Try later.');
+    postMessage({ thread, sender: 'staff', recipient: key, body: b.text, meta: { userId: ctx.user.id } });
+    if (employee(key).status !== 'active') { postMessage({ thread, sender: 'system', kind: 'system', body: `${EMPLOYEES[key].name} موقوف حالياً من المكتب الإلكتروني.` }); return { ok: true }; }
+    if (!llmEnabled()) { postMessage({ thread, sender: 'system', kind: 'system', body: 'الذكاء الاصطناعي غير مفعّل الآن — المدير العام يفعّله من المكتب الإلكتروني.' }); return { ok: true }; }
+    try {
+      await runAgent({ staff: { name: ctx.user.name, section: sec.title }, employeeKey: key, thread, prompt: b.text, fast: true, recipient: 'staff' });
+    } catch (e) {
+      postMessage({ thread, sender: 'system', kind: 'system', body: /429|quota|rate/i.test(String(e.message)) ? 'خدمة الذكاء الاصطناعي وصلت حدها المؤقت — جرّب بعد دقائق.' : 'المساعد ما ردّ في الوقت المحدد — جرّب تاني.' });
+    }
+    return { ok: true };
+  }));
   markInterrupted(); // an exam cut by a restart can be continued
 
   // ---------- training & exam («التدريب والامتحان») ----------

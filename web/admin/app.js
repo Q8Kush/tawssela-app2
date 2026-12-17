@@ -30,28 +30,33 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 // Seven sections; each one is a page with tabs. Everyone sees only the sections and tabs their permissions allow.
 const HUBS = [
   ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
-  ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view']]],
-  ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['reg-fees', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees']]],
-  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud']]],
-  ['support', '🎧', 'خدمة العملاء', [['chats', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats'], ['complaints', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
-  ['content', '📣', 'المحتوى والتسويق', [['banners', 'الواجهة والبانرات', 'content.view'], ['products', 'المنتجات والقوائم', 'content.view'], ['promos', 'أكواد الخصم', 'content.view'], ['ads', 'الإعلانات والتميّز', 'content.view', 'ads']]],
+  ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['reg-fees', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['support', '🎧', 'خدمة العملاء', [['chats', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats'], ['complaints', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['content', '📣', 'المحتوى والتسويق', [['banners', 'الواجهة والبانرات', 'content.view'], ['products', 'المنتجات والقوائم', 'content.view'], ['promos', 'أكواد الخصم', 'content.view'], ['ads', 'الإعلانات والتميّز', 'content.view', 'ads'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['admin', '⚙️', 'الإدارة', [['settings', 'إعدادات المنصة', 'content.view'], ['staff', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', 'سجل النشاط', 'staff.manage'], ['backups', 'النسخ الاحتياطي', 'staff.manage'], ['security', 'الأمان والجلسات', 'staff.manage'], ['account', 'حسابي والإشعارات', null]]],
 ];
 // Pages reached from inside a section (no tab of their own) light up their section.
 const HUB_EXTRA = { 'finance': 'money', 'finance-summary': 'money', 'settlements': 'money', 'ledger': 'money', 'payables': 'money', 'customers': 'partners' };
-const allowed = (perm) => !perm || (Array.isArray(perm) ? perm.some(can) : can(perm));
+const allowed = (perm) => !perm || (typeof perm === 'function' ? perm() : Array.isArray(perm) ? perm.some(can) : can(perm));
+// A staff member given one section sees that section only (the general manager sees everything).
+const myHubs = () => (st.me?.section ? HUBS.filter((h) => h[0] === st.me.section) : HUBS);
+const homeOf = () => { const h = myHubs().find((x) => hubTabs(x).length); return h ? `#/${hubTabs(h)[0][0]}` : '#/account'; };
 const hubTabs = (hub) => hub[3].filter(([, , perm]) => allowed(perm));
-const hubOf = (key) => HUBS.find((h) => h[3].some(([k]) => k === key)) || HUBS.find((h) => h[0] === HUB_EXTRA[key]) || null;
+const hubOf = (key) => (key === 'assistant' ? HUBS.find((h) => h[0] === st.me?.section) : null) || HUBS.find((h) => h[3].some(([k]) => k === key)) || HUBS.find((h) => h[0] === HUB_EXTRA[key]) || null;
 const hubBadge = (hub) => hubTabs(hub).reduce((n, [, , , b]) => n + (b ? Number(st.badges[b] || 0) : 0), 0);
 function shell(active, title, actions = '') {
   const hub = hubOf(active);
+  if (st.me.section && hub && hub[0] !== st.me.section) queueMicrotask(() => router.go(homeOf())); // outside their section
   const tabs = hub ? hubTabs(hub) : [];
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
     <aside class="sidebar">${brand(true)}
       <div class="grp">الأقسام</div>
-      ${HUBS.map((h) => { const t = hubTabs(h); if (!t.length) return ''; const n = hubBadge(h);
+      ${myHubs().map((h) => { const t = hubTabs(h); if (!t.length) return ''; const n = hubBadge(h);
         return html`<a class="nav ${hub?.[0] === h[0] ? 'active' : ''}" href="#/${t[0][0]}" title="${h[2]}" data-hub="${h[0]}"><span class="i">${h[1]}</span><span class="lbl">${h[2]}</span>${n ? html`<span class="cnt num">${n}</span>` : ''}</a>`; })}
       <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
+        ${st.me.section ? html`<a class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" href="#/account">👤 حسابي والإشعارات</a>` : ''}
         <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="pw">🔑 تغيير كلمة المرور</button>
         <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
@@ -78,7 +83,7 @@ async function refreshBadges() {
       const el = document.querySelector(`[data-badge="${k}"]`);
       if (el) { el.textContent = v; el.classList.toggle('hidden', !v); }
     }
-    for (const h of HUBS) {
+    for (const h of myHubs()) {
       const a = document.querySelector(`.sidebar [data-hub="${h[0]}"]`);
       if (!a) continue;
       const n = hubBadge(h);
@@ -130,10 +135,12 @@ const delta = (v, { lowerIsBetter = false, label = '' } = {}) => {
   const cls = v === 0 ? 'flat' : good ? 'up' : 'down';
   return html`<span class="kpi-delta ${cls}" title="${label}">${v > 0 ? '▲' : v < 0 ? '▼' : '•'} <span class="num">${Math.abs(v)}%</span>${label ? html` <span class="dl">${label}</span>` : ''}</span>`;
 };
+// Green = gain, red = loss, amber = no change (flipped where lower is better, e.g. delivery minutes).
+const trendOf = (v, lowerIsBetter = false) => (v === null || v === undefined || !Number.isFinite(v) ? '' : v === 0 ? 't-flat' : (lowerIsBetter ? v < 0 : v > 0) ? 't-up' : 't-down');
 const pctChange = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : (a ? 100 : 0));
-const kpi = ({ icon, label, value, sub = '', d = '', href = '', tone = '' }) => {
+const kpi = ({ icon, label, value, sub = '', d = '', href = '', tone = '', trend = '' }) => {
   const inner = html`<div class="kpi-top"><span class="kpi-ico">${icon}</span><span class="kpi-label">${label}</span></div><div class="kpi-val">${value}</div><div class="kpi-foot">${d}${sub ? html`<span class="kpi-sub">${sub}</span>` : ''}</div>`;
-  return href ? html`<a class="kpi ${tone}" href="${href}">${inner}</a>` : html`<div class="kpi ${tone}">${inner}</div>`;
+  return href ? html`<a class="kpi ${tone} ${trend}" href="${href}">${inner}</a>` : html`<div class="kpi ${tone} ${trend}">${inner}</div>`;
 };
 function actionQueue() {
   const b = st.badges || {};
@@ -159,6 +166,7 @@ function actionQueue() {
       : html`<p class="muted small" style="margin:.4rem 0 0">✅ ما في حاجة معلّقة — كل شيء تمام.</p>`}</section>`;
 }
 async function pageOverview({ query }) {
+  if (st.me.section) { router.go(homeOf()); return; } // section staff start in their section
   const ops = can('orders.view') || can('finance.view') || isGM();
   const c = shell('overview', 'لوحة المؤشرات', ops ? html`<select class="input" style="width:auto;min-height:38px" id="ovcity"><option value="">كل المدن</option>${visibleCities().map((x) => html`<option value="${x.id}" ${query.cityId === String(x.id) ? 'selected' : ''}>${x.name_ar}</option>`)}</select>` : '');
   $('#ovcity')?.addEventListener('change', (e) => { location.hash = `#/overview?${qs({ cityId: e.target.value })}`; });
@@ -187,14 +195,14 @@ async function pageOverview({ query }) {
   mount(c, html`
     ${actionQueue()}
     <div class="kpi-grid" style="margin-top:1rem">
-      ${kpi({ icon: '🧾', label: 'طلبات اليوم', value: nfmt.format(d.today.orders), d: delta(d.change.ordersVsYesterday, { label: 'عن أمس' }), sub: `أمس ${nfmt.format(d.yesterday.orders)} · نفس اليوم الأسبوع الماضي ${nfmt.format(d.lastWeekSameDay.orders)}`, href: '#/orders?scope=all' })}
+      ${kpi({ icon: '🧾', label: 'طلبات اليوم', value: nfmt.format(d.today.orders), d: delta(d.change.ordersVsYesterday, { label: 'عن أمس' }), trend: trendOf(d.change.ordersVsYesterday), sub: `أمس ${nfmt.format(d.yesterday.orders)} · نفس اليوم الأسبوع الماضي ${nfmt.format(d.lastWeekSameDay.orders)}`, href: '#/orders?scope=all' })}
       ${kpi({ icon: '✅', label: 'المسلّمة اليوم', value: nfmt.format(d.today.delivered || 0), sub: `نسبة الإكمال ${d.today.completionPct ?? '—'}% · فشل ${nfmt.format(d.today.failed || 0)}` })}
-      ${M ? kpi({ icon: '💵', label: 'المبيعات المسلّمة اليوم', value: moneyText(d.today.gmv), d: delta(d.change.gmvVsYesterday, { label: 'عن أمس' }), sub: `أمس ${moneyText(d.yesterday.gmv)}`, tone: 'accent' }) : ''}
-      ${M ? kpi({ icon: '📈', label: 'صافي إيراد زول فود اليوم', value: moneyText(d.today.revenue), d: delta(d.change.revenueVsYesterday, { label: 'عن أمس' }), sub: 'المركز المالي ←', href: '#/fin?preset=today', tone: 'dark' }) : ''}
+      ${M ? kpi({ icon: '💵', label: 'المبيعات المسلّمة اليوم', value: moneyText(d.today.gmv), d: delta(d.change.gmvVsYesterday, { label: 'عن أمس' }), trend: trendOf(d.change.gmvVsYesterday), sub: `أمس ${moneyText(d.yesterday.gmv)}`, tone: 'accent' }) : ''}
+      ${M ? kpi({ icon: '📈', label: 'صافي إيراد زول فود اليوم', value: moneyText(d.today.revenue), d: delta(d.change.revenueVsYesterday, { label: 'عن أمس' }), trend: trendOf(d.change.revenueVsYesterday), sub: 'المركز المالي ←', href: '#/fin?preset=today', tone: 'dark' }) : ''}
       ${kpi({ icon: '🔥', label: 'طلبات نشطة الآن', value: nfmt.format(d.activeOrders), sub: d.lateOrders ? html`<span class="red bold">${d.lateOrders} متأخر فوق 45 د</span>` : 'ما في طلب متأخر', href: '#/orders', tone: d.lateOrders ? 'alert' : '' })}
       ${kpi({ icon: '🛵', label: 'مناديب متصلون', value: nfmt.format(d.onlineCouriers), sub: `من ${nfmt.format(d.counts.couriers)} معتمد` })}
-      ${kpi({ icon: '⏱️', label: 'متوسط زمن التوصيل (7 أيام)', value: html`${d.sla.avgMinutes ?? '—'} <small>دقيقة</small>`, d: d.sla.avgMinutes && d.slaPrev.avgMinutes ? delta(pctChange(d.sla.avgMinutes, d.slaPrev.avgMinutes), { lowerIsBetter: true, label: 'عن الأسبوع السابق' }) : '' })}
-      ${kpi({ icon: '🎯', label: 'الالتزام بالوقت ≤ 45 د', value: html`${d.sla.onTimePct ?? '—'}<small>%</small>`, sub: `${nfmt.format(d.sla.delivered)} توصيلة في 7 أيام` })}
+      ${kpi({ icon: '⏱️', label: 'متوسط زمن التوصيل (7 أيام)', value: html`${d.sla.avgMinutes ?? '—'} <small>دقيقة</small>`, d: d.sla.avgMinutes && d.slaPrev.avgMinutes ? delta(pctChange(d.sla.avgMinutes, d.slaPrev.avgMinutes), { lowerIsBetter: true, label: 'عن الأسبوع السابق' }) : '', trend: d.sla.avgMinutes && d.slaPrev.avgMinutes ? trendOf(pctChange(d.sla.avgMinutes, d.slaPrev.avgMinutes), true) : '' })}
+      ${kpi({ icon: '🎯', label: 'الالتزام بالوقت ≤ 45 د', value: html`${d.sla.onTimePct ?? '—'}<small>%</small>`, trend: d.sla.onTimePct !== null && d.slaPrev.onTimePct !== null ? trendOf(d.sla.onTimePct - d.slaPrev.onTimePct) : '', sub: `${nfmt.format(d.sla.delivered)} توصيلة في 7 أيام` })}
     </div>
 
     <div class="dash-2" style="margin-top:1rem">
@@ -233,6 +241,35 @@ async function pageOverview({ query }) {
     <p class="tiny muted" style="margin-top:.8rem">الأيام بتوقيت الخرطوم. التقارير الشهرية الكاملة مع التصدير إلى Excel في <a href="#/reports">التقرير الشهري</a>.</p>`);
 }
 
+// ---------------- A staff member's AI colleague (same field, read-only) ----------------
+async function pageAssistant({ query }) {
+  const c = shell('assistant', 'زميلك الإلكتروني');
+  if (!st.me.section) return denied(c);
+  let d = await api.get(`/api/staff/assistant?${qs({ to: query.to })}`);
+  const me = d.colleagues.find((x) => x.key === d.to);
+  const draw = () => {
+    mount(c, html`<div class="asst card">
+      <div class="row between wrap" style="gap:.6rem"><div class="row" style="gap:.6rem"><span class="asst-av">${me.avatar}</span><div><b>${me.name}</b><div class="tiny muted">${me.title} · زميلك في قسم ${d.sectionTitle}</div></div></div>
+        ${d.colleagues.length > 1 ? html`<div class="seg">${d.colleagues.map((x) => html`<a href="#/assistant?to=${x.key}" class="${x.key === d.to ? 'active' : ''}">${x.avatar} ${x.name}</a>`)}</div>` : ''}</div>
+      <p class="tiny muted" style="margin:.5rem 0 0">${me.name} بيقرأ بيانات التطبيق ويشرح ويقترح خطوات — ما بينفّذ أي إجراء. القرارات بتتعمل منك أو من المدير العام.${d.ai ? '' : html` <b class="red">الذكاء الاصطناعي غير مفعّل حالياً.</b>`}</p>
+      <div class="asst-log" id="alog">${d.messages.length ? d.messages.map((m) => html`<div class="asst-msg ${m.sender === 'staff' ? 'mine' : m.sender === 'system' ? 'sys' : 'theirs'}">${m.sender !== 'staff' && m.sender !== 'system' ? html`<div class="tiny muted">${me.avatar} ${d.colleagues.find((x) => x.key === m.sender)?.name || ''}</div>` : ''}<div class="asst-body">${m.body}</div><div class="tiny muted">${timeAgo(m.created_at.replace(' ', 'T') + 'Z')}</div></div>`)
+        : html`<div class="muted small center" style="padding:1.5rem">اسأل ${me.name} عن أي حاجة في شغلك — مثلاً: ${{ ops: '«كم طلب متأخر الآن؟»', partners: '«منو التجار المنتظرين الاعتماد؟»', money: '«شنو المدفوعات المعلّقة؟»', support: '«لخّص لي آخر الشكاوى»', content: '«شنو أكواد الخصم الشغالة؟»' }[d.section] || ''}</div>`}</div>
+      <form class="asst-form" id="af"><textarea class="input" name="text" rows="2" maxlength="1500" placeholder="اكتب رسالتك لـ${me.name}…" required></textarea><button class="btn btn-primary" type="submit">إرسال</button></form></div>`);
+    const log = c.querySelector('#alog'); log.scrollTop = log.scrollHeight;
+    c.querySelector('#af').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.currentTarget; const text = f.text.value.trim(); if (!text) return;
+      busy(f.querySelector('button'), async () => {
+        d.messages.push({ sender: 'staff', body: text, created_at: new Date().toISOString().replace('T', ' ').slice(0, 19) },
+          { sender: d.to, body: '… بيكتب', created_at: new Date().toISOString().replace('T', ' ').slice(0, 19) });
+        draw();
+        try { await api.post('/api/staff/assistant', { to: d.to, text }); } finally { d = await api.get(`/api/staff/assistant?${qs({ to: d.to })}`); draw(); }
+      });
+    });
+  };
+  draw();
+}
+
 // ---------------- Monthly performance report ----------------
 async function pageReports({ query }) {
   const c = shell('reports', 'التقرير الشهري للأداء');
@@ -247,10 +284,10 @@ async function pageReports({ query }) {
   mount(c, html`<div class="filters"><select class="input" name="months">${[['6', 'آخر 6 شهور'], ['12', 'آخر 12 شهر'], ['24', 'آخر 24 شهر']].map(([k, t]) => html`<option value="${k}" ${months === k ? 'selected' : ''}>${t}</option>`)}</select>
       ${cityFilter(query.cityId)}<select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select></div>
     <div class="kpi-grid">
-      ${kpi({ icon: '🧾', label: `طلبات ${last.month ? mname(last.month) : ''}`, value: nfmt.format(last.orders || 0), d: g(last.orders_growth), sub: 'عن الشهر السابق' })}
+      ${kpi({ icon: '🧾', label: `طلبات ${last.month ? mname(last.month) : ''}`, value: nfmt.format(last.orders || 0), d: g(last.orders_growth), trend: trendOf(last.orders_growth), sub: 'عن الشهر السابق' })}
       ${kpi({ icon: '✅', label: 'نسبة الإكمال هذا الشهر', value: html`${last.completion_pct ?? '—'}<small>%</small>`, sub: `إلغاء ${last.cancel_pct ?? '—'}%` })}
-      ${M ? kpi({ icon: '💵', label: 'مبيعات هذا الشهر', value: moneyText(last.gmv || 0), d: g(last.gmv_growth), sub: 'عن الشهر السابق', tone: 'accent' }) : ''}
-      ${M ? kpi({ icon: '📈', label: 'صافي الإيراد هذا الشهر', value: moneyText(last.revenue || 0), d: g(last.revenue_growth), sub: `نسبة الاستقطاع ${last.take_rate_pct ?? '—'}%`, tone: 'dark' }) : ''}
+      ${M ? kpi({ icon: '💵', label: 'مبيعات هذا الشهر', value: moneyText(last.gmv || 0), d: g(last.gmv_growth), trend: trendOf(last.gmv_growth), sub: 'عن الشهر السابق', tone: 'accent' }) : ''}
+      ${M ? kpi({ icon: '📈', label: 'صافي الإيراد هذا الشهر', value: moneyText(last.revenue || 0), d: g(last.revenue_growth), trend: trendOf(last.revenue_growth), sub: `نسبة الاستقطاع ${last.take_rate_pct ?? '—'}%`, tone: 'dark' }) : ''}
       ${kpi({ icon: '🗂️', label: `إجمالي ${d.months.length} شهر`, value: nfmt.format(tot.orders), sub: M ? `مبيعات ${moneyText(tot.gmv)} · إيراد ${moneyText(tot.revenue)}` : `مسلّمة ${nfmt.format(tot.delivered)}` })}
     </div>
     <div id="rp-grid" style="margin-top:1rem"></div>`);
@@ -1910,7 +1947,7 @@ async function pageStaff() {
     <div class="table-wrap"><table class="table"><thead><tr><th>الاسم</th><th>الدور</th><th>المدن</th><th>الصلاحيات</th><th>الحالة</th><th></th></tr></thead><tbody>
     ${d.staff.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}${u.email ? ` · ${u.email}` : ''}</div></td><td>${u.role === 'super_admin' ? html`<span class="badge solid">المدير العام</span>` : html`<span class="badge dark">موظف</span>`}</td>
       <td class="small">${u.role === 'super_admin' || !u.cityIds.length ? 'كل المدن (29)' : u.cityIds.map(cityName).join('، ')}</td>
-      <td>${u.role === 'super_admin' ? html`<span class="badge orange">كل الصلاحيات + الإدارة في المحادثات</span>` : html`<div class="row wrap gap-xs">${u.permissions.map((p) => html`<span class="badge">${PERM_AR[p] || p}</span>`)}${(u.chatDesks || []).map((k) => { const x = (d.desks || []).find((y) => y.key === k); return x ? html`<span class="badge blue">💬 ${x.title}</span>` : ''; })}</div>`}</td>
+      <td>${u.role === 'super_admin' ? html`<span class="badge orange">كل الصلاحيات + الإدارة في المحادثات</span>` : html`<div class="row wrap gap-xs">${u.section && d.sections?.[u.section] ? html`<span class="badge dark">🗂️ قسم ${d.sections[u.section].title}</span>` : ''}${u.permissions.map((p) => html`<span class="badge">${PERM_AR[p] || p}</span>`)}${(u.chatDesks || []).map((k) => { const x = (d.desks || []).find((y) => y.key === k); return x ? html`<span class="badge blue">💬 ${x.title}</span>` : ''; })}</div>`}</td>
       <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}${u.role === 'staff' ? (u.owner_approved_at ? html` <span class="badge blue">معتمد للدخول</span>` : html` <span class="badge red">غير معتمد — لا يدخل</span>`) : ''}</td>
       <td>${u.role === 'staff' ? html`<div class="row"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${u.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="del" data-id="${u.id}" aria-label="حذف">🗑</button></div>` : ''}</td></tr>`)}</tbody></table></div>`);
   bind(c, {
@@ -1920,7 +1957,7 @@ async function pageStaff() {
   $('#adds')?.addEventListener('click', () => staffForm(d));
 }
 function staffForm(d, u = null) {
-  const v = { name: '', phone: '', email: '', permissions: [], cityIds: [], chatDesks: [], status: 'active', ...u };
+  const v = { name: '', phone: '', email: '', permissions: [], cityIds: [], chatDesks: [], section: '', status: 'active', ...u };
   const groups = [['المدن', ['cities.view', 'cities.manage']], ['التجار', ['merchants.view', 'merchants.approve']], ['المناديب', ['couriers.view', 'couriers.approve']], ['المالية', ['finance.view', 'finance.settle']], ['الطلبات', ['orders.view', 'orders.intervene']], ['المحتوى', ['content.view', 'content.manage']]];
   const m = modal({
     title: u ? `تعديل: ${u.name}` : 'إضافة موظف / مشرف', wide: true,
@@ -1931,6 +1968,9 @@ function staffForm(d, u = null) {
       <div class="field"><label>${u ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء)' : 'كلمة المرور (8 أحرف على الأقل)'}</label><input class="input" name="password" type="password" minlength="8" ${u ? '' : 'required'}></div>
       ${u ? html`<div class="field"><label>الحالة</label><select class="input" name="status"><option value="active" ${v.status === 'active' ? 'selected' : ''}>نشط</option><option value="suspended" ${v.status === 'suspended' ? 'selected' : ''}>موقوف</option></select></div>
         <div class="field"><label>اعتماد الدخول للوحة الإدارة</label><select class="input" name="ownerApproved"><option value="1" ${v.owner_approved_at ? 'selected' : ''}>معتمد مني — يُسمح بالدخول</option><option value="0" ${!v.owner_approved_at ? 'selected' : ''}>غير معتمد — ممنوع من الدخول</option></select></div>` : ''}</div>
+      <hr><div class="field"><label>🗂️ القسم المخصص للموظف</label>
+        <select class="input" name="section" id="ssec"><option value="">بدون قسم محدد — يشوف كل ما تسمح به صلاحياته</option>${Object.entries(d.sections || {}).map(([k, x]) => html`<option value="${k}" ${v.section === k ? 'selected' : ''}>${x.title} — زميله الإلكتروني: ${x.ai.map((a) => `${a.avatar} ${a.name}`).join(' و')}</option>`)}</select>
+        <p class="tiny muted">الموظف بيشوف القسم ده بس في لوحة الإدارة، وبيقدر يتكلم مع الموظف الإلكتروني في نفس المجال. اختيار القسم بيعبّي الصلاحيات المناسبة تلقائياً وتقدر تعدّلها.</p></div>
       <hr><div class="row between"><h4>مصفوفة الصلاحيات</h4><div class="chips">${Object.keys(d.templates).map((k) => html`<button type="button" class="chip" data-tpl="${k}">${{ supervisor: 'مشرف عام', finance: 'المالية', onboarding: 'الاعتمادات', operations: 'العمليات', content: 'المحتوى' }[k]}</button>`)}</div></div>
       <table class="matrix" style="margin-top:.5rem"><thead><tr><th>القسم</th><th>عرض</th><th>إدارة / تنفيذ</th></tr></thead><tbody>
         ${groups.map(([g, [view, manage]]) => html`<tr><td><b>${g}</b></td><td><label class="check" style="justify-content:center" title="${view}"><input type="checkbox" name="permissions" data-multi="1" value="${view}" ${v.permissions.includes(view) ? 'checked' : ''}> <span class="tiny muted">${PERM_AR[view]}</span></label></td>
@@ -1944,6 +1984,11 @@ function staffForm(d, u = null) {
     foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`,
   });
   const f = m.el.querySelector('#sf');
+  m.el.querySelector('#ssec')?.addEventListener('change', (e) => {
+    const x = (d.sections || {})[e.target.value]; if (!x) return;
+    f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = x.perms.includes(i.value); });
+    f.querySelectorAll('[name=chatDesks]').forEach((i) => { i.checked = (x.desks || []).includes(i.value); });
+  });
   m.el.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => { const set = d.templates[b.dataset.tpl]; f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = set.includes(i.value); }); }));
   m.el.querySelector('#allc').addEventListener('change', (e) => { const box = m.el.querySelector('#cities'); box.style.opacity = e.target.checked ? '.4' : '1'; box.style.pointerEvents = e.target.checked ? 'none' : ''; });
   // "manage" implies "view"
@@ -1951,7 +1996,7 @@ function staffForm(d, u = null) {
   m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (!f.reportValidity()) return;
     const b = formData(f);
-    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, ownerApproved: u ? b.ownerApproved === '1' : undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []), chatDesks: b.chatDesks || [] };
+    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, ownerApproved: u ? b.ownerApproved === '1' : undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []), chatDesks: b.chatDesks || [], section: b.section || '' };
     if (!body.permissions.length) throw new Error('يرجى اختيار صلاحية واحدة على الأقل');
     if (!m.el.querySelector('#allc').checked && !body.cityIds.length) throw new Error('اختر مدينة واحدة على الأقل أو "كل المدن"');
     if (u) await api.put(`/api/admin/staff/${u.id}`, body); else await api.post('/api/admin/staff', body);
@@ -2365,7 +2410,7 @@ const aiOffice = createAiOffice({ api, shell, bind, router: { go: (h) => router.
 // ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
-  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/reports', authed(pageReports)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
+  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/reports', authed(pageReports)], ['/assistant', authed(pageAssistant)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
   ['/errands', authed(pageErrands)],

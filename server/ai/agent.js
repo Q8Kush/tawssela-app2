@@ -73,8 +73,9 @@ function virtualTools(empKey, ctx) {
 
 function toolDefs(empKey, ctx) {
   const emp = employee(empKey);
-  const defs = emp.allowed.filter((t) => TOOL_SCHEMAS[t]).map((t) => ({ type: 'function', function: { name: fnName(t), description: `${TOOLS[t].ar}${TOOLS[t].level === 3 ? ' — يُنشئ طلب موافقة للمدير فقط، لا يُنفّذ القرار' : ''}`, parameters: { type: 'object', properties: TOOL_SCHEMAS[t].props, required: TOOL_SCHEMAS[t].required || [] } } }));
-  for (const vt of virtualTools(empKey, ctx)) defs.push({ type: 'function', function: vt });
+  // A staff member's assistant only reads: no writing tools, no proposals, no delegation.
+  const defs = emp.allowed.filter((t) => TOOL_SCHEMAS[t] && (!ctx.staff || !TOOLS[t].write)).map((t) => ({ type: 'function', function: { name: fnName(t), description: `${TOOLS[t].ar}${TOOLS[t].level === 3 ? ' — يُنشئ طلب موافقة للمدير فقط، لا يُنفّذ القرار' : ''}`, parameters: { type: 'object', properties: TOOL_SCHEMAS[t].props, required: TOOL_SCHEMAS[t].required || [] } } }));
+  if (!ctx.staff) for (const vt of virtualTools(empKey, ctx)) defs.push({ type: 'function', function: vt });
   return defs;
 }
 
@@ -112,12 +113,12 @@ ${staffHandbook()}
 ${expertiseFor(empKey)}
 
 ${METHOD}
-${c.readOnly ? '11. النظام حالياً في «وضع المراقبة فقط»: الأدوات اللي بتعدّل أو بتقترح موقوفة — وضّح للمدير لو احتجت تنفذ حاجة.\n' : ''}${ctx.meetingId ? `\nأنت الآن في اجتماع رقم ${ctx.meetingId} حول: «${ctx.topic}» مع: ${ctx.meetingParticipants.map((k) => EMPLOYEES[k].name).join('، ')} والمدير العام. خليك مختصر (3-6 أسطر) ومركّز على مجالك.\n` : ''}${instr ? `\nتعليمات المدير المعتمدة لك:\n${instr}\n` : ''}${kb.length ? `\nإجراءات العمل المعتمدة:\n${kb.map((k) => `• ${k.title}: ${k.body}`).join('\n').slice(0, 3000)}\n` : ''}`;
+${c.readOnly ? '11. النظام حالياً في «وضع المراقبة فقط»: الأدوات اللي بتعدّل أو بتقترح موقوفة — وضّح للمدير لو احتجت تنفذ حاجة.\n' : ''}${ctx.meetingId ? `\nأنت الآن في اجتماع رقم ${ctx.meetingId} حول: «${ctx.topic}» مع: ${ctx.meetingParticipants.map((k) => EMPLOYEES[k].name).join('، ')} والمدير العام. خليك مختصر (3-6 أسطر) ومركّز على مجالك.\n` : ''}${instr ? `\nتعليمات المدير المعتمدة لك:\n${instr}\n` : ''}${ctx.staff ? `\nمهم: أنت الآن ما بتتكلم مع المدير العام. بتتكلم مع «${ctx.staff.name}»، موظف بشري في قسم «${ctx.staff.section}» وزميلك في نفس المجال. ناديه باسمه. ساعده بالمعلومات من الأدوات (قراءة فقط) وبالشرح والخطوات المقترحة من دليل التشغيل. ما بتنفّذ ولا بتقترح أي إجراء ولا بتسند مهام في المحادثة دي — لو محتاج قرار قول ليه يرفعه للمدير العام.\n` : ''}${kb.length ? `\nإجراءات العمل المعتمدة:\n${kb.map((k) => `• ${k.title}: ${k.body}`).join('\n').slice(0, 3000)}\n` : ''}`;
 }
 
 function history(thread, empKey, limit = 18) {
   const rows = q.all('SELECT sender, kind, body FROM ai_messages WHERE thread = ? AND kind <> \'system\' ORDER BY id DESC LIMIT ?', thread, limit).reverse();
-  return rows.map((m) => (m.sender === empKey ? { role: 'assistant', content: m.body } : { role: 'user', content: m.sender === 'owner' ? `${m.kind === 'voice' ? '(رسالة صوتية — رد باختصار وبصوت واضح) ' : ''}${m.body}` : `[${EMPLOYEES[m.sender]?.name || m.sender}]: ${m.body}` }));
+  return rows.map((m) => (m.sender === empKey ? { role: 'assistant', content: m.body } : { role: 'user', content: m.sender === 'owner' || m.sender === 'staff' ? `${m.kind === 'voice' ? '(رسالة صوتية — رد باختصار وبصوت واضح) ' : ''}${m.body}` : `[${EMPLOYEES[m.sender]?.name || m.sender}]: ${m.body}` }));
 }
 
 const clip = (o, n = 5000) => { const s = JSON.stringify(o); return s.length > n ? `${s.slice(0, n)}…(مختصر)` : s; };
@@ -166,13 +167,13 @@ async function runVirtual(name, args, empKey, ctx) {
  * Run one conversational turn for an employee. Returns { text, mode: 'ai'|'rules', provider? }.
  * Posts the final answer to the thread (and intermediate consultations appear as colleague messages).
  */
-export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, parentTaskId = null, meetingId = null, meetingParticipants = null, topic = null, recipient = 'owner', persistPrompt = false, fast = false, budgetMs = null }) {
+export async function runAgent({ staff = null, employeeKey, thread, prompt = null, depth = 0, parentTaskId = null, meetingId = null, meetingParticipants = null, topic = null, recipient = 'owner', persistPrompt = false, fast = false, budgetMs = null }) {
   const emp = employee(employeeKey);
   if (!emp || emp.status !== 'active') return { text: `${EMPLOYEES[employeeKey]?.name || employeeKey} موقوف حالياً.`, mode: 'rules' };
   const taskId = createTask({ title: `محادثة: ${String(prompt || '').slice(0, 70)}`, assignee: employeeKey, requestedBy: parentTaskId ? (q.get('SELECT assignee FROM ai_tasks WHERE id = ?', parentTaskId)?.assignee || 'owner') : 'owner', parentId: null, kind: 'agent.chat', refs: { thread, text: prompt, meetingId }, source: 'chat' });
   q.run("UPDATE ai_tasks SET status = 'in_progress', started_at = datetime('now'), lease_until = ?, attempts = 1 WHERE id = ?", nowSql(5 * 60_000), taskId);
   if (persistPrompt && prompt) postMessage({ thread, sender: 'owner', recipient: employeeKey, body: prompt });
-  const ctx = { taskId, thread, depth, meetingId, meetingParticipants, topic };
+  const ctx = { taskId, thread, depth, meetingId, meetingParticipants, topic, staff };
   const messages = [{ role: 'system', content: systemPrompt(employeeKey, ctx) }, ...history(thread, employeeKey)];
   if (prompt && depth > 0) messages.push({ role: 'user', content: prompt });
   if (!messages.some((m) => m.role === 'user')) messages.push({ role: 'user', content: prompt || 'قدّم تحديثاً مختصراً عن وضع قسمك.' });
@@ -205,7 +206,9 @@ export async function runAgent({ employeeKey, thread, prompt = null, depth = 0, 
         try { args = JSON.parse(call.function?.arguments || '{}'); } catch { args = {}; }
         const name = call.function?.name || '';
         let out;
-        if (TOOL_SCHEMAS[toolName(name)]) {
+        if (staff && (!TOOL_SCHEMAS[toolName(name)] || TOOLS[toolName(name)]?.write)) {
+          out = { ok: false, reason: 'غير مسموح في محادثة الموظف — قراءة فقط' };
+        } else if (TOOL_SCHEMAS[toolName(name)]) {
           const res = executeTool(employeeKey, toolName(name), args, { taskId, idemKey: TOOLS[toolName(name)]?.write ? `${taskId}:${name}:${clip(args, 300)}` : null });
           out = res.ok ? res.data : { ok: false, refused: res.status, reason: res.ar || res.error };
         } else {

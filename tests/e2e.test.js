@@ -362,3 +362,25 @@ test('dashboard compares with yesterday and last week; monthly report hides mone
   assert.ok(rs.months.every((m) => m.gmv === null && m.revenue === null));
   assert.equal((await api('GET', '/api/admin/reports/monthly', { token: customer })).status, 403);
 });
+
+test('staff sections: one section per employee, its preset, and a read-only AI colleague of the same field', async () => {
+  const list = await ok(api('GET', '/api/admin/staff', { token: admin }));
+  assert.deepEqual(Object.keys(list.sections), ['ops', 'partners', 'money', 'support', 'content']);
+  assert.equal(list.sections.money.ai[0].key, 'maryam');
+  assert.equal((await api('POST', '/api/admin/staff', { token: admin, body: { name: 'موظف', phone: '0999444001', password: 'Staff@1234', permissions: ['finance.view'], cityIds: [], section: 'nope' } })).status, 400);
+  const { id } = await ok(api('POST', '/api/admin/staff', { token: admin, body: { name: 'هالة المالية', phone: '0999444002', password: 'Staff@1234', permissions: list.sections.money.perms, cityIds: [], section: 'money' } }));
+  assert.equal((await ok(api('GET', '/api/admin/staff', { token: admin }))).staff.find((u) => u.id === id).section, 'money');
+  const tok = await login('0999444002', 'admin', 'Staff@1234');
+  const me = await ok(api('GET', '/api/me', { token: tok }));
+  assert.equal(me.user.section, 'money');
+  const a = await ok(api('GET', '/api/staff/assistant', { token: tok }));
+  assert.equal(a.to, 'maryam');
+  assert.equal(a.sectionTitle, 'المالية');
+  assert.equal((await api('GET', '/api/staff/assistant?to=sarah', { token: tok })).data.to, 'maryam', 'only colleagues of the same field');
+  await ok(api('POST', '/api/staff/assistant', { token: tok, body: { text: 'شنو المدفوعات المعلّقة؟' } }));
+  const after = await ok(api('GET', '/api/staff/assistant', { token: tok }));
+  assert.ok(after.messages.some((m) => m.sender === 'staff'));
+  assert.equal((await api('GET', '/api/staff/assistant', { token: admin })).status, 403, 'the GM uses the AI office');
+  const sup = await login('0911000001', 'admin');
+  assert.equal((await api('GET', '/api/staff/assistant', { token: sup })).status, 403, 'no section, no assistant');
+});
