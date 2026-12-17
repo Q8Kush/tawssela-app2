@@ -65,45 +65,123 @@ export function registerAdmin(r) {
     const cityFilter = query.cityId ? (assertCity(user, query.cityId), { sql: 'city_id = ?', params: [Number(query.cityId)] }) : cs;
     const w = `WHERE ${cityFilter.sql}`;
     const p = cityFilter.params;
-    const today = q.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv,
-      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN COALESCE(platform_delivery_share,0) + commission_amount + service_fee + COALESCE(ad_fee,0) - discount END),0) AS revenue,
-      SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
-      SUM(CASE WHEN status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed
-      FROM orders ${w} AND date(created_at, '+${config.timezoneOffsetHours} hours') = date('now', '+${config.timezoneOffsetHours} hours')`, ...p); // Khartoum day, not UTC
+    const oc = cityFilter.sql.replace(/city_id/g, 'o.city_id');
+    const tz = `'+${config.timezoneOffsetHours} hours'`;
+    const kday = (col = 'created_at') => `date(${col}, ${tz})`;
+    const today = `date('now', ${tz})`;
+    const REV = "COALESCE(platform_delivery_share,0) + commission_amount + service_fee + COALESCE(ad_fee,0) - discount";
+    // One row per Khartoum day for the last 14 days (this week + the week before, for comparisons).
+    const days = Array.from({ length: 14 }, (_, i) => q.get(`SELECT date('now', ${tz}, ?) AS date, COUNT(*) AS orders,
+      SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS delivered, SUM(CASE WHEN status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed,
+      COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN ${REV} END),0) AS revenue
+      FROM orders ${w} AND ${kday()} = date('now', ${tz}, ?)`, `-${13 - i} day`, ...p, `-${13 - i} day`));
+    const sumOf = (arr) => arr.reduce((a, d) => ({ orders: a.orders + d.orders, delivered: a.delivered + (d.delivered || 0), failed: a.failed + (d.failed || 0), gmv: a.gmv + d.gmv, revenue: a.revenue + d.revenue }), { orders: 0, delivered: 0, failed: 0, gmv: 0, revenue: 0 });
+    const t0 = days[13], y0 = days[12], lw = days[6];
+    const week = days.slice(7), prevWeek = days.slice(0, 7);
+    const w7 = sumOf(week), p7 = sumOf(prevWeek);
     const active = q.get(`SELECT COUNT(*) AS n FROM orders ${w} AND status IN (${ACTIVE.map(() => '?').join(',')})`, ...p, ...ACTIVE).n;
+    const late = q.get(`SELECT COUNT(*) AS n FROM orders ${w} AND status IN (${ACTIVE.map(() => '?').join(',')}) AND (julianday('now') - julianday(created_at)) * 1440 > 45`, ...p, ...ACTIVE).n;
     const onlineCouriers = q.get(`SELECT COUNT(*) AS n FROM courier_profiles ${w} AND online = 1 AND approval_status = 'approved'`, ...p).n;
-    const sla = q.get(`SELECT COUNT(*) AS n, AVG((julianday(delivered_at) - julianday(created_at)) * 1440) AS avg_min,
+    const slaOf = (from, to) => q.get(`SELECT COUNT(*) AS n, AVG((julianday(delivered_at) - julianday(created_at)) * 1440) AS avg_min,
       SUM(CASE WHEN (julianday(delivered_at) - julianday(created_at)) * 1440 <= 45 THEN 1 ELSE 0 END) AS on_time
-      FROM orders ${w} AND status = 'DELIVERED' AND created_at >= datetime('now','-7 day')`, ...p);
-    const week = Array.from({ length: 7 }, (_, i) => {
-      const off = `-${6 - i} day`;
-      return q.get(`SELECT date('now', ?) AS date, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status='DELIVERED' THEN total END),0) AS gmv FROM orders ${w} AND date(created_at) = date('now', ?)`, off, ...p, off);
-    });
-    const byVertical = q.all(`SELECT s.vertical, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.total END),0) AS gmv
-      FROM orders o JOIN stores s ON s.id = o.store_id WHERE ${cityFilter.sql.replace('city_id', 'o.city_id')} AND o.created_at >= datetime('now','-30 day') GROUP BY s.vertical`, ...p);
-    const created7 = q.get(`SELECT COUNT(*) AS n, SUM(CASE WHEN status='DELIVERED' THEN 1 ELSE 0 END) AS d FROM orders ${w} AND created_at >= datetime('now','-7 day')`, ...p);
-    const topStores = q.all(`SELECT s.id, s.name, s.logo, COUNT(o.id) AS orders, COALESCE(SUM(o.total),0) AS gmv FROM orders o JOIN stores s ON s.id = o.store_id
-      WHERE o.status = 'DELIVERED' AND ${cityFilter.sql.replace('city_id', 'o.city_id')} AND o.created_at >= datetime('now','-30 day') GROUP BY s.id ORDER BY gmv DESC LIMIT 5`, ...p);
-    // Money figures (sales, platform revenue, store sales) only for the owner and staff with finance access.
-    if (!hasPerm(user, 'finance.view')) {
-      today.gmv = null; today.revenue = null;
-      for (const d of week) d.gmv = null;
-      for (const v0 of byVertical) v0.gmv = null;
-      for (const s0 of topStores) s0.gmv = null;
-    }
-    return {
-      money: hasPerm(user, 'finance.view'),
-      today, activeOrders: active, onlineCouriers,
-      sla: { delivered7d: sla.n, avgMinutes: sla.avg_min ? Math.round(sla.avg_min) : null, onTimePct: sla.n ? Math.round((sla.on_time / sla.n) * 100) : null },
-      completionPct: created7.n ? Math.round((created7.d / created7.n) * 100) : null,
-      week, byVertical, topStores,
+      FROM orders ${w} AND status = 'DELIVERED' AND created_at >= datetime('now', ?) AND created_at < datetime('now', ?)`, ...p, from, to);
+    const s7 = slaOf('-7 day', '+1 day'), sp = slaOf('-14 day', '-7 day');
+    const sla = (x) => ({ delivered: x.n, avgMinutes: x.avg_min ? Math.round(x.avg_min) : null, onTimePct: x.n ? Math.round((x.on_time / x.n) * 100) : null });
+    const pct = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : (a ? 100 : 0));
+    const completion = (x) => (x.orders ? Math.round((x.delivered / x.orders) * 100) : null);
+    const byVertical = q.all(`SELECT s.vertical, COUNT(*) AS orders, SUM(CASE WHEN o.status='DELIVERED' THEN 1 ELSE 0 END) AS delivered, COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.total END),0) AS gmv
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE ${oc} AND o.created_at >= datetime('now','-30 day') GROUP BY s.vertical`, ...p);
+    const byCity = q.all(`SELECT c.name_ar AS city, COUNT(*) AS orders, SUM(CASE WHEN o.status='DELIVERED' THEN 1 ELSE 0 END) AS delivered, COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.total END),0) AS gmv
+      FROM orders o JOIN cities c ON c.id = o.city_id WHERE ${oc} AND o.created_at >= datetime('now','-30 day') GROUP BY o.city_id ORDER BY orders DESC LIMIT 8`, ...p);
+    const topStores = q.all(`SELECT s.id, s.name, s.logo, COUNT(o.id) AS orders, COALESCE(SUM(o.total),0) AS gmv,
+      CASE WHEN s.rating_count > 0 THEN ROUND(1.0 * s.rating_sum / s.rating_count, 1) END AS rating
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.status = 'DELIVERED' AND ${oc} AND o.created_at >= datetime('now','-30 day') GROUP BY s.id ORDER BY gmv DESC LIMIT 5`, ...p);
+    const topCouriers = q.all(`SELECT u.id, u.name, COUNT(o.id) AS trips,
+      CASE WHEN cp.rating_count > 0 THEN ROUND(1.0 * cp.rating_sum / cp.rating_count, 1) END AS rating,
+      ROUND(AVG((julianday(o.delivered_at) - julianday(o.created_at)) * 1440)) AS avg_min
+      FROM orders o JOIN users u ON u.id = o.courier_id JOIN courier_profiles cp ON cp.user_id = u.id
+      WHERE o.status = 'DELIVERED' AND ${oc} AND o.created_at >= datetime('now','-30 day') GROUP BY u.id ORDER BY trips DESC LIMIT 5`, ...p);
+    const newCustomers = (from, to) => q.get(`SELECT COUNT(*) AS n FROM users WHERE role='customer' AND deleted_at IS NULL AND created_at >= datetime('now', ?) AND created_at < datetime('now', ?)`, from, to).n;
+    const money = hasPerm(user, 'finance.view');
+    const out = {
+      money,
+      today: { ...t0, completionPct: completion(t0) },
+      yesterday: y0, lastWeekSameDay: lw,
+      change: {
+        ordersVsYesterday: pct(t0.orders, y0.orders), ordersVsLastWeek: pct(t0.orders, lw.orders),
+        gmvVsYesterday: pct(t0.gmv, y0.gmv), revenueVsYesterday: pct(t0.revenue, y0.revenue),
+        orders7: pct(w7.orders, p7.orders), gmv7: pct(w7.gmv, p7.gmv), revenue7: pct(w7.revenue, p7.revenue),
+      },
+      last7: { ...w7, completionPct: completion(w7), avgBasket: w7.delivered ? Math.round(w7.gmv / w7.delivered) : null },
+      prev7: { ...p7, completionPct: completion(p7) },
+      activeOrders: active, lateOrders: late, onlineCouriers,
+      sla: sla(s7), slaPrev: sla(sp),
+      week, prevWeek, byVertical, byCity, topStores, topCouriers,
+      customers: { new7: newCustomers('-7 day', '+1 day'), newPrev7: newCustomers('-14 day', '-7 day') },
       counts: {
         stores: q.get(`SELECT COUNT(*) AS n FROM stores ${w} AND approval_status='approved'`, ...p).n,
         couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles ${w} AND approval_status='approved'`, ...p).n,
-        customers: q.get("SELECT COUNT(*) AS n FROM users WHERE role='customer'").n,
+        customers: q.get("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND deleted_at IS NULL").n,
         activeCities: q.get('SELECT COUNT(*) AS n FROM cities WHERE active = 1').n,
       },
     };
+    // Money figures (sales, platform revenue, store sales) only for the owner and staff with finance access.
+    if (!money) {
+      const strip = (o) => { if (o) { o.gmv = null; o.revenue = null; delete o.avgBasket; } };
+      [out.today, out.yesterday, out.lastWeekSameDay, out.last7, out.prev7, ...out.week, ...out.prevWeek].forEach(strip);
+      for (const x of [...out.byVertical, ...out.byCity, ...out.topStores]) x.gmv = null;
+      for (const k of ['gmvVsYesterday', 'revenueVsYesterday', 'gmv7', 'revenue7']) out.change[k] = null;
+    }
+    return out;
+  });
+
+  // ---------- Monthly performance report (one row per month, with growth vs the month before) ----------
+  r.get('/api/admin/reports/monthly', staff, ({ user, query }) => {
+    if (!hasPerm(user, 'orders.view') && !hasPerm(user, 'finance.view')) throw forbidden('التقرير يحتاج صلاحية الطلبات أو المالية');
+    const months = Math.min(Math.max(Number(query.months) || 12, 1), 36);
+    const cs = citySql(user, 'o.city_id');
+    const cityFilter = query.cityId ? (assertCity(user, query.cityId), { sql: 'o.city_id = ?', params: [Number(query.cityId)] }) : cs;
+    const vert = ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : null;
+    const tz = `'+${config.timezoneOffsetHours} hours'`;
+    const REV = "COALESCE(o.platform_delivery_share,0) + o.commission_amount + o.service_fee + COALESCE(o.ad_fee,0) - o.discount";
+    const where = `${cityFilter.sql}${vert ? ' AND s.vertical = ?' : ''} AND o.created_at >= datetime('now', ${tz}, 'start of month', ?, ${tz.replace('+', '-')})`;
+    const params = [...cityFilter.params, ...(vert ? [vert] : []), `-${months - 1} month`];
+    const rows = q.all(`SELECT strftime('%Y-%m', o.created_at, ${tz}) AS month, COUNT(*) AS orders,
+      SUM(CASE WHEN o.status='DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+      SUM(CASE WHEN o.status IN ('CANCELLED','REJECTED') THEN 1 ELSE 0 END) AS failed,
+      COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.total END),0) AS gmv,
+      COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN ${REV} END),0) AS revenue,
+      COALESCE(SUM(CASE WHEN o.status='DELIVERED' THEN o.delivery_fee END),0) AS delivery_fees,
+      COUNT(DISTINCT o.customer_id) AS customers, COUNT(DISTINCT o.store_id) AS stores, COUNT(DISTINCT o.courier_id) AS couriers,
+      ROUND(AVG(CASE WHEN o.status='DELIVERED' THEN (julianday(o.delivered_at) - julianday(o.created_at)) * 1440 END)) AS avg_min
+      FROM orders o JOIN stores s ON s.id = o.store_id WHERE ${where} GROUP BY month ORDER BY month`, ...params);
+    const newCust = Object.fromEntries(q.all(`SELECT strftime('%Y-%m', created_at, ${tz}) AS month, COUNT(*) AS n FROM users WHERE role='customer' GROUP BY month`).map((x) => [x.month, x.n]));
+    // Every month in the range appears, even with no orders.
+    const list = [];
+    const now = new Date(Date.now() + config.timezoneOffsetHours * 3600e3);
+    for (let i = months - 1; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const m = d.toISOString().slice(0, 7);
+      list.push(rows.find((x) => x.month === m) || { month: m, orders: 0, delivered: 0, failed: 0, gmv: 0, revenue: 0, delivery_fees: 0, customers: 0, stores: 0, couriers: 0, avg_min: null });
+    }
+    const growth = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
+    const money = hasPerm(user, 'finance.view');
+    const out = list.map((x, i) => {
+      const prev = list[i - 1];
+      const r0 = {
+        ...x, new_customers: newCust[x.month] || 0,
+        completion_pct: x.orders ? Math.round((x.delivered / x.orders) * 1000) / 10 : null,
+        cancel_pct: x.orders ? Math.round((x.failed / x.orders) * 1000) / 10 : null,
+        avg_basket: x.delivered ? Math.round(x.gmv / x.delivered) : null,
+        take_rate_pct: x.gmv ? Math.round((x.revenue / x.gmv) * 1000) / 10 : null,
+        orders_growth: prev ? growth(x.orders, prev.orders) : null,
+        gmv_growth: prev ? growth(x.gmv, prev.gmv) : null,
+        revenue_growth: prev ? growth(x.revenue, prev.revenue) : null,
+      };
+      if (!money) for (const k of ['gmv', 'revenue', 'delivery_fees', 'avg_basket', 'take_rate_pct', 'gmv_growth', 'revenue_growth']) r0[k] = null;
+      return r0;
+    });
+    return { months: out, money };
   });
 
   r.get('/api/admin/badges', staff, ({ user }) => {

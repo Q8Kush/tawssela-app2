@@ -27,28 +27,39 @@ const PERM_AR = {
 const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_transfer: 'تحويل بنكي / بنكك', wallet_offset: 'مقاصة من المحفظة' };
 
 // ---------------- Shell ----------------
-const NAV = [
-  ['الرئيسية', [['overview', '🏠', 'نظرة عامة', null], ['stats', '📊', 'الإحصاء', 'staff.manage'], ['ai', '🤖', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
-  ['العمليات', [['orders', '🧾', 'الطلبات المباشرة', 'orders.view', 'liveOrders'], ['cities', '🏙️', 'المدن والمناطق (29)', 'cities.view']]],
-  ['الشركاء', [['merchants', '🏪', 'اعتماد التجار', 'merchants.view', 'merchants'], ['reg-fees', '💳', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees'], ['couriers', '🛵', 'اعتماد المناديب', 'couriers.view', 'couriersNav'], ['phones', '📞', 'أرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['complaints', '🎧', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['chats', '💬', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats']]],
-  ['المالية', [['errands', '📦', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['payouts', '💸', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['store-accounts', '🏦', 'حسابات المنشآت', 'finance.view'], ['fin', '📊', 'المركز المالي', 'finance.view'], ['statements', '📒', 'كشوف التسوية', 'finance.view', 'statements'],
-    ['adjustments', '🧮', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', '⛔', 'الدرع المالي', 'finance.view', 'fraud'], ['review', '🔍', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review']]],
-  ['المحتوى', [['banners', '🖼️', 'الواجهة والبانرات', 'content.view'], ['products', '📦', 'المنتجات والقوائم', 'content.view'], ['promos', '🏷️', 'أكواد الخصم', 'content.view'], ['ads', '📣', 'الإعلانات والتميز', 'content.view', 'ads'], ['settings', '⚙️', 'إعدادات المنصة', 'content.view']]],
-  ['الإدارة', [['staff', '🛡️', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', '📜', 'سجل النشاط', 'staff.manage'], ['backups', '💾', 'النسخ الاحتياطي', 'staff.manage'], ['security', '🔐', 'الأمان والجلسات', 'staff.manage'], ['account', '👤', 'حسابي والإشعارات', null]]],
+// Seven sections; each one is a page with tabs. Everyone sees only the sections and tabs their permissions allow.
+const HUBS = [
+  ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
+  ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view']]],
+  ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['reg-fees', 'رسوم التسجيل والأكواد', 'merchants.view', 'regFees']]],
+  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud']]],
+  ['support', '🎧', 'خدمة العملاء', [['chats', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats'], ['complaints', 'الشكاوى والنزاعات', 'orders.view', 'complaints']]],
+  ['content', '📣', 'المحتوى والتسويق', [['banners', 'الواجهة والبانرات', 'content.view'], ['products', 'المنتجات والقوائم', 'content.view'], ['promos', 'أكواد الخصم', 'content.view'], ['ads', 'الإعلانات والتميّز', 'content.view', 'ads']]],
+  ['admin', '⚙️', 'الإدارة', [['settings', 'إعدادات المنصة', 'content.view'], ['staff', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', 'سجل النشاط', 'staff.manage'], ['backups', 'النسخ الاحتياطي', 'staff.manage'], ['security', 'الأمان والجلسات', 'staff.manage'], ['account', 'حسابي والإشعارات', null]]],
 ];
+// Pages reached from inside a section (no tab of their own) light up their section.
+const HUB_EXTRA = { 'finance': 'money', 'finance-summary': 'money', 'settlements': 'money', 'ledger': 'money', 'payables': 'money', 'customers': 'partners' };
+const allowed = (perm) => !perm || (Array.isArray(perm) ? perm.some(can) : can(perm));
+const hubTabs = (hub) => hub[3].filter(([, , perm]) => allowed(perm));
+const hubOf = (key) => HUBS.find((h) => h[3].some(([k]) => k === key)) || HUBS.find((h) => h[0] === HUB_EXTRA[key]) || null;
+const hubBadge = (hub) => hubTabs(hub).reduce((n, [, , , b]) => n + (b ? Number(st.badges[b] || 0) : 0), 0);
 function shell(active, title, actions = '') {
+  const hub = hubOf(active);
+  const tabs = hub ? hubTabs(hub) : [];
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
     <aside class="sidebar">${brand(true)}
-      ${NAV.map(([g, items]) => {
-        const vis = items.filter(([, , , perm]) => !perm || (Array.isArray(perm) ? perm.some(can) : can(perm)));
-        return vis.length ? html`<div class="grp">${g}</div>${vis.map(([k, i, t, , badge]) => html`<a class="nav ${active === k ? 'active' : ''}" href="#/${k}" title="${t}"><span class="i">${i}</span><span class="lbl">${t}</span>${badge && st.badges[badge] ? html`<span class="cnt num" data-badge="${badge}">${st.badges[badge]}</span>` : ''}</a>`)}` : '';
-      })}
+      <div class="grp">الأقسام</div>
+      ${HUBS.map((h) => { const t = hubTabs(h); if (!t.length) return ''; const n = hubBadge(h);
+        return html`<a class="nav ${hub?.[0] === h[0] ? 'active' : ''}" href="#/${t[0][0]}" title="${h[2]}" data-hub="${h[0]}"><span class="i">${h[1]}</span><span class="lbl">${h[2]}</span>${n ? html`<span class="cnt num">${n}</span>` : ''}</a>`; })}
       <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
         <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="pw">🔑 تغيير كلمة المرور</button>
         <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
     <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
-      <h1 class="grow">${title}</h1>${actions}${raw(prefButtons())}</div><div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
+      <div class="grow tb-title">${hub ? html`<span class="crumb">${hub[1]} ${hub[2]}</span>` : ''}<h1>${title}</h1></div>${actions}${raw(prefButtons())}</div>
+      ${tabs.length > 1 ? html`<nav class="hubtabs" aria-label="${hub[2]}">${tabs.map(([k, t, , b]) => html`<a href="#/${k}" class="${active === k ? 'active' : ''}">${t}${b && st.badges[b] ? html`<span class="n num" data-badge="${b}">${st.badges[b]}</span>` : ''}</a>`)}</nav>` : ''}
+      <div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
+  root.querySelector('.hubtabs a.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   bindActions(root, {
     logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; location.hash = '#/login'; },
     pw: () => (st.me.role === 'super_admin' ? router.go('#/security') : changePasswordDialog(api)),
@@ -66,6 +77,14 @@ async function refreshBadges() {
     for (const [k, v] of Object.entries(st.badges)) {
       const el = document.querySelector(`[data-badge="${k}"]`);
       if (el) { el.textContent = v; el.classList.toggle('hidden', !v); }
+    }
+    for (const h of HUBS) {
+      const a = document.querySelector(`.sidebar [data-hub="${h[0]}"]`);
+      if (!a) continue;
+      const n = hubBadge(h);
+      let cnt = a.querySelector('.cnt');
+      if (n && !cnt) { cnt = document.createElement('span'); cnt.className = 'cnt num'; a.append(cnt); }
+      if (cnt) { cnt.textContent = n; cnt.classList.toggle('hidden', !n); }
     }
   } catch { /* ignore */ }
 }
@@ -101,41 +120,165 @@ async function resetPassword(userId, name) {
 }
 
 // ---------------- Overview ----------------
+// ---------------- Dashboard ----------------
+const nfmt = new Intl.NumberFormat('en-US');
+const APPROVAL_TXT = { pending: 'قيد المراجعة', approved: 'معتمد', rejected: 'مرفوض', suspended: 'موقوف' };
+// ▲ 12.5% green when better, ▼ red when worse (lowerIsBetter flips the colours, e.g. delivery minutes).
+const delta = (v, { lowerIsBetter = false, label = '' } = {}) => {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '';
+  const good = lowerIsBetter ? v < 0 : v > 0;
+  const cls = v === 0 ? 'flat' : good ? 'up' : 'down';
+  return html`<span class="kpi-delta ${cls}" title="${label}">${v > 0 ? '▲' : v < 0 ? '▼' : '•'} <span class="num">${Math.abs(v)}%</span>${label ? html` <span class="dl">${label}</span>` : ''}</span>`;
+};
+const pctChange = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : (a ? 100 : 0));
+const kpi = ({ icon, label, value, sub = '', d = '', href = '', tone = '' }) => {
+  const inner = html`<div class="kpi-top"><span class="kpi-ico">${icon}</span><span class="kpi-label">${label}</span></div><div class="kpi-val">${value}</div><div class="kpi-foot">${d}${sub ? html`<span class="kpi-sub">${sub}</span>` : ''}</div>`;
+  return href ? html`<a class="kpi ${tone}" href="${href}">${inner}</a>` : html`<div class="kpi ${tone}">${inner}</div>`;
+};
+function actionQueue() {
+  const b = st.badges || {};
+  const items = [
+    [b.chats, ['orders.view', 'chats.desk'], '#/chats', '🙋🏾', 'محادثة دعم تنتظر ردك', 'danger'],
+    [b.liveOrders, 'orders.view', '#/orders', '🔴', 'طلب نشط الآن', ''],
+    [b.review, 'orders.view', '#/review', '🔍', 'طلب ملغي أو متعثّر للمراجعة', 'warn'],
+    [b.complaints, 'orders.view', '#/complaints', '🎧', 'شكوى أو نزاع مفتوح', 'warn'],
+    [b.merchants, 'merchants.view', '#/merchants?status=pending', '🏪', 'تاجر بانتظار الاعتماد', 'warn'],
+    [b.couriers, 'couriers.view', '#/couriers?status=pending', '🛵', 'مندوب بانتظار الاعتماد', 'warn'],
+    [b.courierDevices, 'couriers.view', '#/couriers?status=devices', '📱', 'مندوب يطلب جهازاً جديداً', 'warn'],
+    [b.regFees, 'merchants.view', '#/reg-fees', '💳', 'إيصال رسوم تسجيل للتأكيد', 'warn'],
+    [b.errands, 'finance.view', '#/errands', '📦', 'تحويل مشوار بانتظار التأكيد', 'warn'],
+    [b.payoutsNav, 'finance.view', '#/payouts', '💸', 'تأمين أو استرجاع للمتابعة', 'warn'],
+    [b.statements, 'finance.view', '#/statements', '📒', 'دفعة أو اعتراض على كشف', 'warn'],
+    [b.codLocked, 'finance.view', '#/finance?filter=locked', '🔒', 'مندوب تجاوز حد النقد', 'danger'],
+    [b.adjustments, 'staff.manage', '#/adjustments', '🧮', 'طلب تعديل مالي بانتظارك', 'warn'],
+    [b.ads, 'content.view', '#/ads', '📣', 'طلب ترويج للتأكيد', 'warn'],
+    [b.aiApprovals, 'staff.manage', '#/ai', '🤖', 'موافقة من المكتب الإلكتروني', 'warn'],
+  ].filter(([n, perm]) => n && allowed(perm));
+  return html`<section class="card aq"><div class="row between"><h3>⚡ محتاج تصرّف</h3><span class="small muted">${items.length ? html`<b class="num">${items.reduce((a, [n]) => a + n, 0)}</b> بند` : ''}</span></div>
+    ${items.length ? html`<div class="aq-list">${items.map(([n, , href, i, t, tone]) => html`<a class="aq-item ${tone}" href="${href}"><span class="aq-i">${i}</span><b class="num">${n}</b><span class="grow">${t}</span><span class="aq-go">←</span></a>`)}</div>`
+      : html`<p class="muted small" style="margin:.4rem 0 0">✅ ما في حاجة معلّقة — كل شيء تمام.</p>`}</section>`;
+}
 async function pageOverview({ query }) {
-  const c = shell('overview', 'نظرة عامة على المنصة', html`<select class="input" style="width:auto;min-height:38px" id="ovcity"><option value="">كل المدن</option>${visibleCities().map((x) => html`<option value="${x.id}" ${query.cityId === String(x.id) ? 'selected' : ''}>${x.name_ar}</option>`)}</select>`);
-  $('#ovcity').addEventListener('change', (e) => { location.hash = `#/overview?${qs({ cityId: e.target.value })}`; });
+  const ops = can('orders.view') || can('finance.view') || isGM();
+  const c = shell('overview', 'لوحة المؤشرات', ops ? html`<select class="input" style="width:auto;min-height:38px" id="ovcity"><option value="">كل المدن</option>${visibleCities().map((x) => html`<option value="${x.id}" ${query.cityId === String(x.id) ? 'selected' : ''}>${x.name_ar}</option>`)}</select>` : '');
+  $('#ovcity')?.addEventListener('change', (e) => { location.hash = `#/overview?${qs({ cityId: e.target.value })}`; });
+  if (!ops) { // support desk and content staff: their queue only
+    mount(c, html`<p class="muted" style="margin:0 0 1rem">أهلاً ${st.me.name.split(' ')[0]} — دي الحاجات اللي تخص شغلك.</p>${actionQueue()}`);
+    return;
+  }
   const d = await api.get(`/api/admin/overview?${qs({ cityId: query.cityId })}`);
-  const M = d.money !== false; // sales and revenue only for finance access
-  const max = Math.max(1, ...d.week.map((w) => (M ? w.gmv : w.orders) || 0));
+  const M = d.money !== false;
+  const metric = query.m === 'revenue' && M ? 'revenue' : query.m === 'gmv' && M ? 'gmv' : 'orders';
+  const MET = { orders: ['الطلبات', (v) => nfmt.format(v || 0)], gmv: ['المبيعات المسلّمة', (v) => moneyText(v || 0)], revenue: ['صافي الإيراد', (v) => moneyText(v || 0)] };
+  const max = Math.max(1, ...d.week.map((x) => x[metric] || 0), ...d.prevWeek.map((x) => x[metric] || 0));
+  const totalVert = d.byVertical.reduce((a, v) => a + v.orders, 0) || 1;
   const vt = Object.fromEntries(d.byVertical.map((v) => [v.vertical, v]));
-  const vmax = Math.max(1, ...d.byVertical.map((v) => (M ? v.gmv : v.orders) || 0));
+  const dayName = (iso) => new Intl.DateTimeFormat('ar', { weekday: 'short', timeZone: 'UTC' }).format(new Date(iso + 'T00:00:00Z'));
+  const rows7 = [
+    ['الطلبات', d.last7.orders, d.prev7.orders, 'int'], ['المسلّمة', d.last7.delivered, d.prev7.delivered, 'int'],
+    ['الملغاة / المرفوضة', d.last7.failed, d.prev7.failed, 'int', true],
+    ['نسبة الإكمال', d.last7.completionPct, d.prev7.completionPct, 'pct'],
+    ['متوسط زمن التوصيل (دقيقة)', d.sla.avgMinutes, d.slaPrev.avgMinutes, 'int', true],
+    ['الالتزام بالوقت (≤ 45 د)', d.sla.onTimePct, d.slaPrev.onTimePct, 'pct'],
+    ['عملاء جدد', d.customers.new7, d.customers.newPrev7, 'int'],
+    ...(M ? [['المبيعات المسلّمة', d.last7.gmv, d.prev7.gmv, 'money'], ['صافي إيراد زول فود', d.last7.revenue, d.prev7.revenue, 'money']] : []),
+  ];
+  const fmtV = (v, t) => (v === null || v === undefined ? '—' : t === 'money' ? moneyText(v) : t === 'pct' ? `${v}%` : nfmt.format(v));
   mount(c, html`
-    <div class="grid grid-4">
-      ${M ? html`<div class="stat accent"><span class="ico">🧾</span><span class="k">قيمة الطلبات المسلّمة اليوم (تُدفع للمتاجر)</span><span class="v">${money(d.today.gmv)}</span></div>
-      <a class="stat dark" href="#/fin?preset=today"><span class="ico">📈</span><span class="k">صافي إيراد زول فود من طلبات اليوم</span><span class="v">${money(d.today.revenue)}</span><span class="tiny" style="color:#9A9DA5">المركز المالي ←</span></a>` : ''}
-      <div class="stat"><span class="ico">🔥</span><span class="k">طلبات نشطة الآن</span><span class="v num">${d.activeOrders}</span></div>
-      <div class="stat"><span class="ico">🛵</span><span class="k">مناديب متصلون</span><span class="v num">${d.onlineCouriers}</span></div>
-      <div class="stat"><span class="ico">🧾</span><span class="k">طلبات اليوم</span><span class="v num">${d.today.orders}</span><span class="small muted">تم التوصيل <span class="num">${d.today.delivered || 0}</span> · فشل <span class="num">${d.today.failed || 0}</span></span></div>
-      <div class="stat"><span class="ico">⏱️</span><span class="k">متوسط زمن التوصيل (7 أيام)</span><span class="v">${d.sla.avgMinutes ?? '—'} <span class="small muted">دقيقة</span></span></div>
-      <div class="stat"><span class="ico">🎯</span><span class="k">الالتزام بـ SLA ‏(≤ 45 د)</span><span class="v">${d.sla.onTimePct ?? '—'}<span class="small">%</span></span></div>
-      <div class="stat"><span class="ico">✅</span><span class="k">نسبة إكمال الطلبات (7 أيام)</span><span class="v">${d.completionPct ?? '—'}<span class="small">%</span></span></div>
+    ${actionQueue()}
+    <div class="kpi-grid" style="margin-top:1rem">
+      ${kpi({ icon: '🧾', label: 'طلبات اليوم', value: nfmt.format(d.today.orders), d: delta(d.change.ordersVsYesterday, { label: 'عن أمس' }), sub: `أمس ${nfmt.format(d.yesterday.orders)} · نفس اليوم الأسبوع الماضي ${nfmt.format(d.lastWeekSameDay.orders)}`, href: '#/orders?scope=all' })}
+      ${kpi({ icon: '✅', label: 'المسلّمة اليوم', value: nfmt.format(d.today.delivered || 0), sub: `نسبة الإكمال ${d.today.completionPct ?? '—'}% · فشل ${nfmt.format(d.today.failed || 0)}` })}
+      ${M ? kpi({ icon: '💵', label: 'المبيعات المسلّمة اليوم', value: moneyText(d.today.gmv), d: delta(d.change.gmvVsYesterday, { label: 'عن أمس' }), sub: `أمس ${moneyText(d.yesterday.gmv)}`, tone: 'accent' }) : ''}
+      ${M ? kpi({ icon: '📈', label: 'صافي إيراد زول فود اليوم', value: moneyText(d.today.revenue), d: delta(d.change.revenueVsYesterday, { label: 'عن أمس' }), sub: 'المركز المالي ←', href: '#/fin?preset=today', tone: 'dark' }) : ''}
+      ${kpi({ icon: '🔥', label: 'طلبات نشطة الآن', value: nfmt.format(d.activeOrders), sub: d.lateOrders ? html`<span class="red bold">${d.lateOrders} متأخر فوق 45 د</span>` : 'ما في طلب متأخر', href: '#/orders', tone: d.lateOrders ? 'alert' : '' })}
+      ${kpi({ icon: '🛵', label: 'مناديب متصلون', value: nfmt.format(d.onlineCouriers), sub: `من ${nfmt.format(d.counts.couriers)} معتمد` })}
+      ${kpi({ icon: '⏱️', label: 'متوسط زمن التوصيل (7 أيام)', value: html`${d.sla.avgMinutes ?? '—'} <small>دقيقة</small>`, d: d.sla.avgMinutes && d.slaPrev.avgMinutes ? delta(pctChange(d.sla.avgMinutes, d.slaPrev.avgMinutes), { lowerIsBetter: true, label: 'عن الأسبوع السابق' }) : '' })}
+      ${kpi({ icon: '🎯', label: 'الالتزام بالوقت ≤ 45 د', value: html`${d.sla.onTimePct ?? '—'}<small>%</small>`, sub: `${nfmt.format(d.sla.delivered)} توصيلة في 7 أيام` })}
     </div>
-    ${st.badges.merchants || st.badges.ads || st.badges.regFees || st.badges.couriers || st.badges.courierDevices || st.badges.codLocked || st.badges.chats ? html`<div class="row wrap" style="margin-top:1rem">
-      ${st.badges.chats && (can('orders.view') || can('chats.desk')) ? html`<a class="alert danger" href="#/chats">🙋🏾 <b class="num">${st.badges.chats}</b> محادثة دعم تحتاج ردك ←</a>` : ''}
-      ${st.badges.merchants && can('merchants.view') ? html`<a class="alert warn" href="#/merchants?status=pending">🏪 <b class="num">${st.badges.merchants}</b> تاجر بانتظار الاعتماد ←</a>` : ''}
-      ${st.badges.ads && can('content.view') ? html`<a class="alert warn" href="#/ads">📣 <b class="num">${st.badges.ads}</b> طلب ترويج بانتظار التأكيد ←</a>` : ''}
-      ${st.badges.regFees && can('merchants.view') ? html`<a class="alert warn" href="#/reg-fees">💳 <b class="num">${st.badges.regFees}</b> إيصال رسوم تسجيل بانتظار التأكيد ←</a>` : ''}
-      ${st.badges.couriers && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=pending">🛵 <b class="num">${st.badges.couriers}</b> مندوب بانتظار الاعتماد ←</a>` : ''}
-      ${st.badges.courierDevices && can('couriers.view') ? html`<a class="alert warn" href="#/couriers?status=devices">📱 <b class="num">${st.badges.courierDevices}</b> مندوب يطلب الدخول من جهاز جديد ←</a>` : ''}
-      ${st.badges.codLocked && can('finance.view') ? html`<a class="alert danger" href="#/finance?filter=locked">🔒 <b class="num">${st.badges.codLocked}</b> مندوب تجاوز حد النقد ←</a>` : ''}</div>` : ''}
-    <div class="grid grid-2 stack-sm" style="margin-top:1rem">
-      <div class="card"><h3>${M ? 'GMV — آخر 7 أيام' : 'الطلبات — آخر 7 أيام'}</h3><div class="bars">${d.week.map((w) => { const val = (M ? w.gmv : w.orders) || 0; return html`<div class="bar"><span class="tiny num">${val ? (M ? (val / 1000).toFixed(0) + 'k' : val) : ''}</span><i style="height:${(val / max) * 100}%"></i><span>${w.date.slice(5)}</span></div>`; })}</div>
-        <p class="small muted">عدد الطلبات: ${d.week.map((w) => w.orders).join(' · ')}</p></div>
-      <div class="card"><h3 style="margin-bottom:.8rem">حسب القطاع (30 يوم)</h3>
-        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => html`<div style="margin-bottom:.8rem"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${vt[k]?.orders || 0}</span> طلب${M ? html` · ${money(vt[k]?.gmv || 0)}` : ''}</span></div><div class="progress" style="margin-top:.3rem"><i style="width:${(((M ? vt[k]?.gmv : vt[k]?.orders) || 0) / vmax) * 100}%;${k === 'pharmacy' ? 'background:var(--black)' : ''}"></i></div></div>`)}
-        <hr><div class="grid grid-2"><div><div class="tiny muted">متاجر معتمدة</div><b class="num">${d.counts.stores}</b></div><div><div class="tiny muted">مناديب معتمدون</div><b class="num">${d.counts.couriers}</b></div><div><div class="tiny muted">العملاء</div><b class="num">${d.counts.customers}</b></div><div><div class="tiny muted">مدن مفعلة</div><b class="num">${d.counts.activeCities}</b> / 29</div></div></div>
+
+    <div class="dash-2" style="margin-top:1rem">
+      <section class="card">
+        <div class="row between wrap" style="gap:.5rem"><h3>📊 ${MET[metric][0]} — هذا الأسبوع مقابل الأسبوع السابق</h3>
+          ${M ? html`<div class="seg">${Object.entries(MET).map(([k, [t]]) => html`<a href="#/overview?${qs({ cityId: query.cityId, m: k })}" class="${metric === k ? 'active' : ''}">${t}</a>`)}</div>` : ''}</div>
+        <div class="row small" style="gap:1rem;margin:.4rem 0 .2rem"><span><i class="lg cur"></i> هذا الأسبوع: <b>${MET[metric][1](d.last7[metric])}</b></span><span><i class="lg prev"></i> السابق: ${MET[metric][1](d.prev7[metric])}</span>${delta(metric === 'orders' ? d.change.orders7 : metric === 'gmv' ? d.change.gmv7 : d.change.revenue7)}</div>
+        <div class="cbars">${d.week.map((x, i) => html`<div class="cb" title="${x.date}: ${MET[metric][1](x[metric])} · الأسبوع السابق ${MET[metric][1](d.prevWeek[i][metric])}">
+          <span class="cb-v num">${metric === 'orders' ? (x.orders || '') : x[metric] ? `${Math.round(x[metric] / 1000)}k` : ''}</span>
+          <div class="cb-pair"><i class="prev" style="height:${((d.prevWeek[i][metric] || 0) / max) * 100}%"></i><i class="cur" style="height:${((x[metric] || 0) / max) * 100}%"></i></div>
+          <span class="cb-d">${dayName(x.date)}<br><span class="num">${x.date.slice(8)}/${x.date.slice(5, 7)}</span></span></div>`)}</div>
+      </section>
+      <section class="card">
+        <h3 style="margin-bottom:.6rem">🗓️ ملخص الأسبوع</h3>
+        <table class="mini"><thead><tr><th>المؤشر</th><th class="n">آخر 7 أيام</th><th class="n">السابق</th><th class="n">التغيير</th></tr></thead><tbody>
+          ${rows7.map(([t, a, b, ty, low]) => html`<tr><td>${t}</td><td class="n bold">${fmtV(a, ty)}</td><td class="n muted">${fmtV(b, ty)}</td><td class="n">${a === null || b === null || a === undefined || b === undefined ? '—' : ty === 'pct' ? html`<span class="kpi-delta ${a - b === 0 ? 'flat' : (a > b) !== !!low ? 'up' : 'down'}">${a - b > 0 ? '+' : ''}${Math.round((a - b) * 10) / 10} نقطة</span>` : delta(pctChange(a, b), { lowerIsBetter: !!low })}</td></tr>`)}
+          ${M && d.last7.avgBasket ? html`<tr><td>متوسط قيمة الطلب</td><td class="n bold">${moneyText(d.last7.avgBasket)}</td><td class="n muted">—</td><td></td></tr>` : ''}</tbody></table>
+      </section>
     </div>
-    <div class="card" style="margin-top:1rem"><h3 style="margin-bottom:.6rem">أفضل المتاجر (30 يوم)</h3>${d.topStores.length ? d.topStores.map((s, i) => html`<div class="sum-row"><span>${i + 1}. ${s.logo} ${s.name}</span><span><span class="num">${s.orders}</span> طلب${M ? html` · <b>${money(s.gmv)}</b>` : ''}</span></div>`) : html`<p class="muted small">لا توجد بيانات</p>`}</div>`);
+
+    <div class="dash-3" style="margin-top:1rem">
+      <section class="card"><h3 style="margin-bottom:.7rem">🍽️ حسب القطاع (30 يوم)</h3>
+        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => { const v = vt[k] || { orders: 0, delivered: 0, gmv: 0 }; const share = Math.round((v.orders / totalVert) * 100);
+          return html`<div class="share"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${nfmt.format(v.orders)}</span> طلب · <b class="num">${share}%</b>${M ? html` · ${money(v.gmv)}` : ''}</span></div><div class="progress"><i style="width:${share}%"></i></div></div>`; })}
+        <div class="mini-stats"><div><span>متاجر معتمدة</span><b class="num">${nfmt.format(d.counts.stores)}</b></div><div><span>مناديب معتمدون</span><b class="num">${nfmt.format(d.counts.couriers)}</b></div><div><span>العملاء</span><b class="num">${nfmt.format(d.counts.customers)}</b></div><div><span>مدن مفعّلة</span><b class="num">${d.counts.activeCities}<small> / 29</small></b></div></div>
+      </section>
+      <section class="card"><h3 style="margin-bottom:.6rem">🏆 أفضل المتاجر (30 يوم)</h3>
+        ${d.topStores.length ? html`<table class="mini"><thead><tr><th>#</th><th>المتجر</th><th class="n">طلبات</th>${M ? html`<th class="n">المبيعات</th>` : ''}<th class="n">⭐</th></tr></thead><tbody>${d.topStores.map((s, i) => html`<tr><td class="num muted">${i + 1}</td><td><span class="row" style="gap:.4rem">${logo(s.logo, 'logo xs')}<b>${s.name}</b></span></td><td class="n num">${s.orders}</td>${M ? html`<td class="n">${money(s.gmv)}</td>` : ''}<td class="n num">${s.rating ?? '—'}</td></tr>`)}</tbody></table>` : html`<p class="muted small">لا توجد بيانات بعد</p>`}
+      </section>
+      <section class="card"><h3 style="margin-bottom:.6rem">🛵 أفضل المناديب (30 يوم)</h3>
+        ${d.topCouriers.length ? html`<table class="mini"><thead><tr><th>#</th><th>المندوب</th><th class="n">توصيلات</th><th class="n">متوسط د</th><th class="n">⭐</th></tr></thead><tbody>${d.topCouriers.map((k, i) => html`<tr><td class="num muted">${i + 1}</td><td><b>${k.name}</b></td><td class="n num">${k.trips}</td><td class="n num">${k.avg_min ?? '—'}</td><td class="n num">${k.rating ?? '—'}</td></tr>`)}</tbody></table>` : html`<p class="muted small">لا توجد بيانات بعد</p>`}
+      </section>
+    </div>
+    ${d.byCity.length > 1 ? html`<section class="card" style="margin-top:1rem"><h3 style="margin-bottom:.6rem">🏙️ المدن (30 يوم)</h3><table class="mini"><thead><tr><th>المدينة</th><th class="n">الطلبات</th><th class="n">المسلّمة</th><th class="n">نسبة الإكمال</th>${M ? html`<th class="n">المبيعات</th>` : ''}</tr></thead><tbody>
+      ${d.byCity.map((x) => html`<tr><td><b>${x.city}</b></td><td class="n num">${nfmt.format(x.orders)}</td><td class="n num">${nfmt.format(x.delivered)}</td><td class="n num">${x.orders ? Math.round((x.delivered / x.orders) * 100) : 0}%</td>${M ? html`<td class="n">${money(x.gmv)}</td>` : ''}</tr>`)}</tbody></table></section>` : ''}
+    <p class="tiny muted" style="margin-top:.8rem">الأيام بتوقيت الخرطوم. التقارير الشهرية الكاملة مع التصدير إلى Excel في <a href="#/reports">التقرير الشهري</a>.</p>`);
+}
+
+// ---------------- Monthly performance report ----------------
+async function pageReports({ query }) {
+  const c = shell('reports', 'التقرير الشهري للأداء');
+  if (!can('orders.view') && !can('finance.view')) return denied(c);
+  const months = ['6', '12', '24'].includes(query.months) ? query.months : '12';
+  const d = await api.get(`/api/admin/reports/monthly?${qs({ months, cityId: query.cityId, vertical: query.vertical })}`);
+  const M = d.money;
+  const mname = (m) => new Intl.DateTimeFormat('ar', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-01T00:00:00Z'));
+  const g = (v) => (v === null || v === undefined ? html`<span class="muted">—</span>` : html`<span class="kpi-delta ${v > 0 ? 'up' : v < 0 ? 'down' : 'flat'}">${v > 0 ? '▲' : v < 0 ? '▼' : '•'} <span class="num">${Math.abs(v)}%</span></span>`);
+  const last = d.months[d.months.length - 1] || {};
+  const tot = d.months.reduce((a, x) => ({ orders: a.orders + x.orders, delivered: a.delivered + x.delivered, gmv: a.gmv + (x.gmv || 0), revenue: a.revenue + (x.revenue || 0) }), { orders: 0, delivered: 0, gmv: 0, revenue: 0 });
+  mount(c, html`<div class="filters"><select class="input" name="months">${[['6', 'آخر 6 شهور'], ['12', 'آخر 12 شهر'], ['24', 'آخر 24 شهر']].map(([k, t]) => html`<option value="${k}" ${months === k ? 'selected' : ''}>${t}</option>`)}</select>
+      ${cityFilter(query.cityId)}<select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+    <div class="kpi-grid">
+      ${kpi({ icon: '🧾', label: `طلبات ${last.month ? mname(last.month) : ''}`, value: nfmt.format(last.orders || 0), d: g(last.orders_growth), sub: 'عن الشهر السابق' })}
+      ${kpi({ icon: '✅', label: 'نسبة الإكمال هذا الشهر', value: html`${last.completion_pct ?? '—'}<small>%</small>`, sub: `إلغاء ${last.cancel_pct ?? '—'}%` })}
+      ${M ? kpi({ icon: '💵', label: 'مبيعات هذا الشهر', value: moneyText(last.gmv || 0), d: g(last.gmv_growth), sub: 'عن الشهر السابق', tone: 'accent' }) : ''}
+      ${M ? kpi({ icon: '📈', label: 'صافي الإيراد هذا الشهر', value: moneyText(last.revenue || 0), d: g(last.revenue_growth), sub: `نسبة الاستقطاع ${last.take_rate_pct ?? '—'}%`, tone: 'dark' }) : ''}
+      ${kpi({ icon: '🗂️', label: `إجمالي ${d.months.length} شهر`, value: nfmt.format(tot.orders), sub: M ? `مبيعات ${moneyText(tot.gmv)} · إيراد ${moneyText(tot.revenue)}` : `مسلّمة ${nfmt.format(tot.delivered)}` })}
+    </div>
+    <div id="rp-grid" style="margin-top:1rem"></div>`);
+  wireFilters(c, '#/reports', {});
+  const cols = [
+    { key: 'month', label: 'الشهر', render: (x) => html`<b>${mname(x.month)}</b>`, value: (x) => x.month },
+    { key: 'orders', label: 'الطلبات', type: 'int', sum: true },
+    { key: 'orders_growth', label: 'نمو الطلبات', type: 'pct', render: (x) => g(x.orders_growth) },
+    { key: 'delivered', label: 'المسلّمة', type: 'int', sum: true },
+    { key: 'failed', label: 'ملغاة/مرفوضة', type: 'int', sum: true },
+    { key: 'completion_pct', label: 'الإكمال', type: 'pct' },
+    ...(M ? [
+      { key: 'gmv', label: 'المبيعات', type: 'money', sum: true },
+      { key: 'gmv_growth', label: 'نمو المبيعات', type: 'pct', render: (x) => g(x.gmv_growth) },
+      { key: 'revenue', label: 'صافي الإيراد', type: 'money', sum: true, cls: 'bold' },
+      { key: 'revenue_growth', label: 'نمو الإيراد', type: 'pct', render: (x) => g(x.revenue_growth) },
+      { key: 'take_rate_pct', label: 'نسبة الاستقطاع', type: 'pct', hint: 'صافي الإيراد ÷ المبيعات' },
+      { key: 'avg_basket', label: 'متوسط الطلب', type: 'money' },
+      { key: 'delivery_fees', label: 'رسوم التوصيل', type: 'money', sum: true },
+    ] : []),
+    { key: 'customers', label: 'عملاء طلبوا', type: 'int' },
+    { key: 'new_customers', label: 'عملاء جدد', type: 'int', sum: true },
+    { key: 'stores', label: 'متاجر نشطة', type: 'int' },
+    { key: 'couriers', label: 'مناديب نشطون', type: 'int' },
+    { key: 'avg_min', label: 'متوسط التوصيل (د)', type: 'int' },
+  ];
+  xtable(c.querySelector('#rp-grid'), { title: '📅 الأداء شهراً بشهر', filename: 'zolfood-monthly-report', columns: cols, rows: [...d.months].reverse(), sort: null, search: false,
+    note: 'النمو مقارنة بالشهر السابق. الأشهر بتوقيت الخرطوم. اضغط عنوان أي عمود للترتيب، و«Excel» لتنزيل الجدول كاملاً.' });
 }
 
 // ---------------- Cities ----------------
@@ -178,12 +321,25 @@ async function pageMerchants({ query }) {
     <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/merchants?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
     <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف…" value="${query.q || ''}">
       <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المتجر</th><th>القطاع</th><th>المالك</th><th>المدينة</th><th>المستندات</th><th>رسوم التسجيل</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
-      ${d.merchants.length ? d.merchants.map((s) => html`<tr class="click" data-act="open" data-id="${s.id}"><td><div class="row">${logo(s.logo)}<style>td .logo{width:38px;height:38px;border-radius:10px}</style><b>${s.name}</b></div></td><td>${VERTICAL_AR[s.vertical]}</td>
-        <td>${s.owner_name}<div class="tiny muted num">${s.owner_phone}</div></td><td>${s.city_name}</td><td><span class="badge ${s.docs_verified === s.docs_count && s.docs_count ? 'green' : 'amber'}"><span class="num">${s.docs_verified}/${s.docs_count}</span> موثّق</span></td>
-        <td>${feeBadge(s.reg_fee_status)}</td><td>${approvalBadge(s.approval_status)}</td><td class="small muted">${fmtDay(s.created_at)}</td></tr>`) : html`<tr><td colspan="8"><div class="empty">لا يوجد تجار في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+    <div id="mx"></div>`);
+  xtable(c.querySelector('#mx'), {
+    filename: 'zolfood-merchants', empty: 'لا يوجد تجار في هذا القسم', onRow: (s0) => merchantDrawer(s0.id),
+    columns: [
+      { key: 'name', label: 'المتجر', render: (s0) => html`<span class="row" style="gap:.5rem;flex-wrap:nowrap">${logo(s0.logo, 'logo xs')}<b>${s0.name}</b></span>` },
+      { key: 'vertical', label: 'القطاع', value: (s0) => VERTICAL_AR[s0.vertical] || s0.vertical },
+      { key: 'owner_name', label: 'المالك' },
+      { key: 'owner_phone', label: 'الهاتف', render: (s0) => html`<span class="num" dir="ltr">${s0.owner_phone}</span>` },
+      { key: 'city_name', label: 'المدينة' },
+      { key: 'delivered_orders', label: 'طلبات مسلّمة', type: 'int', sum: true },
+      { key: 'rating', label: 'التقييم', type: 'int', value: (s0) => (s0.rating_count ? Math.round((s0.rating_sum / s0.rating_count) * 10) / 10 : 0), render: (s0) => (s0.rating_count ? html`<span class="num">${(s0.rating_sum / s0.rating_count).toFixed(1)}</span> ⭐ <span class="tiny muted">(${s0.rating_count})</span>` : html`<span class="muted">—</span>`) },
+      { key: 'docs_verified', label: 'المستندات', render: (s0) => html`<span class="badge ${s0.docs_verified === s0.docs_count && s0.docs_count ? 'green' : 'amber'}"><span class="num">${s0.docs_verified}/${s0.docs_count}</span> موثّق</span>`, value: (s0) => `${s0.docs_verified}/${s0.docs_count}` },
+      { key: 'reg_fee_status', label: 'رسوم التسجيل', render: (s0) => feeBadge(s0.reg_fee_status), value: (s0) => FEE_AR[s0.reg_fee_status] || '' },
+      { key: 'approval_status', label: 'الحالة', render: (s0) => approvalBadge(s0.approval_status), value: (s0) => APPROVAL_TXT[s0.approval_status] || s0.approval_status },
+      { key: 'created_at', label: 'التسجيل', type: 'date' },
+    ],
+    rows: d.merchants,
+  });
   wireFilters(c, '#/merchants', { status });
-  bind(c, { open: (el) => merchantDrawer(Number(el.dataset.id)) });
   if (query.open) merchantDrawer(Number(query.open));
 }
 
@@ -374,16 +530,25 @@ async function pageCouriers({ query }) {
   mount(c, html`
     <div class="tabs">${tabs.map(([k, t]) => html`<a href="#/couriers?${qs({ ...query, status: k })}" class="${status === k ? 'active' : ''}">${t} ${k ? html`<span class="n num">${d.counts[k] || 0}</span>` : ''}</a>`)}</div>
     <div class="filters"><input class="input search" name="q" placeholder="بحث بالاسم أو الهاتف أو اللوحة…" value="${query.q || ''}">${cityFilter(query.cityId)}<select class="input" name="online"><option value="">الكل</option><option value="1" ${query.online === '1' ? 'selected' : ''}>في وردية فقط</option></select><button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>المندوب</th><th>المدينة</th><th>المركبة</th><th>الحالة</th><th>الوردية</th><th>GPS</th><th>المهمة الحالية</th><th>الرحلات</th><th>أرباح مستحقة</th></tr></thead><tbody>
-      ${status === 'devices' && d.couriers.length ? html`<tr><td colspan="9"><div class="alert info small">📱 حساب المندوب يشتغل في جهاز واحد بس. المناديب دول حاولوا يدخلوا من جهاز جديد — افتح الملف ووافق (الجهاز القديم يتقفل) أو ارفض.</div></td></tr>` : ''}
-      ${d.couriers.length ? d.couriers.map((k) => html`<tr class="click" data-act="open" data-id="${k.user_id}"><td><b>${k.name}</b>${k.devicePending ? html` <span class="badge amber">📱 جهاز جديد</span>` : ''}<div class="tiny muted num">${k.phone}</div></td><td>${k.city_name}</td><td>${VEHICLE_AR[k.vehicle_type]} <span class="tiny muted">${k.plate}</span></td>
-        <td>${approvalBadge(k.approval_status)}</td><td>${k.shift ? html`<span class="badge green">● منذ ${fmtTime(k.shift.started_at)}</span>` : html`<span class="badge">مغلقة</span>`}</td>
-        <td>${k.eligibility.gpsAgeSec === null ? html`<span class="badge">—</span>` : k.eligibility.gpsAgeSec <= d.gpsMaxAgeSec ? html`<span class="badge green">حديث</span>` : html`<span class="badge red">قديم (${Math.round(k.eligibility.gpsAgeSec / 60)} د)</span>`}</td>
-        <td>${k.current ? html`<span class="num small">${k.current.code}</span> ${statusBadge(k.current.status)}` : k.shift ? html`<span class="small ${k.eligibility.ok ? 'green' : 'muted'}">${k.eligibility.ok ? 'متاح للعروض' : k.eligibility.reasons.join('، ')}</span>` : '—'}</td>
-        <td class="num">${k.trips}</td><td>${money(k.earnings)}</td></tr>`)
-      : html`<tr><td colspan="9"><div class="empty">لا يوجد مناديب في هذا القسم</div></td></tr>`}</tbody></table></div>`);
+    ${status === 'devices' && d.couriers.length ? html`<div class="alert info small" style="margin-bottom:.6rem">📱 حساب المندوب يشتغل في جهاز واحد بس. المناديب دول حاولوا يدخلوا من جهاز جديد — افتح الملف ووافق (الجهاز القديم يتقفل) أو ارفض.</div>` : ''}
+    <div id="cx"></div>`);
+  xtable(c.querySelector('#cx'), {
+    filename: 'zolfood-couriers', empty: 'لا يوجد مناديب في هذا القسم', onRow: (k) => courierDrawer(k.user_id),
+    columns: [
+      { key: 'name', label: 'المندوب', render: (k) => html`<b>${k.name}</b>${k.devicePending ? html` <span class="badge amber">📱 جهاز جديد</span>` : ''}` },
+      { key: 'phone', label: 'الهاتف', render: (k) => html`<span class="num" dir="ltr">${k.phone}</span>` },
+      { key: 'city_name', label: 'المدينة' },
+      { key: 'vehicle_type', label: 'المركبة', value: (k) => `${VEHICLE_AR[k.vehicle_type] || ''} ${k.plate || ''}`.trim() },
+      { key: 'approval_status', label: 'الحالة', render: (k) => approvalBadge(k.approval_status), value: (k) => APPROVAL_TXT[k.approval_status] || k.approval_status },
+      { key: 'shift', label: 'الوردية', value: (k) => (k.shift ? 'مفتوحة' : 'مغلقة'), render: (k) => (k.shift ? html`<span class="badge green">● منذ ${fmtTime(k.shift.started_at)}</span>` : html`<span class="badge">مغلقة</span>`) },
+      { key: 'gps', label: 'GPS', value: (k) => (k.eligibility.gpsAgeSec === null ? '' : k.eligibility.gpsAgeSec <= d.gpsMaxAgeSec ? 'حديث' : 'قديم'), render: (k) => (k.eligibility.gpsAgeSec === null ? html`<span class="badge">—</span>` : k.eligibility.gpsAgeSec <= d.gpsMaxAgeSec ? html`<span class="badge green">حديث</span>` : html`<span class="badge red">قديم (${Math.round(k.eligibility.gpsAgeSec / 60)} د)</span>`) },
+      { key: 'current', label: 'المهمة الحالية', value: (k) => k.current?.code || '', render: (k) => (k.current ? html`<span class="num small">${k.current.code}</span> ${statusBadge(k.current.status)}` : k.shift ? html`<span class="small ${k.eligibility.ok ? 'green' : 'muted'}">${k.eligibility.ok ? 'متاح للعروض' : k.eligibility.reasons.join('، ')}</span>` : '—') },
+      { key: 'trips', label: 'الرحلات', type: 'int', sum: true },
+      { key: 'earnings', label: 'أرباح مستحقة', type: 'money', sum: true },
+    ],
+    rows: d.couriers,
+  });
   wireFilters(c, '#/couriers', { status });
-  bind(c, { open: (el) => courierDrawer(Number(el.dataset.id)) });
 }
 
 async function courierDrawer(id) {
@@ -582,7 +747,7 @@ async function pageStatements({ query }) {
     empty: `لا توجد كشوف${settle && party === 'store' ? ' — اضغط «إصدار كشوف الأسبوع الماضي»' : ''}`,
     columns: [
       { key: 'id', label: '#', type: 'int' },
-      { key: 'party_name', label: party === 'store' ? 'المتجر' : 'المندوب', render: (s) => html`<b>${s.party_logo || ''} ${s.party_name}</b>${s.segment ? html`<div class="tiny muted">${SEG_AR[s.segment] || ''}</div>` : ''}` },
+      { key: 'party_name', label: party === 'store' ? 'المتجر' : 'المندوب', render: (s) => html`<span class="row" style="gap:.4rem;flex-wrap:nowrap">${s.party_logo ? logo(s.party_logo, 'logo xs') : ''}<b>${s.party_name}</b></span>${s.segment ? html`<div class="tiny muted">${SEG_AR[s.segment] || ''}</div>` : ''}` },
       { key: 'period_start', label: 'الفترة', render: (s) => html`<span class="small">${periodText(s)}</span>`, value: (s) => `${khDay(s.period_start)} - ${khDay(s.period_end)}` },
       { key: 'orders_count', label: 'الطلبات', type: 'int', sum: true },
       { key: 'closing_balance', label: party === 'store' ? 'المستحق (+ على المتجر)' : 'الأرباح', type: 'money', sum: true },
@@ -820,14 +985,29 @@ async function pageOrders({ query }) {
     mount(c, html`<div class="tabs"><a href="#/orders?${qs({ ...query, scope: 'live' })}" class="${scope === 'live' ? 'active' : ''}">🔴 المباشرة</a><a href="#/orders?${qs({ ...query, scope: 'all' })}" class="${scope === 'all' ? 'active' : ''}">كل الطلبات</a></div>
       <div class="filters"><input class="input search" name="q" placeholder="رقم الطلب، العميل، المتجر…" value="${query.q || ''}"><select class="input" name="status"><option value="">كل الحالات</option>${Object.entries(STATUS).map(([k, [v]]) => html`<option value="${k}" ${query.status === k ? 'selected' : ''}>${v}</option>`)}</select>
         <select class="input" name="vertical"><option value="">كل القطاعات</option>${Object.entries(VERTICAL_AR).map(([k, v]) => html`<option value="${k}" ${query.vertical === k ? 'selected' : ''}>${v}</option>`)}</select>${cityFilter(query.cityId)}<button class="btn btn-dark btn-sm" data-go>بحث</button></div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>الطلب</th><th>المتجر</th><th>العميل</th><th>المندوب</th><th>المدينة</th><th>الإجمالي</th><th>الحالة</th><th>العمر</th></tr></thead><tbody>
-        ${orders.length ? orders.map((o) => html`<tr class="click" data-act="open" data-id="${o.id}"><td class="num bold">${o.code}</td><td>${o.logo} ${o.store_name}</td><td>${o.customer_name}<div class="tiny muted num">${o.customer_phone}</div></td>
-          <td>${o.courier_name || html`<span class="muted small">${['PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? '🔎 بانتظار مندوب' : '—'}</span>`}</td><td>${o.city_name}</td><td>${money(o.total)}<div class="tiny muted">${PAYMENT_AR[o.payment_method]}</div></td>
-          <td>${statusBadge(o.status)}</td><td class="small ${scope === 'live' && o.age_min > 45 ? 'red bold' : 'muted'}">${scope === 'live' ? `${o.age_min} د` : fmtDateTime(o.created_at)}</td></tr>`) : html`<tr><td colspan="8"><div class="empty">${scope === 'live' ? 'لا توجد طلبات نشطة حالياً ✨' : 'لا توجد نتائج'}</div></td></tr>`}</tbody></table></div>`);
+      <div id="ox"></div>`);
+    xtable(c.querySelector('#ox'), {
+      filename: scope === 'live' ? 'zolfood-live-orders' : 'zolfood-orders', onRow: (o) => orderDrawer(o.id),
+      empty: scope === 'live' ? 'لا توجد طلبات نشطة حالياً ✨' : 'لا توجد نتائج',
+      note: scope === 'all' ? 'يعرض آخر 300 طلب حسب التصفية — استعمل البحث والفلاتر لتضييق النتائج قبل التصدير.' : '',
+      columns: [
+        { key: 'code', label: 'الطلب', render: (o) => html`<b class="num">${o.code}</b>` },
+        { key: 'store_name', label: 'المتجر', render: (o) => html`<span class="row" style="gap:.4rem;flex-wrap:nowrap">${logo(o.logo, 'logo xs')}${o.store_name}</span>` },
+        { key: 'customer_name', label: 'العميل', render: (o) => html`${o.customer_name}<div class="tiny muted num" dir="ltr">${o.customer_phone}</div>`, csv: (o) => `${o.customer_name} ${o.customer_phone || ''}` },
+        { key: 'courier_name', label: 'المندوب', render: (o) => o.courier_name || html`<span class="muted small">${['PREPARING', 'READY_FOR_PICKUP'].includes(o.status) ? '🔎 بانتظار مندوب' : '—'}</span>` },
+        { key: 'city_name', label: 'المدينة' },
+        { key: 'total', label: 'الإجمالي', type: 'money', sum: true },
+        { key: 'payment_method', label: 'الدفع', value: (o) => PAYMENT_AR[o.payment_method] || o.payment_method },
+        { key: 'status', label: 'الحالة', render: (o) => statusBadge(o.status), value: (o) => (STATUS[o.status] || [o.status])[0] },
+        scope === 'live'
+          ? { key: 'age_min', label: 'العمر (دقيقة)', type: 'int', render: (o) => html`<span class="num ${o.age_min > 45 ? 'red bold' : 'muted'}">${o.age_min} د</span>` }
+          : { key: 'created_at', label: 'الوقت', type: 'date' },
+      ],
+      rows: orders, sort: scope === 'live' ? { key: 'age_min', dir: -1 } : null,
+    });
     wireFilters(c, '#/orders', { scope });
   };
   await load();
-  bind(c, { open: (el) => orderDrawer(Number(el.dataset.id)) });
   const off = api.on((ev) => { if (ev === 'order') debounced(); });
   const debounced = debounce(load, 600);
   routeCtl.signal.addEventListener('abort', off);
@@ -1019,9 +1199,22 @@ async function pagePhones({ query }) {
     <div class="pb-cards">${d.rows.length ? d.rows.map((x) => html`<div class="card pb-card"><div class="row between"><b>${x.name}</b>${ACCOUNT_STATE(x)}</div>
       <a class="num phone" href="tel:${x.phone}" dir="ltr">${x.deleted_at ? '—' : x.phone}</a><div class="small muted" style="margin:.25rem 0 .5rem">${details(x)} · ${fmtDay(x.created_at)}</div>${actions(x)}</div>`)
       : html`<p class="muted center" style="padding:1.5rem">لا توجد أرقام${query.q ? ' تطابق البحث' : ''}.</p>`}</div>
-    <div class="table-wrap pb-table"><table class="table"><thead><tr><th>${label}</th><th>الرقم</th><th>التفاصيل</th><th>التسجيل</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${d.rows.length ? d.rows.map((x) => html`<tr><td><b>${x.name}</b></td><td><a class="num" href="tel:${x.phone}" dir="ltr">${x.deleted_at ? '—' : x.phone}</a></td><td class="small">${details(x)}</td><td class="small muted">${fmtDay(x.created_at)}</td><td>${ACCOUNT_STATE(x)}</td><td>${actions(x)}</td></tr>`)
-      : html`<tr><td colspan="6" class="muted center" style="padding:1.5rem">لا توجد أرقام${query.q ? ' تطابق البحث' : ''}.</td></tr>`}</tbody></table></div>`);
+    <div class="pb-table" id="px"></div>`);
+  xtable(c.querySelector('#px'), {
+    filename: `zolfood-${tab}-phones`, empty: `لا توجد أرقام${query.q ? ' تطابق البحث' : ''}.`, search: true,
+    columns: [
+      { key: 'name', label, render: (x) => html`<b>${x.name}</b>` },
+      { key: 'phone', label: 'الرقم', render: (x) => html`<a class="num" href="tel:${x.phone}" dir="ltr">${x.deleted_at ? '—' : x.phone}</a>`, value: (x) => (x.deleted_at ? '' : x.phone) },
+      { key: 'city_name', label: 'المدينة' },
+      ...(tab === 'customer' ? [{ key: 'orders_count', label: 'الطلبات', type: 'int', sum: true }, { key: 'spent', label: 'إجمالي المشتريات', type: 'money', sum: true }]
+        : tab === 'courier' ? [{ key: 'vehicle_type', label: 'المركبة', value: (x) => `${VEHICLE_AR[x.vehicle_type] || ''} ${x.plate || ''}`.trim() }, { key: 'orders_count', label: 'التوصيلات', type: 'int', sum: true }, { key: 'online', label: 'الاتصال', value: (x) => (x.online ? 'متصل' : '') }]
+          : [{ key: 'vertical', label: 'القطاع', value: (x) => VERTICAL_AR[x.vertical] || '' }, { key: 'owner_name', label: 'المالك' }, { key: 'orders_count', label: 'الطلبات', type: 'int', sum: true }]),
+      { key: 'created_at', label: 'التسجيل', type: 'date' },
+      { key: 'status', label: 'الحالة', render: (x) => ACCOUNT_STATE(x), value: (x) => (x.deleted_at ? 'محذوف' : x.status) },
+      { key: 'actions', label: '', render: (x) => actions(x), value: () => '', noExport: true },
+    ],
+    rows: d.rows,
+  });
   wireFilters(c, '#/phones', { tab });
   const post = async (url, body, msg) => { try { await api.post(url, body); toast(msg, 'success'); refreshBadges(); router.run(); } catch (e) { errorToast(e); } };
   const base = { customer: '/api/admin/customers', courier: '/api/admin/couriers', store: '/api/admin/merchants' }[tab];
@@ -2172,7 +2365,7 @@ const aiOffice = createAiOffice({ api, shell, bind, router: { go: (h) => router.
 // ---------------- Boot ----------------
 const authed = (fn) => (ctx) => (st.me ? fn(ctx) : (location.hash = '#/login'));
 const router = createRouter([
-  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
+  ['/', authed(() => router.go('#/overview'))], ['/overview', authed(pageOverview)], ['/reports', authed(pageReports)], ['/cities', authed(pageCities)], ['/merchants', authed(pageMerchants)], ['/stats', authed(pageStats)], ['/reg-fees', authed(pageRegFees)], ['/couriers', authed(pageCouriers)],
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
   ['/errands', authed(pageErrands)],

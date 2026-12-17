@@ -1,0 +1,77 @@
+/* Admin sections (7 hubs with tabs) and the company dashboard. */
+.tb-title { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.tb-title .crumb { font-size: .72rem; font-weight: 700; color: var(--gray-500); }
+.hubtabs { position: sticky; top: calc(64px + var(--safe-top)); z-index: 55; display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; padding: .45rem 1.25rem; background: color-mix(in srgb, var(--canvas) 94%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gray-100); }
+.hubtabs::-webkit-scrollbar { display: none; }
+.hubtabs a { flex: none; display: inline-flex; align-items: center; gap: .35rem; padding: .45rem .9rem; border-radius: 999px; font-size: .86rem; font-weight: 700; color: var(--gray-700); white-space: nowrap; border: 1px solid transparent; }
+.hubtabs a:hover { background: var(--surface); border-color: var(--gray-100); }
+.hubtabs a.active { background: var(--black); color: #fff; }
+.hubtabs a .n { background: var(--orange); color: var(--on-orange); border-radius: 99px; font-size: .68rem; padding: 0 .4rem; min-width: 18px; text-align: center; line-height: 1.6; }
+@media (max-width: 760px) { .hubtabs { top: calc(56px + var(--safe-top)); padding: .4rem .7rem; } .hubtabs a { padding: .4rem .75rem; font-size: .82rem; } }
+
+/* KPI cards */
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; }
+@media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem 1rem; display: flex; flex-direction: column; gap: .35rem; min-width: 0; color: inherit; border: 1px solid transparent; transition: border-color .15s; }
+a.kpi:hover { border-color: var(--gold); }
+.kpi-top { display: flex; align-items: center; gap: .45rem; }
+.kpi-ico { font-size: 1.05rem; }
+.kpi-label { font-size: .78rem; font-weight: 700; color: var(--gray-500); }
+.kpi-val { font-size: 1.55rem; font-weight: 800; color: var(--heading); font-variant-numeric: tabular-nums; line-height: 1.2; word-break: break-word; }
+.kpi-val small { font-size: .8rem; font-weight: 700; color: var(--gray-500); }
+.kpi-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; font-size: .74rem; color: var(--gray-500); }
+.kpi.accent { background: var(--orange); } .kpi.accent .kpi-label, .kpi.accent .kpi-val, .kpi.accent .kpi-foot, .kpi.accent .kpi-val small { color: var(--on-orange); }
+.kpi.dark { background: var(--black); } .kpi.dark .kpi-label, .kpi.dark .kpi-foot { color: #A7AAB2; } .kpi.dark .kpi-val { color: #fff; }
+.kpi.alert { border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.kpi-delta { display: inline-flex; align-items: center; gap: .15rem; font-size: .74rem; font-weight: 800; padding: .05rem .45rem; border-radius: 99px; white-space: nowrap; }
+.kpi-delta.up { background: var(--green-50); color: var(--green); }
+.kpi-delta.down { background: var(--red-50); color: var(--red); }
+.kpi-delta.flat { background: var(--gray-50); color: var(--gray-500); }
+.kpi-delta .dl { font-weight: 600; opacity: .85; }
+.kpi.accent .kpi-delta, .kpi.dark .kpi-delta { background: rgba(255,255,255,.18); color: inherit; }
+@media (max-width: 400px) { .kpi { padding: .75rem .8rem; } .kpi-val { font-size: 1.25rem; } }
+
+/* Action queue */
+.aq h3 { font-size: 1rem; }
+.aq-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .5rem; margin-top: .7rem; }
+.aq-item { display: flex; align-items: center; gap: .55rem; padding: .6rem .75rem; border-radius: 12px; background: var(--gray-50); color: var(--ink); font-size: .86rem; border: 1px solid var(--gray-100); }
+.aq-item:hover { border-color: var(--gold); }
+.aq-item.warn { background: var(--amber-50); }
+.aq-item.danger { background: var(--red-50); }
+.aq-item b { font-size: 1rem; }
+.aq-go { color: var(--gray-400); font-weight: 800; }
+
+/* Layout */
+.dash-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1rem; }
+.dash-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 1100px) { .dash-2, .dash-3 { grid-template-columns: 1fr; } }
+.dash-2 h3, .dash-3 h3 { font-size: 1rem; }
+.seg { display: inline-flex; background: var(--gray-50); border-radius: 99px; padding: .2rem; gap: .15rem; }
+.seg a { padding: .3rem .75rem; border-radius: 99px; font-size: .78rem; font-weight: 700; color: var(--gray-700); }
+.seg a.active { background: var(--black); color: #fff; }
+
+/* This week vs last week bars */
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: middle; }
+.lg.cur, .cb-pair i.cur { background: var(--orange); }
+.lg.prev, .cb-pair i.prev { background: var(--gray-200); }
+.cbars { display: grid; grid-template-columns: repeat(7, 1fr); gap: .4rem; align-items: end; height: 210px; margin-top: .6rem; }
+.cb { display: flex; flex-direction: column; align-items: center; height: 100%; gap: .25rem; min-width: 0; }
+.cb-v { font-size: .68rem; color: var(--gray-500); min-height: 1em; }
+.cb-pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; }
+.cb-pair i { width: 40%; max-width: 22px; min-height: 2px; border-radius: 5px 5px 2px 2px; }
+.cb-d { font-size: .68rem; color: var(--gray-500); text-align: center; line-height: 1.3; }
+
+/* Compact tables inside cards */
+table.mini { width: 100%; border-collapse: collapse; font-size: .84rem; }
+table.mini th { font-size: .72rem; font-weight: 700; color: var(--gray-500); text-align: start; padding: .35rem .3rem; border-bottom: 1px solid var(--gray-100); }
+table.mini td { padding: .45rem .3rem; border-bottom: 1px solid var(--gray-50); vertical-align: middle; }
+table.mini .n { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.mini tr:last-child td { border-bottom: 0; }
+.share { margin-bottom: .75rem; } .share .progress { margin-top: .3rem; }
+.mini-stats { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; border-top: 1px solid var(--gray-100); padding-top: .7rem; margin-top: .3rem; }
+.mini-stats span { display: block; font-size: .72rem; color: var(--gray-500); }
+.mini-stats b { font-size: 1.05rem; }
+
+/* Small store logos in tables */
+.logo.xs, .media.logo.xs { width: 30px; height: 30px; border-radius: 9px; flex: none; font-size: 1rem; }
+.logo.xs img { width: 100%; height: 100%; object-fit: cover; border-radius: 9px; }

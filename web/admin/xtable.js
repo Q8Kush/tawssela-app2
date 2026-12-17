@@ -76,8 +76,10 @@ export function xtable(el, { columns, rows, filename = 'tawseela-report', empty 
     const tr = e.target.closest('tbody tr[data-i]');
     if (tr && onRow && !e.target.closest('button,a')) onRow(rows[Number(tr.dataset.i)], tr);
   });
+  const cols = columns;
   el.querySelector('[data-x=csv]')?.addEventListener('click', () => {
     const vis = visible();
+    const columns = cols.filter((c) => !c.noExport);
     const esc = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const lines = [columns.map((c) => esc(c.label)).join(',')];
     for (const r of vis) lines.push(columns.map((c) => esc(c.csv ? c.csv(r) : cellText(c, r))).join(','));

@@ -345,3 +345,20 @@ test('audit: money on the dashboard only for finance access; owner-only stats re
     assert.equal((await api('POST', '/api/geo/link', { body: { url } })).status, 400, url);
   }
 });
+
+test('dashboard compares with yesterday and last week; monthly report hides money without finance access', async () => {
+  const o = await ok(api('GET', '/api/admin/overview', { token: admin }));
+  assert.equal(o.week.length, 7); assert.equal(o.prevWeek.length, 7);
+  assert.ok('ordersVsYesterday' in o.change && 'orders7' in o.change);
+  assert.equal(typeof o.last7.orders, 'number');
+  const rep = await ok(api('GET', '/api/admin/reports/monthly?months=6', { token: admin }));
+  assert.equal(rep.months.length, 6);
+  assert.equal(rep.money, true);
+  const cur = rep.months.at(-1);
+  assert.ok(cur.orders > 0 && typeof cur.gmv === 'number');
+  const sup = await login('0911000001', 'admin');
+  const rs = await ok(api('GET', '/api/admin/reports/monthly', { token: sup }));
+  assert.equal(rs.months.length, 12);
+  assert.ok(rs.months.every((m) => m.gmv === null && m.revenue === null));
+  assert.equal((await api('GET', '/api/admin/reports/monthly', { token: customer })).status, 403);
+});
