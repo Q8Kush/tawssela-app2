@@ -11,6 +11,42 @@ export function html(strings, ...vals) {
   vals.forEach((v, i) => { out += render(v) + strings[i + 1]; });
   return new Safe(out);
 }
+
+// ---- Screen edges: keep every header and button clear of the status bar / notch / Dynamic Island on any device ----
+// Some iPhones, when the app runs from the home screen, report a too-small (or zero) top safe area, so the header
+// slid under the clock and its back button could not be tapped. When the page really covers the status bar
+// (home-screen app, portrait, content as tall as the screen) the top inset is at least the real status-bar height.
+(function safeEdges() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  try {
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:env(safe-area-inset-top,0px)';
+    const fix = () => {
+      if (!probe.isConnected) (document.body || document.documentElement).append(probe);
+      const env = probe.getBoundingClientRect().height || 0;
+      const ua = navigator.userAgent || '';
+      const ios = /iPhone|iPod/.test(ua) || (/iPad|Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      const standalone = navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+      const portrait = window.innerHeight > window.innerWidth;
+      const fullScreen = window.innerHeight >= Math.max(screen.height, screen.width) - 2; // the page is drawn under the status bar
+      let min = 0;
+      if (ios && standalone && portrait && fullScreen) {
+        const h = Math.max(screen.height, screen.width); // CSS points
+        min = h >= 874 ? 62 : h >= 852 ? 59 : h >= 812 ? 50 : /iPad|Macintosh/.test(ua) ? 24 : 20;
+      }
+      const top = Math.max(env, min);
+      if (top !== env) document.documentElement.style.setProperty('--safe-top', `${top}px`);
+      else document.documentElement.style.removeProperty('--safe-top');
+    };
+    const run = () => requestAnimationFrame(fix);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true }); else run();
+    window.addEventListener('resize', run);
+    window.addEventListener('orientationchange', () => setTimeout(run, 300));
+    window.addEventListener('pageshow', run);
+  } catch { /* never block the app over this */ }
+})();
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function mount(el, tpl) { el.innerHTML = String(tpl); return el; }
