@@ -43,6 +43,17 @@ if (process.env.OPS_RESET_ID && getSetting('ops_reset_done', '') !== process.env
     console.log('[ops-reset] done', JSON.stringify(r0));
   } catch (e) { console.error('[ops-reset] failed, nothing was changed', e); }
 }
+// One-time banner change requested by the owner (18 Dec 2026): the breakfast banner searches «فطور» instead of opening
+// a demo store, and the old «خصم 20% على أول طلب» banner is removed. Only rows that still match exactly are touched.
+if (!getSetting('fix_banners_20261218', false)) {
+  try {
+    const b1 = q.run("UPDATE banners SET target_type = 'search', target_value = 'فطور' WHERE title = 'فطور سوداني على كيفك' AND target_type = 'store'").changes;
+    const b2 = q.run("DELETE FROM banners WHERE title = 'خصم 20% على أول طلب' AND subtitle LIKE '%WELCOME%'").changes;
+    setSetting('fix_banners_20261218', true);
+    q.run("INSERT INTO audit_logs (actor_name, action, entity, details) VALUES ('النظام', 'banners.owner_fix', 'banner', ?)", JSON.stringify({ breakfastToSearch: b1, removed20pct: b2 }));
+    console.log('[banners-fix]', b1, b2);
+  } catch (e) { console.error('[banners-fix] failed', e); }
+}
 if (process.env.JOBS_DISABLED !== 'true') { startJobs(); startAiWorker(); }
 
 const server = createServer({ quiet: process.env.LOG_REQUESTS === 'false' });
