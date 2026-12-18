@@ -7,8 +7,8 @@
 //   PLATFORM_BANK / PLATFORM_CASH      platform money accounts
 // Direct-to-store payment model (current): the customer pays the store the full amount; nothing is collected by Tawseela.
 //   STORE_RECEIVABLE        (party store)    what the store owes Tawseela (debit +) or Tawseela owes the store (credit −)
-//   PLATFORM_DELIVERY_SHARE                  Tawseela's share of delivery charges (configurable, approved 60%)
-//   COURIER_PAYABLE         (party courier)  courier's share of delivery charges (approved 40%) + customer tip
+//   PLATFORM_DELIVERY_SHARE                  Tawseela's share of delivery charges (the rest after the courier)
+//   COURIER_PAYABLE         (party courier)  courier's share of delivery charges (by distance, lib/geo.js) + customer tip
 //   COMMISSION_REVENUE / SERVICE_FEE_REVENUE / AD_REVENUE / PROMO_EXPENSE / ADJUSTMENTS
 // Every journal carries a segment (restaurant | pharmacy | supermarket) so each vertical's ledger can be inspected alone.
 import { q, tx } from '../db.js';
@@ -154,7 +154,7 @@ export const storeBalance = (storeId) =>
 /** Earnings Tawseela owes the courier (> 0). */
 export const courierEarnings = (courierId) => -bal('COURIER_PAYABLE', 'courier', courierId);
 
-/** Split a delivery charge between courier and Tawseela using the configured courier share (approved: 40%). */
+/** Split a delivery charge between courier and Tawseela using the share recorded on the order. */
 export function splitDelivery(fee, courierPct) {
   const courier = Math.round((fee * courierPct) / 100);
   return { courier, platform: fee - courier };

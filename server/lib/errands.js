@@ -1,6 +1,6 @@
 // «وصّل لي»: the courier carries something ready from one place to another (documents, a parcel, keys, a meal from
 // home…). No store is involved, so the customer pays the trip to ZOL FOOD's own account; finance confirms the transfer,
-// the trip goes to the nearest courier, and the courier's 40% is settled with his daily earnings.
+// the trip goes to the nearest courier, and the courier's share is settled with his daily earnings.
 // An errand is an order (kind = 'errand') on a hidden per-city system store, so dispatch, courier screens, chat,
 // complaints and tracking all work unchanged; the pickup point lives on the order itself.
 import crypto from 'node:crypto';

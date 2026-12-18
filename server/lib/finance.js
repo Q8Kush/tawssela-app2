@@ -2,7 +2,7 @@
 // dimension for supervisors, and a reconciliation suite that proves the books agree with orders, statements and payments.
 //
 // Sign convention (ledger): debit = +, credit = −.  Revenue accounts carry credit balances → shown as −sum.
-// Pass-through money (store sales, tips, the courier's 40%) is shown for transparency but is never Tawseela's revenue.
+// Pass-through money (store sales, tips, the courier's share) is shown for transparency but is never Tawseela's revenue.
 import { q, getSetting } from '../db.js';
 import { config } from '../config.js';
 import { citySql } from './auth.js';

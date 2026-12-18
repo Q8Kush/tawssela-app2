@@ -1056,6 +1056,19 @@ function applyFinanceModel() {
   });
 }
 
+/**
+ * Owner's decision (2026-12-18): the courier gets 60% (was 40%) of the delivery charge on trips up to 5 km. Moves a price
+ * list saved from the admin panel once; orders already placed keep the share recorded on them.
+ */
+function applyCourierShareV2() {
+  if (getSetting('courier_share_v2', null)) return;
+  tx(() => {
+    const cur = getSetting('delivery_pricing', null);
+    if (cur?.shares?.length) setSetting('delivery_pricing', { ...cur, shares: cur.shares.map((x) => (x.upTo != null && x.upTo <= 5 && x.pct === 40 ? { ...x, pct: 60 } : x)) });
+    setSetting('courier_share_v2', { appliedAt: new Date().toISOString() });
+  });
+}
+
 /** Ledger v3: a city dimension on every journal (backfilled) and a hard guarantee that an order / fee / campaign is booked once. */
 function applyLedgerV3() {
   q.run("UPDATE ledger_journals SET city_id = (SELECT city_id FROM orders WHERE orders.id = ledger_journals.ref_id) WHERE city_id IS NULL AND ref_type = 'order'");
@@ -1246,6 +1259,7 @@ export function openDb(file = config.dbFile) {
   }
   db.exec(INDEXES);
   applyFinanceModel();
+  applyCourierShareV2();
   applyLedgerV3();
   applyDuesPolicyV1();
   applyDuesPolicyV2();

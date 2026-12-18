@@ -392,8 +392,8 @@ async function pageRegFees() {
   const cnt = Object.fromEntries(cfg.counts.map((x) => [x.status, x.n]));
   const gm = isGM();
   mount(c, html`
-    <div class="alert info small">💡 <b>نموذج الأرباح المعتمد:</b> المتجر يستلم قيمة الأصناف كاملة · رسوم التوصيل: <b>40%</b> للمندوب و<b>60%</b> لزول فود · لا عمولة على المتجر ولا رسوم خدمة على العميل.
-      <br>مثال: طلب 75,000 + توصيل 25,000 = 100,000 ← المتجر 75,000 · المندوب 10,000 · زول فود 15,000.</div>
+    <div class="alert info small">💡 <b>نموذج الأرباح المعتمد:</b> المتجر يستلم قيمة الأصناف كاملة · رسوم التوصيل تُقسم بين المندوب وزول فود حسب المسافة (النسب في <a class="orange bold" href="#/settings">الإعدادات</a>) · لا عمولة على المتجر ولا رسوم خدمة على العميل.
+      <br>مثال: طلب 75,000 + توصيل 15,000 (5 كم) = 90,000 ← المتجر 75,000 · المندوب 9,000 · زول فود 6,000.</div>
     <div class="grid grid-4 stack-sm" style="margin-top:1rem">
       <div class="card kpi"><div class="small muted">رسوم التسجيل الحالية</div><b>${cfg.fee ? money(cfg.fee) : 'مجاني'}</b></div>
       <div class="card kpi"><div class="small muted">إيصالات بانتظار التأكيد</div><b class="num">${cnt.submitted || 0}</b></div>
@@ -745,10 +745,10 @@ async function pageFinanceSummary({ query }) {
   const d = await api.get(`/api/admin/finance/summary?${qs({ from: query.from, to: query.to })}`);
   const S = Object.values(d.segments);
   const sum = (k) => S.reduce((a, x) => a + x[k], 0);
-  const rows = [['orders', 'عدد الطلبات المسلّمة', true], ['sales', 'مبيعات المتاجر (يدفعها العميل للمتجر)'], ['delivery_fees', 'رسوم التوصيل'], ['courier_share', `نصيب المناديب (${d.sharePct}%)`],
-    ['platform_share', `حصة زول فود من التوصيل (${100 - d.sharePct}%)`], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
+  const rows = [['orders', 'عدد الطلبات المسلّمة', true], ['sales', 'مبيعات المتاجر (يدفعها العميل للمتجر)'], ['delivery_fees', 'رسوم التوصيل'], ['courier_share', 'نصيب المناديب (حسب المسافة)'],
+    ['platform_share', 'حصة زول فود من التوصيل'], ['commissions', 'العمولات'], ['service_fees', 'رسوم الخدمة'], ['tips', 'الإكراميات (للمندوب 100%)'], ['discounts', 'الخصومات والعروض']];
   mount(c, html`
-    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. زول فود لا تستلم أموال العملاء؛ المتجر يحوّل لزول فود رسوم التوصيل والخدمة والعمولة عبر كشف التسوية اليومي، وزول فود تدفع للمندوب ${d.sharePct}% من رسوم التوصيل.</div>
+    <div class="alert info" style="margin-bottom:1rem">💡 العميل يدفع المبلغ كاملاً للمتجر مباشرة. زول فود لا تستلم أموال العملاء؛ المتجر يحوّل لزول فود رسوم التوصيل والخدمة والعمولة عبر كشف التسوية اليومي، وزول فود تدفع للمندوب نصيبه من رسوم التوصيل حسب المسافة.</div>
     <div class="filters"><label class="small">من</label><input class="input" type="date" name="from" value="${(d.from || '').slice(0, 10)}"><label class="small">إلى</label><input class="input" type="date" name="to" value="${(d.to || '').slice(0, 10)}"><button class="btn btn-dark btn-sm" data-go>عرض</button><span class="small muted">الافتراضي: الأسبوع الحالي (سبت ← جمعة)</span></div>
     <div class="grid grid-4">
       <a class="stat accent" href="#/statements"><span class="k">مستحق على المتاجر لزول فود</span><span class="v">${money(d.outstanding.storesOweTawseela)}</span></a>
@@ -1805,7 +1805,7 @@ async function pricingCard(c) {
     const tiers = [...g.tiers].sort((a, b) => a.upTo - b.upTo), shares = [...g.shares];
     mount(box, html`<form id="pricef" class="card" style="max-width:640px;margin-top:1rem">
       <h3>🛵 رسوم التوصيل حسب المسافة</h3>
-      <p class="hint" style="margin:.3rem 0 .6rem">العميل يدفع سعر الشريحة اللي فيها مسافة طلبه (من المتجر لعنوانه)، وفوق آخر شريحة يُضاف سعر لكل كيلو. نصيب المندوب يزيد مع المسافة عشان الطلبات البعيدة تفضل مجزية بعد البنزين. التعديل للمدير العام فقط، ويسري على الطلبات الجديدة فقط.</p>
+      <p class="hint" style="margin:.3rem 0 .6rem">العميل يدفع سعر الشريحة اللي فيها مسافة طلبه (من المتجر لعنوانه)، وفوق آخر شريحة يُضاف سعر لكل كيلو. نصيب المندوب يتحدد حسب المسافة عشان كل مشوار يفضل مجزي بعد البنزين. التعديل للمدير العام فقط، ويسري على الطلبات الجديدة فقط.</p>
       <label class="check"><input type="checkbox" name="mode" ${g.mode === 'tiers' ? 'checked' : ''} ${lock}> <b>تشغيل التسعير بالشرائح</b> <span class="tiny muted">(لو أطفأته: «أساسي + لكل كم» من صفحة المدن، ونسبة المندوب الثابتة)</span></label>
       <div class="table-wrap" style="margin-top:.5rem"><table class="table"><thead><tr><th>حتى (كم)</th><th>الرسوم (ج.س)</th><th></th></tr></thead><tbody>
         ${tiers.map((t, i) => html`<tr><td><input class="input num" style="width:90px" type="number" step="0.5" min="0.5" data-tu="${i}" value="${t.upTo}" ${lock}></td><td><input class="input num" style="width:130px" type="number" step="500" min="0" data-tf="${i}" value="${t.fee}" ${lock}></td><td>${isGM() && tiers.length > 1 ? html`<button type="button" class="btn btn-sm btn-ghost" data-deltier="${i}">✕</button>` : ''}</td></tr>`)}</tbody></table></div>
@@ -1883,7 +1883,7 @@ async function pageErrands() {
     const { errands, config: cfg } = await api.get('/api/admin/errands');
     const pending = errands.filter((o) => o.status === 'PLACED' && o.payment_status === 'pending');
     mount(c, html`
-      <div class="alert info small">العميل يحوّل رسوم المشوار لحساب زول فود ويرفق الإيصال. طابق رقم العملية والمبلغ مع كشف الحساب، ثم أكّد — والمشوار يروح لأقرب مندوب تلقائياً. نصيب المندوب (40%) يدخل في أرباحه اليومية.</div>
+      <div class="alert info small">العميل يحوّل رسوم المشوار لحساب زول فود ويرفق الإيصال. طابق رقم العملية والمبلغ مع كشف الحساب، ثم أكّد — والمشوار يروح لأقرب مندوب تلقائياً. نصيب المندوب (حسب المسافة) يدخل في أرباحه اليومية.</div>
       <form id="ecf" class="card row wrap" style="gap:1rem;align-items:end;margin:1rem 0">
         <label class="check"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} ${can('content.manage') ? '' : 'disabled'}> الخدمة مفعّلة للعملاء</label>
         <div class="field" style="margin:0"><label>أقل سعر للمشوار (ج.س)</label><input class="input" type="number" min="0" name="minFee" value="${cfg.minFee}" ${can('content.manage') ? '' : 'disabled'}></div>
@@ -1930,7 +1930,7 @@ async function pageSettings() {
     <div class="field"><label>أقصى عمر مقبول لموقع GPS المندوب (ثانية)</label><input class="input" type="number" min="30" max="3600" name="gps_max_age_sec" data-type="number" value="${s.gps_max_age_sec}" ${dis}></div>
     <div class="field"><label>🎁 رسوم خدمة طلبات المغتربين %</label><input class="input" type="number" min="0" max="30" name="abroad_fee_pct" data-type="number" value="${s.abroad_fee_pct}" ${dis}><span class="hint">على قيمة الأصناف، للطلبات اللي يرسلها عميل برقم من خارج السودان لأهله. تتحصّل من المتجر في التسوية اليومية مثل رسوم الخدمة. 0 = بدون رسوم.</span></div>
     <div class="field"><label>💱 سعر الدولار المرجعي (جنيه)</label><input class="input" type="number" min="100" name="fx_usd_sdg" data-type="number" value="${s.fx_usd_sdg}" ${dis}><span class="hint">يُستخدم لعرض سعر تقريبي للمغترب بعملته (ريال، درهم، دينار… أو دولار) جنب الجنيه. العملات الخليجية مربوطة بالدولار فتتحسب تلقائياً. الدفع نفسه بالجنيه.</span></div>
-    <div class="field"><label>نصيب المندوب من رسوم التوصيل % (المعتمد: 40% للمندوب / 60% لزول فود)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
+    <div class="field"><label>نصيب المندوب الثابت % (يعمل فقط لو التسعير بالشرائح مقفول)</label><input class="input" type="number" min="0" max="100" name="courier_delivery_share_pct" data-type="number" value="${s.courier_delivery_share_pct}" ${isGM() ? dis : 'disabled'}><span class="hint">يطبَّق على رسوم التوصيل فقط، ولا يمس قيمة الطلب. التعديل للمدير العام فقط ويسري على الطلبات التي تُسلَّم بعده.</span></div>
     <div class="field"><label>تنبيه الإدارة إذا لم يقبل أي مندوب الطلب خلال (دقيقة)</label><input class="input" type="number" min="0" max="240" name="dispatch_alert_min" data-type="number" value="${s.dispatch_alert_min}" ${dis}><span class="hint">0 = بدون تنبيه</span></div>
     <p class="hint">رسوم التوصيل والحد الأدنى وسقف النقد تُضبط لكل مدينة من صفحة <a class="orange bold" href="#/cities">المدن</a> (العمولة على المتاجر = 0 في النموذج المعتمد). رسوم تسجيل المنشآت وأكوادها من صفحة <a class="orange bold" href="#/reg-fees">رسوم التسجيل والأكواد</a>.</p>
     ${can('content.manage') ? html`<button class="btn btn-primary" style="margin-top:.6rem" id="ok">حفظ الإعدادات</button>` : ''}</form>`);

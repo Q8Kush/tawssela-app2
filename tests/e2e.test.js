@@ -316,7 +316,7 @@ test('backups: GM can create and list consistent snapshots; staff cannot', async
 test('delivery prices by distance: the general manager sets them; a supervisor only reads them', async () => {
   const cur = await ok(api('GET', '/api/admin/delivery-pricing', { token: admin }));
   assert.equal(cur.config.mode, 'tiers');
-  assert.deepEqual(cur.examples.find((e) => e.km === 4), { km: 4, fee: 15000, pct: 40 });
+  assert.deepEqual(cur.examples.find((e) => e.km === 4), { km: 4, fee: 15000, pct: 60 });
   const sup = await login('0911000001', 'admin');
   assert.equal((await api('PUT', '/api/admin/delivery-pricing', { token: sup, body: cur.config })).status, 403);
   const bad = await api('PUT', '/api/admin/delivery-pricing', { token: admin, body: { ...cur.config, tiers: [{ upTo: 3, fee: 20000 }, { upTo: 5, fee: 10000 }] } });

@@ -100,7 +100,7 @@ test('bank transfer checkout: store account required, transfer number and receip
   q.run("UPDATE stores SET bank_account_no = '1234567', bank_account_name = 'حساب تجريبي للمتجر' WHERE id = ?", burger.id);
 });
 
-test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 40/60 split, store ledger, courier records', async () => {
+test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 60/40 split, store ledger, courier records', async () => {
   for (const id of [uid('0933000001'), uid('0933000002'), uid('0933000004')]) freshGps(id);
   // 1-4: place, accept, prepare, ready
   const o = await place({ tip: 1000, promoCode: 'WELCOME' });
@@ -133,8 +133,8 @@ test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 40/60 split,
   assert.ok(track.order.events.length >= 6, 'every status change is timestamped');
   await ok(api('POST', `/api/courier/orders/${o.id}/deliver`, { token: otherTok }));
   const d = q.get('SELECT * FROM orders WHERE id = ?', o.id);
-  // 16: 40/60 applied to the delivery charge only
-  assert.equal(d.courier_share, Math.round(d.courier_fee * 0.4));
+  // 16: the courier's 60% (trip up to 5 km) applies to the delivery charge only
+  assert.equal(d.courier_share, Math.round(d.courier_fee * 0.6));
   assert.equal(d.courier_share + d.platform_delivery_share, d.courier_fee);
   const j = q.get("SELECT id FROM ledger_journals WHERE ref_type = 'order' AND ref_id = ?", o.id).id;
   const line = (acc) => q.get('SELECT COALESCE(SUM(amount),0) AS a FROM ledger_lines WHERE journal_id = ? AND account = ?', j, acc).a;

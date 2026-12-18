@@ -15,7 +15,7 @@ export const maskPhone = (p) => (p ? `•••${String(p).slice(-4)}` : null);
 const sqlDate = (d) => d.toISOString().slice(0, 10);
 const daysAgo = (n) => sqlDate(new Date(Date.now() - n * 86400e3));
 const LATE_MIN = () => Number(getSetting('sla_minutes', 45));
-export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل 40% للمندوب و60% لزول فود؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لزول فود من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني) ومن الإعلانات: باقات أسبوعية (فضية/ذهبية/بلاتينية)، حجز مساحات محدودة لكل مدينة، و«ادفع على النتيجة» (نسبة من قيمة أصناف الطلبات القادمة من الإعلان تُضاف لكشف التسوية).';
+export const MODEL_AR = 'المتجر يستلم قيمة الأصناف كاملة؛ رسوم التوصيل تُقسم بين المندوب وزول فود حسب مسافة المشوار (النسبة مسجّلة على كل طلب)؛ لا عمولة على المتجر ولا رسوم خدمة على العميل؛ دخل إضافي لزول فود من رسوم تسجيل المنشآت (يحددها المدير العام، ومعها أكواد خصم/شهر مجاني) ومن الإعلانات: باقات أسبوعية (فضية/ذهبية/بلاتينية)، حجز مساحات محدودة لكل مدينة، و«ادفع على النتيجة» (نسبة من قيمة أصناف الطلبات القادمة من الإعلان تُضاف لكشف التسوية).';
 const COMPLAINT_STATUS_AR = { open: 'مفتوحة', investigating: 'قيد التحقيق', waiting_info: 'بانتظار معلومات', resolved: 'محلولة', rejected: 'مرفوضة' };
 export const CATEGORY_AR = { late: 'تأخير', missing_items: 'أصناف ناقصة', wrong_order: 'طلب خاطئ', quality: 'جودة', payment: 'الدفع', courier_behavior: 'سلوك المندوب', store_behavior: 'سلوك المتجر', other: 'أخرى' };
 
@@ -166,7 +166,7 @@ export const TOOLS = {
       const courierBalances = q.get("SELECT COALESCE(SUM(-amount),0) AS owed FROM ledger_lines WHERE account = 'COURIER_PAYABLE'")?.owed ?? null;
       const regFees = q.get(`SELECT COALESCE(SUM(reg_fee_amount),0) AS collected, COUNT(*) AS paidStores FROM stores WHERE reg_fee_status = 'paid' AND date(reg_fee_verified_at) BETWEEN ? AND ?`, from, to);
       const regPending = q.get("SELECT SUM(reg_fee_status = 'submitted') AS awaitingConfirmation, SUM(reg_fee_status = 'pending_payment') AS awaitingPayment FROM stores");
-      return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: Number(getSetting('courier_delivery_share_pct', 40)), delivered: d, statements: st, courierPayableTotal: courierBalances,
+      return { from, to, source: 'orders + ledger (recorded data)', courierSharePct: d.delivery_charges ? Math.round((d.courier_share / d.delivery_charges) * 100) : null, delivered: d, statements: st, courierPayableTotal: courierBalances,
         registrationFees: { currentFee: regFeeConfig().fee, collectedInPeriod: regFees.collected, paidStoresInPeriod: regFees.paidStores, awaitingConfirmation: regPending.awaitingConfirmation || 0, awaitingPayment: regPending.awaitingPayment || 0 },
         promotions: (() => { const a = adsSummary(from, to); return { paidCampaignsRevenue: a.paidRevenue, payOnResultsFees: a.performanceFees, total: a.total, awaitingConfirmation: a.counts.submitted || 0 }; })(),
         model: MODEL_AR,

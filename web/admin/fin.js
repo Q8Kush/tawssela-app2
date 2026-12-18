@@ -59,7 +59,7 @@ export async function pageFin({ query }, D) {
       <div id="pnl" class="fin-sec"></div>
       <div class="grid grid-2 stack-sm fin-sec">
         <div class="card">
-          <h3>🚚 توزيع رسوم التوصيل (${100 - d.period.sharePct}% زول فود / ${d.period.sharePct}% المندوب)</h3>
+          <h3>🚚 توزيع رسوم التوصيل${v.deliveryFees ? ` (${100 - Math.round((v.courierShare / v.deliveryFees) * 100)}% زول فود / ${Math.round((v.courierShare / v.deliveryFees) * 100)}% المندوب)` : ''}</h3>
           ${v.deliveryFees ? html`<div class="split-bar"><span style="flex:${v.platformShare}" class="t">زول فود ${nf.format(v.platformShare)}</span><span style="flex:${v.courierShare}" class="c">المناديب ${nf.format(v.courierShare)}</span></div>` : html`<p class="muted small">لا توجد توصيلات في الفترة</p>`}
           <dl class="kv" style="margin-top:.7rem">
             <dt>إجمالي رسوم التوصيل</dt><dd>${money(v.deliveryFees)}</dd>
@@ -85,7 +85,7 @@ export async function pageFin({ query }, D) {
         </div>
       </div>
       ${d.daily.length ? html`<div class="card fin-sec"><h3>📈 صافي الإيراد اليومي</h3><div class="day-bars">${d.daily.map((x) => html`<div class="db" title="${x.day}: ${nf.format(x.net)} ج.س · ${x.orders} طلب"><span class="bar ${x.net < 0 ? 'neg' : ''}" style="height:${Math.max(3, Math.round((Math.abs(x.net) / maxDay) * 100))}%"></span><small>${x.day.slice(5)}</small></div>`)}</div></div>` : ''}
-      <p class="tiny muted fin-sec">💡 النموذج المعتمد: العميل يدفع للمتجر مباشرة. المتجر يحوّل لزول فود رسوم التوصيل (+ أي رسوم إعلان على النتيجة) عبر الكشف الأسبوعي، وزول فود تصرف للمندوب ${d.period.sharePct}% من رسوم التوصيل + إكرامياته. الإيراد يُثبت عند تسليم الطلب أو تأكيد استلام الرسوم.</p>`);
+      <p class="tiny muted fin-sec">💡 النموذج المعتمد: العميل يدفع للمتجر مباشرة. المتجر يحوّل لزول فود رسوم التوصيل (+ أي رسوم إعلان على النتيجة) عبر الكشف الأسبوعي، وزول فود تصرف للمندوب نصيبه من رسوم التوصيل (حسب المسافة) + إكرامياته. الإيراد يُثبت عند تسليم الطلب أو تأكيد استلام الرسوم.</p>`);
     const pnlRows = d.pnl.map((r) => ({ ...r, ...r.bySeg }));
     xtable(body.querySelector('#pnl'), {
       title: '📑 قائمة الدخل حسب القطاع', filename: 'tawseela-income-statement', search: false, totalLabel: 'صافي إيراد زول فود',

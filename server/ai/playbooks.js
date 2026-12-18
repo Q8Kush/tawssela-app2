@@ -272,7 +272,7 @@ export const PLAYBOOKS = {
     run(task, ctx) {
       const d = must(ctx, 'finance.summary', { from: task.refs.from || today(), to: task.refs.to || task.refs.from || today() });
       const x = d.delivered;
-      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب زول فود ${n(x.platform_delivery_share)} (نسبة ${d.courierSharePct}/${100 - d.courierSharePct}). العمولات ${n(x.commissions)} ورسوم الخدمة ${n(x.service_fees)} (النموذج المعتمد: صفر). رسوم تسجيل منشآت محصّلة في الفترة: ${n(d.registrationFees.collectedInPeriod)} ج.س من ${d.registrationFees.paidStoresInPeriod} منشأة، و${d.registrationFees.awaitingConfirmation} إيصال بانتظار التأكيد. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
+      return { done: { summary: `من القيود المسجلة (${d.from}${d.to !== d.from ? ` إلى ${d.to}` : ''}): ${n(x.delivered)} طلب مسلّم بقيمة ${n(x.orders_value)} ج.س. رسوم التوصيل ${n(x.delivery_charges)}: نصيب المناديب ${n(x.courier_share)} ونصيب زول فود ${n(x.platform_delivery_share)} (${d.courierSharePct == null ? 'النسبة حسب مسافة كل مشوار' : `متوسط نصيب المندوب ${d.courierSharePct}%`}). العمولات ${n(x.commissions)} ورسوم الخدمة ${n(x.service_fees)} (النموذج المعتمد: صفر). رسوم تسجيل منشآت محصّلة في الفترة: ${n(d.registrationFees.collectedInPeriod)} ج.س من ${d.registrationFees.paidStoresInPeriod} منشأة، و${d.registrationFees.awaitingConfirmation} إيصال بانتظار التأكيد. كشوف مفتوحة: ${d.statements.open} برصيد ${n(d.statements.outstanding)}.`, ...d } };
     },
   },
   'maryam.discrepancy_scan': {

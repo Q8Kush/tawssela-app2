@@ -15,7 +15,7 @@ export const roadKm = (a, b) => Math.round(haversineKm(a.lat, a.lng, b.lat, b.ln
 /** fee = base + per_km × km beyond the first 2 km, rounded up to the nearest 50. */
 // Busy-time delivery pricing (owner settings): late night, peak meal hours, and a manual surge per city (rain,
 // shortages, holidays). The highest applicable rate wins; the extra goes into the delivery fee, so the courier gets
-// his 40% of it like the rest of the fee.
+// his share of it like the rest of the fee.
 export const SURGE_DEFAULTS = {
   night: { on: false, from: '23:00', to: '06:00', pct: 20 },
   peaks: [{ on: false, from: '13:00', to: '15:30', pct: 15, label: 'وقت الغداء' }, { on: false, from: '19:30', to: '22:30', pct: 15, label: 'وقت العشاء' }],
@@ -35,13 +35,14 @@ export function surgeNow(cityId, now = new Date()) {
   return found.sort((a, b) => b.pct - a.pct)[0] || null;
 }
 // Distance tiers (owner settings, approved Dec 2026): a fixed charge per distance band, then a price per extra km; the
-// courier's share of the charge grows with the distance so long trips stay worth it after fuel. mode 'distance' keeps
+// courier's share depends on the distance. Short trips (up to 5 km) pay him 60% since 2026-12-18 (owner): 40% left him
+// almost nothing after fuel. mode 'distance' keeps
 // the older per-city «base + per km» formula.
 export const PRICING_DEFAULTS = {
   mode: 'tiers',
   tiers: [{ upTo: 3, fee: 10000 }, { upTo: 5, fee: 15000 }, { upTo: 8, fee: 22000 }, { upTo: 12, fee: 27000 }, { upTo: 15, fee: 32000 }],
   extraPerKm: 3000,
-  shares: [{ upTo: 5, pct: 40 }, { upTo: 12, pct: 50 }, { upTo: null, pct: 60 }],
+  shares: [{ upTo: 5, pct: 60 }, { upTo: 12, pct: 50 }, { upTo: null, pct: 60 }],
 };
 export function pricingConfig() {
   const c = getSetting('delivery_pricing', null) || {};
