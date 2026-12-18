@@ -201,10 +201,15 @@ test('prices are typed in Sudanese pounds; an old dollar config converts once an
   setSetting('ads_config', { ...keep });
 });
 
-test('platinum includes the verified badge free for a month; after it the store subscribes to the badge itself', async () => {
+test('monthly platinum includes the verified badge free for a month (weekly platinum does not); after it the store subscribes', async () => {
   q.run("UPDATE ad_campaigns SET status = 'expired' WHERE store_id = ?", burger.id);
   ads.setAdsConfig({ slots: { banner: { capacity: 5 }, home_featured: { capacity: 6 } } });
-  const p = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, startsAt: ads.today(), bannerTitle: 'عرض البلاتينية', ...pay() } }))).campaign;
+  const wk = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, startsAt: ads.today(), bannerTitle: 'عرض أسبوعي', ...pay() } }))).campaign;
+  await approve(wk.id);
+  assert.equal(q.get('SELECT COUNT(*) AS n FROM ad_campaigns WHERE gift_of = ?', wk.id).n, 0, 'weekly platinum: no badge');
+  assert.equal(ads.isVerified(burger.id), false);
+  q.run("UPDATE ad_campaigns SET status = 'expired' WHERE id = ?", wk.id);
+  const p = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', months: 1, startsAt: ads.today(), bannerTitle: 'عرض البلاتينية', ...pay() } }))).campaign;
   assert.equal(ads.isVerified(burger.id), false);
   await approve(p.id);
   const gift = q.get("SELECT * FROM ad_campaigns WHERE gift_of = ?", p.id);
@@ -220,7 +225,8 @@ test('platinum includes the verified badge free for a month; after it the store 
   await approve(sub.id);
   // a second platinum while verified gives no second gift
   q.run("UPDATE ad_campaigns SET status = 'expired' WHERE id = ?", p.id);
-  const p2 = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', weeks: 1, startsAt: ads.today(), bannerTitle: 'عرض تاني', ...pay() } }))).campaign;
+  q.run("UPDATE ad_campaigns SET status = 'cancelled' WHERE renewal_of = ?", p.id);
+  const p2 = (await ok(api('POST', '/api/merchant/promote', { token: mBurger, body: { kind: 'package', package: 'platinum', months: 1, autoRenew: false, startsAt: ads.today(), bannerTitle: 'عرض تاني', ...pay() } }))).campaign;
   await approve(p2.id);
   assert.equal(q.get('SELECT COUNT(*) AS n FROM ad_campaigns WHERE gift_of = ?', p2.id).n, 0);
 });

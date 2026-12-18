@@ -1648,7 +1648,7 @@ async function pageAds({ query }) {
       const act = el.dataset.a, id = el.dataset.id;
       const a = d.campaigns.find((x) => x.id === Number(id));
       let note = '';
-      if (['approve', 'free'].includes(act) && (a.kind === 'badge' || a.package === 'platinum')) { if (!(await badgeChecklist(a, act === 'free'))) return; }
+      if (['approve', 'free'].includes(act) && (a.kind === 'badge' || (a.package === 'platinum' && a.months > 0))) { if (!(await badgeChecklist(a, act === 'free'))) return; }
       else if (act === 'approve') { if (!(await confirmDialog({ title: 'تأكيد وتفعيل الحملة', message: a.price ? `تأكدت أن ${moneyText(a.price)} وصلت لحساب زول فود ورقم العملية مطابق، وراجعت البانر؟` : 'تفعيل الحملة؟', confirmText: 'نعم، فعّل' }))) return; }
       else if (act === 'reject') { note = await confirmDialog({ title: 'رفض طلب الترويج', message: 'السبب سيظهر للمتجر.', confirmText: 'رفض', danger: true, choices: ['المبلغ لم يصل لحساب زول فود', 'رقم العملية غير مطابق', 'محتوى البانر غير مناسب', 'الإيصال غير واضح'], input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
       else if (act === 'cancel') { note = await confirmDialog({ title: 'إلغاء الحملة', message: 'سيتوقف ظهورها فوراً. أي استرداد يتم خارج التطبيق.', confirmText: 'إلغاء الحملة', danger: true, input: { label: 'السبب', required: true, min: 3 } }); if (!note) return; }
@@ -1700,9 +1700,9 @@ function badgeChecklist(a, free = false) {
   return new Promise((resolve) => {
     let done = false;
     const items = ['السجل التجاري / الرخصة سارية وباسم المتجر', ...(a.vertical === 'pharmacy' ? ['ترخيص الصيدلي / الصيدلية ساري'] : []), 'موقع المتجر الحقيقي ورقم التواصل صحيحين', 'حساب التحويل باسم المتجر نفسه', 'المتجر ملتزم بالتسويات وما عليه مخالفات', ...(free ? [] : [`المبلغ ${a.price ? moneyText(a.price) : ''} وصل لحساب زول فود ورقم العملية مطابق`])];
-    const m = modal({ title: html`${seal(20)} ${a.package === 'platinum' ? 'تفعيل البلاتينية + توثيق' : 'توثيق'} ${a.storeName}`, body: html`<p class="small muted" style="margin-bottom:.6rem">${a.package === 'platinum' ? 'الباقة البلاتينية فيها شارة التوثيق هدية لمدة شهر، و' : ''}العميل بيشوف إن زول فود راجعت النقاط دي — علّم عليها كلها بعد ما تتأكد.</p>
+    const m = modal({ title: html`${seal(20)} ${a.package === 'platinum' && a.months > 0 ? 'تفعيل البلاتينية + توثيق' : 'توثيق'} ${a.storeName}`, body: html`<p class="small muted" style="margin-bottom:.6rem">${a.package === 'platinum' && a.months > 0 ? 'الاشتراك الشهري في الباقة البلاتينية فيه شارة التوثيق هدية لمدة شهر، و' : ''}العميل بيشوف إن زول فود راجعت النقاط دي — علّم عليها كلها بعد ما تتأكد.</p>
       ${items.map((t, i) => html`<label class="check" style="margin:.35rem 0"><input type="checkbox" data-ck="${i}"> ${t}</label>`)}`,
-    foot: html`<button class="btn btn-primary" id="bk-ok" disabled>${a.package === 'platinum' ? '✓ فعّل الباقة ووثّق المتجر' : '✓ وثّق المتجر'}</button><button class="btn btn-ghost" data-close>إلغاء</button>`, onClose: () => { if (!done) resolve(false); } });
+    foot: html`<button class="btn btn-primary" id="bk-ok" disabled>${a.package === 'platinum' && a.months > 0 ? '✓ فعّل الباقة ووثّق المتجر' : '✓ وثّق المتجر'}</button><button class="btn btn-ghost" data-close>إلغاء</button>`, onClose: () => { if (!done) resolve(false); } });
     const ok = m.el.querySelector('#bk-ok');
     m.el.querySelectorAll('[data-ck]').forEach((c) => c.addEventListener('change', () => { ok.disabled = ![...m.el.querySelectorAll('[data-ck]')].every((x) => x.checked); }));
     ok.addEventListener('click', () => { done = true; m.close(); resolve(true); });

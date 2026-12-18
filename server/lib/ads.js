@@ -22,7 +22,7 @@ import { refUsed, assertFreshRef } from './payref.js';
 export const PACKAGES = {
   silver: { ar: 'الباقة الفضية', icon: '🥉', placements: ['section_top'], perks: ['شارة «⭐ مميز» على متجرك', 'ظهور في أعلى قسمك'] },
   gold: { ar: 'الباقة الذهبية', icon: '🥈', placements: ['section_top', 'home_featured'], perks: ['كل مزايا الفضية', 'ظهور في صف «مميز في زول فود» بالصفحة الرئيسية'] },
-  platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك', '🛡️ شارة «متجر موثّق» هدية لمدة شهر'] },
+  platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك', '🛡️ شارة «متجر موثّق» هدية لمدة شهر — مع الاشتراك الشهري فقط (ما مشمولة في الأسبوعي)'] },
 };
 export const PLACEMENTS = {
   banner: { ar: 'بانر أعلى الواجهة الرئيسية', icon: '🖼️' },
@@ -364,7 +364,7 @@ export function decideCampaign(id, action, actorId, note = '') {
       q.run("UPDATE ad_campaigns SET status = ?, decided_at = datetime('now'), decided_by = ?, note = ?, price = CASE WHEN ? = 'free' THEN 0 ELSE price END WHERE id = ?",
         startStatus(), actorId, note || (action === 'free' ? 'تفعيل مجاني من الإدارة' : null), action, id);
       if (action === 'approve') postAdCampaignPaid(q.get('SELECT * FROM ad_campaigns WHERE id = ?', id), actorId); // paid campaign → ad revenue in the ledger
-      if (a.kind === 'package' && a.package === 'platinum') giftBadge(a, actorId);
+      if (a.kind === 'package' && a.package === 'platinum' && a.months > 0) giftBadge(a, actorId); // the badge comes only with the monthly platinum subscription, never the weekly one
     });
   } else if (action === 'reject') {
     if (a.status !== 'submitted') throw conflict('الحملة ليست بانتظار التأكيد');
@@ -386,7 +386,8 @@ export function decideCampaign(id, action, actorId, note = '') {
   return getCampaign(id);
 }
 
-/** Platinum includes the verified badge free for one month (30 days from the campaign start). Skipped when the store
+/** The MONTHLY platinum subscription includes the verified badge free for one month (30 days from the campaign start);
+ *  platinum bought by the week has no badge. Skipped when the store
  *  already has a badge (paid or gift) covering that start. After the month the store subscribes to the badge itself. */
 export const GIFT_DAYS = 30;
 function giftBadge(a, actorId) {
