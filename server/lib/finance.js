@@ -6,6 +6,7 @@
 import { q, getSetting } from '../db.js';
 import { config } from '../config.js';
 import { citySql } from './auth.js';
+import { courierShareInfo } from './geo.js';
 import { weekBounds, remaining, STATEMENT_STATUS_AR } from './statements.js';
 
 export const ACCOUNTS = {
@@ -62,7 +63,7 @@ export function period({ preset, from, to } = {}, now = new Date()) {
     if (b - a > 400 * DAY) a = b - 400 * DAY; // a report never scans more than ~13 months at once
   }
   const localDate = (ms) => new Date(ms + OFF()).toISOString().slice(0, 10);
-  return { preset: p, label: PERIOD_AR[p], from: iso(a), to: iso(b), fromDate: localDate(a), toDate: localDate(b - 1), sharePct: Number(getSetting('courier_delivery_share_pct', 40)) };
+  return { preset: p, label: PERIOD_AR[p], from: iso(a), to: iso(b), fromDate: localDate(a), toDate: localDate(b - 1), sharePct: courierShareInfo().pct, shareText: courierShareInfo().text };
 }
 
 const inRange = (col) => `julianday(${col}) >= julianday(?) AND julianday(${col}) < julianday(?)`;

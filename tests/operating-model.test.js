@@ -115,6 +115,7 @@ test('scenarios 1-12 & 16: full lifecycle with offers, eligibility, 60/40 split,
   assert.equal(o1.length + o2.length, 1, 'one courier at a time');
   assert.equal((await offersOf(c3)).length, 0, 'courier in another city gets nothing');
   const [first, firstTok, otherTok] = o1.length ? [o1[0], c1, c2] : [o2[0], c2, c1];
+  assert.equal(first.share + first.tip, first.payout, 'the offer shows the delivery share and the tip apart, adding up to the payout');
   // rejection passes the offer to the next eligible courier
   await ok(api('POST', `/api/courier/offers/${first.id}/reject`, { token: firstTok }));
   const next = await offersOf(otherTok);

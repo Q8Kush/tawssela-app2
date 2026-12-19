@@ -44,6 +44,16 @@ export const PRICING_DEFAULTS = {
   extraPerKm: 3000,
   shares: [{ upTo: 5, pct: 60 }, { upTo: 12, pct: 50 }, { upTo: null, pct: 60 }],
 };
+/** The courier's share as people read it: one percent when flat, or the distance shares (e.g. «60% لحد 5 كم، 50% من 5 لحد 12 كم، 60% فوق 12 كم»). */
+export function courierShareInfo() {
+  const flat = Number(getSetting('courier_delivery_share_pct', 40));
+  const c = pricingConfig();
+  if (c.mode !== 'tiers') return { tiered: false, pct: flat, text: `${flat}%` };
+  const sh = [...c.shares].sort((a, b) => (a.upTo ?? 1e9) - (b.upTo ?? 1e9));
+  const text = sh.map((x, i) => `${x.pct}% ${x.upTo == null ? `فوق ${sh[i - 1]?.upTo ?? 0} كم` : `${i ? `من ${sh[i - 1].upTo} ` : ''}لحد ${x.upTo} كم`}`).join('، ');
+  return { tiered: true, pct: null, text };
+}
+
 export function pricingConfig() {
   const c = getSetting('delivery_pricing', null) || {};
   return { ...PRICING_DEFAULTS, ...c, tiers: (c.tiers?.length ? c.tiers : PRICING_DEFAULTS.tiers), shares: (c.shares?.length ? c.shares : PRICING_DEFAULTS.shares) };

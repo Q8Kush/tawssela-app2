@@ -119,7 +119,7 @@ export function registerCourier(r) {
         ? { store_name: `📦 مشوار: ${o.errand_item}`, store_address: `${o.pickup_label} — ${o.pickup_details}`, logo: '📦', errand: true }
         : { store_name: o.store_name, store_address: o.store_address, logo: o.logo }),
       vertical: o.vertical, address_label: o.address_label, toStoreKm: f.distance_km, tripKm: o.distance_km,
-      payout: payout(o), deliveryFee: o.courier_fee, sharePct: o.courier_share_pct ?? sharePct(), payment: o.kind === 'errand' ? 'مدفوع مسبقاً لزول فود — لا تحصيل' : 'العميل يدفع للمتجر مباشرة — لا تحصيل',
+      payout: payout(o), share: payout(o) - (o.tip || 0), tip: o.tip || 0, deliveryFee: o.courier_fee, sharePct: o.courier_share_pct ?? sharePct(), payment: o.kind === 'errand' ? 'مدفوع مسبقاً لزول فود — لا تحصيل' : 'العميل يدفع للمتجر مباشرة — لا تحصيل',
     };
   };
   r.get('/api/courier/offers', guard, ({ user }) => {

@@ -2,7 +2,7 @@
 import { supportPhone } from './public.js';
 import { managerWaiting, EMP } from '../lib/appchat.js';
 import { q, tx, getSetting, setSetting, arNorm } from '../db.js';
-import { surgeConfig, surgeNow, pricingConfig, tierFee, courierPctFor } from '../lib/geo.js';
+import { surgeConfig, surgeNow, pricingConfig, tierFee, courierPctFor, courierShareInfo } from '../lib/geo.js';
 import { bad, notFound, conflict } from '../lib/http.js';
 import { v, parse, parsePartial, phone, password } from '../lib/validate.js';
 import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
@@ -1294,7 +1294,7 @@ export function registerAdmin(r) {
       payments: { fromStores: paid('store', 'to_platform'), toStores: paid('store', 'from_platform'), toCouriers: paid('courier', 'from_platform') },
       pendingVerification: q.get("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS s FROM statement_payments WHERE status = 'pending_verification'"),
       needsReview: q.get('SELECT COUNT(*) AS n FROM orders WHERE needs_review = 1').n,
-      sharePct: Number(getSetting('courier_delivery_share_pct', 40)),
+      sharePct: courierShareInfo().pct, shareText: courierShareInfo().text,
     };
   });
   // ---------- Daily close & payouts («الصرف اليومي») ----------

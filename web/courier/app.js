@@ -96,7 +96,8 @@ async function pageHome() {
       <div class="row between"><b class="num">#${r.code}</b><span class="badge solid">⏱️ <span class="num" data-cd="${r.secondsLeft}">${r.secondsLeft}</span> ث</span></div>
       <div class="route"><span>🏪</span><span><b>${r.store_name}</b><div class="tiny muted">${r.store_address}${r.toStoreKm !== null ? html` · يبعد <span class="num">${r.toStoreKm}</span> كم` : ''}</div></span>
         <span>🏠</span><span><b>${r.address_label}</b><div class="tiny muted">مسافة التوصيل <span class="num">${r.tripKm}</span> كم</div></span></div>
-      <div class="row between"><div><div class="tiny muted">أجرتك (${r.sharePct ?? st.me.sharePct}% من رسوم التوصيل + الإكرامية)</div><b class="orange" style="font-size:1.15rem">${money(r.payout)}</b></div>
+      <div class="row between"><div><div class="tiny muted">أجرتك</div><b class="orange" style="font-size:1.15rem">${money(r.payout)}</b>
+          <div class="tiny muted">${money(r.share ?? r.payout)} (${r.sharePct ?? st.me.sharePct}% من رسوم التوصيل ${money(r.deliveryFee)})${r.tip ? html` + إكرامية ${money(r.tip)}` : ''}</div></div>
         <div class="tiny muted" style="max-width:45%;text-align:left">${r.payment}</div></div>
       <div class="row" style="margin-top:.7rem"><button class="btn btn-primary grow" data-act="accept" data-id="${r.id}">قبول</button><button class="btn btn-ghost" data-act="reject" data-id="${r.id}">اعتذار</button></div>
     </div>`)}`);

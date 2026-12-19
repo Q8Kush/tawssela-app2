@@ -29,6 +29,8 @@ test('the courier gets 60% up to 5 km, 50% up to 12 km, 60% beyond — every ban
   }
   assert.match(K.policyNumbers().courierShare, /60% لحد 5 كم، 50% من 5 لحد 12 كم، 60% فوق 12 كم/);
   assert.match(G.pricingText(), /حتى 3 كم: 10,000/);
+  // finance pages read the share from the same place: no stale single percent while the tiers are on
+  assert.deepEqual(G.courierShareInfo(), { tiered: true, pct: null, text: K.policyNumbers().courierShare });
 });
 
 test('the owner can switch back to the per-city formula and a single share', () => {
@@ -37,6 +39,7 @@ test('the owner can switch back to the per-city formula and a single share', () 
   assert.equal(G.deliveryFee({ id: 0, base_fee: 2000, per_km: 500 }, 4), 3000);
   assert.equal(G.courierPctFor(20), 40);
   assert.equal(G.pricingText(), null);
+  assert.deepEqual(G.courierShareInfo(), { tiered: false, pct: 40, text: '40%' });
 });
 
 test('a price list saved earlier with 40% up to 5 km is moved to 60% once; later edits by the owner stay', async () => {

@@ -3,7 +3,7 @@
 // Staff employees get the full handbook; customer-facing replies get only the public part.
 import { getSetting } from '../db.js';
 import { loyaltyConfig } from '../lib/loyalty.js';
-import { pricingConfig, pricingText } from '../lib/geo.js';
+import { pricingText, courierShareInfo } from '../lib/geo.js';
 
 const n = (k, d) => Number(getSetting(k, d));
 const pad = (h) => `${String(h).padStart(2, '0')}:00`;
@@ -14,7 +14,7 @@ export function policyNumbers() {
   return {
     close: pad(close), courierPayBy: pad((close + 1) % 24), courierPct: n('courier_delivery_share_pct', 40),
     // the courier's share grows with distance when the tier table is on
-    courierShare: (() => { const c = pricingConfig(); if (c.mode !== 'tiers') return `${n('courier_delivery_share_pct', 40)}%`; const sh = [...c.shares].sort((a, b) => (a.upTo ?? 1e9) - (b.upTo ?? 1e9)); return sh.map((x, i) => `${x.pct}% ${x.upTo == null ? `فوق ${sh[i - 1]?.upTo ?? 0} كم` : `${i ? `من ${sh[i - 1].upTo} ` : ''}لحد ${x.upTo} كم`}`).join('، '); })(),
+    courierShare: courierShareInfo().text,
     feeTable: pricingText(),
     acceptMin: n('merchant_accept_timeout_min', 8), acceptPaidMin: n('merchant_accept_timeout_paid_min', 20),
     remindMin: n('payment_check_remind_min', 3), escalateMin: n('payment_check_escalate_min', 8),
