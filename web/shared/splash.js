@@ -6,8 +6,6 @@
   // after a touch, so it plays when the opening screen is allowed to (an installed app often is), else on the first touch
   // while it shows, and again when an order is placed or delivered (window.zolSound). Off in settings: zol_sound=off.
   var snd = null;
-  // load it right away (from the app's own saved copy) so it starts exactly with the logo, not a moment later
-  try { if (localStorage.getItem('zol_sound') !== 'off') { snd = new Audio('/shared/zol-sound.m4a'); snd.preload = 'auto'; snd.volume = 0.8; snd.load(); } } catch (e) { /* ignore */ }
   function soundOn() { try { return localStorage.getItem('zol_sound') !== 'off'; } catch (e) { return true; } }
   window.zolSound = function () {
     if (!soundOn()) return Promise.resolve(false);
@@ -61,10 +59,7 @@
       el.classList.add('sp-out');
       setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 450);
     };
-    var played = false;
-    window.zolSound().then(function (ok) { played = ok; });
-    // not allowed to start by itself: the first touch on the opening screen plays it (and skips the screen)
-    el.addEventListener('pointerdown', function () { if (!played) { played = true; window.zolSound(); } });
+    // the opening sound waits for the real app (Google Play): phones block a web app's sound before a touch (owner, Dec 2026)
     el.addEventListener('click', close);
     setTimeout(close, MS);
     setTimeout(close, 6000); // never stay
