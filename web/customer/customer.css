@@ -367,3 +367,13 @@ html[data-app="customer"] .chip { min-height: 36px; }
   .c-app { padding-bottom: calc(var(--nav-h) + max(6px, calc(var(--safe-bottom) - 12px)) + 22px); }
   .cart-bar { bottom: calc(var(--nav-h) + max(6px, calc(var(--safe-bottom) - 12px)) + 10px); }
 }
+
+/* section tabs on the home page: المطاعم | الصيدليات | السوبر ماركت */
+.sec-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-top: .7rem; border-radius: 18px; background: var(--surface, #fff); border: 1px solid var(--line, #ECE8E1); box-shadow: 0 4px 14px rgba(20,16,10,.05); }
+.sec-tabs a { display: flex; align-items: center; justify-content: center; gap: .35rem; min-height: 44px; padding: .4rem .3rem; border-radius: 14px; font-weight: 700; font-size: .95rem; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.sec-tabs a span { font-size: 1.1rem; }
+.sec-tabs a small { font-size: .7rem; font-weight: 600; color: var(--muted, #6B6670); background: var(--canvas-2, #F3F0EA); border-radius: 999px; padding: 0 .4rem; line-height: 1.5; }
+.sec-tabs a.active { background: var(--brand-deep, #111); color: #fff; }
+.sec-tabs a.active small { background: var(--orange); color: #fff; }
+@media (max-width: 380px) { .sec-tabs a { font-size: .85rem; } .sec-tabs a small { display: none; } }
+html[data-app="customer"] .chip { display: inline-flex; align-items: center; justify-content: center; }

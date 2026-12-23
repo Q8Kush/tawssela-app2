@@ -1231,7 +1231,9 @@ const MIGRATIONS = [
   ['users', 'fraud_block_reason', 'TEXT'],
   ['users', 'fraud_contact_alert_at', 'TEXT'],
   ['users', 'fraud_reset_at', 'TEXT'], // the owner lifted a block: strikes are counted again from here (the record is kept)
-  ['orders', 'paid_by', 'TEXT'], // 'wallet': the customer paid from his ZOL FOOD wallet; ZOL FOOD pays the store at the daily close
+  ['orders', 'paid_by', 'TEXT'],
+  ['banners', 'vertical', 'TEXT'], // restaurant | pharmacy | supermarket — each section shows only its own banners (NULL: guessed from the theme)
+  ['banners', 'placement', "TEXT NOT NULL DEFAULT 'top'"], // top | mid — the strip at the top of the section or the one in the middle // 'wallet': the customer paid from his ZOL FOOD wallet; ZOL FOOD pays the store at the daily close
   ['statements', 'dispute_count', 'INTEGER NOT NULL DEFAULT 0'], // a store may dispute a statement once; after the review it pays or talks to support // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 

@@ -125,7 +125,7 @@ function renderTop({ search = true, title = null, back = null } = {}) {
         ${api.token ? '' : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
       </div>
     </div>`}
-    ${search ? html`<form class="searchbar" data-search><span>🔍</span><input name="q" placeholder="ابحث عن مطعم، أكلة سودانية، وجبات سريعة، صيدلية، أو سوبر ماركت..." autocomplete="off" aria-label="بحث"></form>` : ''}`);
+    ${search ? html`<form class="searchbar" data-search><span>🔍</span><input name="q" placeholder="ابحث عن مطعم، أكلة، دواء أو أي منتج..." autocomplete="off" aria-label="بحث"></form>` : ''}`);
   const f = top.querySelector('[data-search]');
   f?.addEventListener('submit', (e) => { e.preventDefault(); const qv = new FormData(f).get('q').trim(); if (qv) location.hash = `#/search?q=${encodeURIComponent(qv)}`; });
   if (api.token) api.cached('/api/notifications').then((d) => { const dot = $('#nav-acct-dot'); if (dot) { dot.textContent = d.unread || ''; dot.hidden = !d.unread; } }).catch(() => {});
@@ -225,41 +225,54 @@ const QUICK = [['🍲', 'سوداني', 'restaurant'], ['🥣', 'فطور', 'res
   ['🍗', 'فرايد تشيكن', 'restaurant'], ['🍖', 'مشويات', 'restaurant'], ['🐟', 'أسماك', 'restaurant'], ['💊', 'صيدلية', 'pharmacy'], ['🛒', 'بقالة', 'supermarket']];
 const THEME_BG = { orange: 'grad-orange', black: 'grad-black', sudanese: 'grad-sudanese', fastfood: 'grad-fastfood', pharmacy: 'grad-pharmacy', supermarket: 'grad-supermarket' };
 
-async function pageHome() {
+// The home page is one section at a time (owner, Dec 2026): restaurants when the app opens, then pharmacies or
+// supermarkets from the tabs — each with only its own stores and its own banners (top and middle).
+const SECTIONS = [['restaurant', '🍽️', 'المطاعم', 'مطعم'], ['pharmacy', '💊', 'الصيدليات', 'صيدلية'], ['supermarket', '🛒', 'السوبر ماركت', 'متجر']];
+async function pageHome({ query } = {}) {
   renderTop();
   if (!state.cityId) return chooseCity(true);
-  view.innerHTML = '<div class="skeleton" style="height:172px;margin-top:.5rem"></div><div class="grid grid-3" style="margin-top:1rem"><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:100px"></div></div>';
-  const d = await api.cached(`/api/home?cityId=${state.cityId}${pointQs()}`);
+  if (query?.s && SECTIONS.some(([k]) => k === query.s)) state.vertical = query.s;
+  const v = state.vertical || 'restaurant';
+  view.innerHTML = '<div class="skeleton" style="height:46px;margin-top:.6rem;border-radius:16px"></div><div class="skeleton" style="height:150px;margin-top:.8rem"></div><div class="skeleton" style="height:120px;margin-top:1rem"></div>';
+  const d = await api.cached(`/api/home?cityId=${state.cityId}&vertical=${v}${pointQs()}`);
   state.home = d;
+  const [, , title, unit] = SECTIONS.find(([k]) => k === v);
   const mid = d.midBanners || [];
-  const midSlider = slider('slides2', mid, d.adSpaces?.bannerMid, 'بانر في وسط الصفحة الرئيسية — يشوفه كل عميل وهو يتصفّح', 'mid');
+  const midSlider = slider('slides2', mid, d.adSpaces?.bannerMid, `بانر في وسط صفحة ${title} — يشوفه كل عميل وهو يتصفّح`, 'mid');
+  const featured = d.sections.find((x) => x.key === 'featured');
+  const list = d.stores || [];
+  const MID_AT = Math.min(4, list.length);
   mount(view, html`
-    ${slider('slides', d.banners, d.adSpaces?.banner, 'اعرض متجرك لكل عملاء المدينة في أعلى الواجهة الرئيسية')}
+    <nav class="sec-tabs" aria-label="الأقسام">${SECTIONS.map(([k, e, t]) => html`<a href="#/?s=${k}" class="${k === v ? 'active' : ''}" data-sec="${k}"><span>${e}</span>${t}<small class="num">${d.counts[k] || 0}</small></a>`)}</nav>
     ${d.surge ? html`<div class="alert warn small" style="margin-top:.8rem">⚡ ${d.surge.reason} — رسوم التوصيل أعلى بـ <span class="num">${d.surge.pct}%</span> حالياً</div>` : ''}
     ${!d.city.active ? html`<div class="alert warn" style="margin-top:1rem">⏳ خدمة التوصيل غير متاحة حالياً في ${d.city.name_ar}. قريباً جداً! يمكنك اختيار مدينة أخرى.</div>` : ''}
-    <div class="verticals">
-      <a class="vtile" href="#/v/restaurant"><span class="e">🍽️</span><div><h3>المطاعم</h3><span class="tiny"><span class="num">${d.counts.restaurant}</span> مطعم</span></div></a>
-      <a class="vtile dark" href="#/v/pharmacy"><span class="e">💊</span><div><h3>الصيدليات</h3><span class="tiny"><span class="num">${d.counts.pharmacy}</span> صيدلية</span></div></a>
-      <a class="vtile" href="#/v/supermarket"><span class="e">🛒</span><div><h3>السوبر ماركت</h3><span class="tiny"><span class="num">${d.counts.supermarket}</span> متجر</span></div></a>
-    </div>
+    ${slider('slides', d.banners, d.adSpaces?.banner, `اعرض متجرك لكل عملاء المدينة في أعلى صفحة ${title}`)}
+    ${d.tags?.length ? html`<div class="section"><div class="chips">${d.tags.map((t) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t)}">${t}</a>`)}</div></div>` : ''}
     <div id="favrow"></div>
-    <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
-    ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
-      <a class="dish" href="#/store/${p.store_id}?p=${p.id}">${media(p.image, { emoji: '🍽️' })}<div class="small bold ellipsis" style="margin-top:.35rem">${p.name}</div><div class="tiny muted ellipsis">${p.store_name}</div><div class="small orange bold">${money(p.price)}</div></a>`)}</div></div>` : ''}
-    ${d.adSpaces?.featured && !d.sections.some((s) => s.key === 'featured') ? html`<div class="section sponsored"><div class="section-head"><h3>مميز في زول فود ⭐</h3></div><div class="hscroll">${adSpaceCard()}</div></div>` : ''}
-    ${d.sections.map((s, k) => html`${k === Math.min(2, d.sections.length - 1) ? midSlider : ''}<div class="section ${s.sponsored ? 'sponsored' : ''}"><div class="section-head"><h3>${s.title}</h3>${s.stores.length > 2 ? html`<a class="small orange bold" href="#/v/all?section=${s.key}">عرض الكل</a>` : ''}</div><div class="hscroll">${s.stores.map(storeCard)}${s.key === 'featured' && d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>`)}
-    ${!d.sections.length ? midSlider : ''}
-    ${d.city.active && !d.sections.length ? html`<div class="empty"><div class="big">🏪</div>لا توجد متاجر في هذه المدينة بعد</div>` : ''}
+    ${featured?.stores.length || d.adSpaces?.featured ? html`<div class="section sponsored"><div class="section-head"><h3>مميز ⭐</h3></div><div class="hscroll">${(featured?.stores || []).map(storeCard)}${d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>` : ''}
+    <div class="row between" style="margin:1.1rem 0 .6rem"><div><h3>كل ${title}</h3><span class="small muted"><span class="num">${list.length}</span> ${unit}</span></div>
+      <div class="view-toggle" role="group" aria-label="طريقة العرض">
+        <button type="button" data-view="list" class="${storeView() === 'list' ? 'active' : ''}" aria-label="عرض قائمة (عمود)" title="قائمة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></button>
+        <button type="button" data-view="grid" class="${storeView() === 'grid' ? 'active' : ''}" aria-label="عرض شبكة" title="شبكة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button></div></div>
+    ${list.length ? html`<div class="slist ${storeView() === 'grid' ? 'as-grid' : ''}">${list.slice(0, MID_AT).map(storeCard)}</div>
+      ${midSlider}
+      ${list.length > MID_AT ? html`<div class="slist ${storeView() === 'grid' ? 'as-grid' : ''}" style="margin-top:1rem">${list.slice(MID_AT).map(storeCard)}</div>` : ''}`
+    : html`${midSlider}${d.city.active ? html`<div class="empty"><div class="big">🏪</div>ما في ${title} في المدينة دي لسه</div>` : ''}`}
     ${siteFooter()}
   `);
+  view.querySelectorAll('[data-view]').forEach((btn) => btn.addEventListener('click', () => {
+    try { localStorage.setItem('tw_store_view', btn.dataset.view); } catch { /* private mode */ }
+    view.querySelectorAll('.slist').forEach((x) => x.classList.toggle('as-grid', btn.dataset.view === 'grid'));
+    view.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === btn));
+  }));
   trackAds(view);
   rowArrows(view);
   if (api.token) api.get(`/api/customer/favorites?cityId=${state.cityId}`).then((f) => {
     fav.ids = f.ids;
     const box = $('#favrow');
-    if (box && f.stores.length) { mount(box, html`<div class="section"><div class="section-head"><h3>❤️ مفضلتك</h3></div><div class="hscroll">${f.stores.map(storeCard)}</div></div>`); rowArrows(box); }
+    const mine = f.stores.filter((x) => !x.vertical || x.vertical === v);
+    if (box && mine.length) { mount(box, html`<div class="section"><div class="section-head"><h3>❤️ مفضلتك</h3></div><div class="hscroll">${mine.map(storeCard)}</div></div>`); rowArrows(box); }
   }).catch(() => {});
-  // Auto-rotating banner strips (top + middle)
   rotate('slides', d.banners.length + (d.adSpaces?.banner ? 1 : 0));
   rotate('slides2', mid.length + (d.adSpaces?.bannerMid ? 1 : 0));
 }
@@ -300,6 +313,7 @@ async function pageVertical({ params, query }) {
   if (!state.cityId) return chooseCity(true); // opened from a shared link before choosing a city
   renderTop();
   const v = params.vertical;
+  if (SECTIONS.some(([k]) => k === v) && !query.tag && !query.section && !query.sort && !query.free) { location.replace(`#/?s=${v}`); return; }
   const titles = { restaurant: 'المطاعم 🍽️', pharmacy: 'الصيدليات 💊', supermarket: 'السوبر ماركت 🛒', all: 'كل المتاجر' };
   const sort = query.sort || 'recommended';
   const tags = v === 'restaurant' ? ['سوداني', 'فطور', 'وجبات سريعة', 'برجر', 'شاورما', 'بيتزا', 'مشويات', 'أسماك', 'فرايد تشيكن'] : [];

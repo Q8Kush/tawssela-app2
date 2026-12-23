@@ -112,8 +112,13 @@ export function registerPublic(r) {
   r.get('/api/home', ({ query }) => {
     const city = cityOr404(query.cityId);
     const point = pointFrom(query);
-    const promo = cityPromotions(city.id);
-    const stores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved'", city.id).map((s) => storeCard(s, city, point));
+    // The home page is one section at a time (owner, Dec 2026): restaurants by default, or pharmacies / supermarkets —
+    // only that section's stores, its own banners and its own paid places.
+    const vertical = ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : 'restaurant';
+    const promo0 = cityPromotions(city.id);
+    const promo = Object.fromEntries(Object.entries(promo0).map(([k, list]) => [k, Array.isArray(list) ? list.filter((a) => a.vertical === vertical) : list]));
+    const allStores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved' AND is_system = 0", city.id);
+    const stores = allStores.filter((s) => s.vertical === vertical).map((s) => storeCard(s, city, point));
     const byId = new Map(stores.map((s) => [s.id, s]));
     const withAd = (a) => { const s = byId.get(a.store_id); return s ? { ...s, ad: a.id, adLabel: adLabel(a) } : null; };
     const badge = new Map(); // every store with a live paid promotion shows its label everywhere
@@ -123,19 +128,23 @@ export function registerPublic(r) {
     const adBanner = (a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) });
     const sponsors = citySponsors(city.id);
     const spBanner = (x) => ({ id: `sp${x.id}`, sponsor: x.id, sponsored: true, advertiser: x.advertiser, title: x.title, subtitle: x.subtitle, image: x.image, theme: x.theme, target_type: x.link ? 'url' : 'none', target_value: x.link || '' });
-    const midBanners = [...promo.banner_mid.filter((a) => byId.has(a.store_id)).map(adBanner), ...sponsors.filter((x) => x.placement === 'banner_mid').map(spBanner)];
+    const ownBanners = (placement) => q.all(`SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) AND COALESCE(placement, 'top') = ?
+      AND COALESCE(vertical, CASE WHEN theme = 'pharmacy' OR (target_type = 'vertical' AND target_value = 'pharmacy') THEN 'pharmacy'
+        WHEN theme = 'supermarket' OR (target_type = 'vertical' AND target_value = 'supermarket') THEN 'supermarket' ELSE 'restaurant' END) = ? ORDER BY sort, id`, city.id, placement, vertical);
+    const midBanners = [...promo.banner_mid.filter((a) => byId.has(a.store_id)).map(adBanner), ...sponsors.filter((x) => x.placement === 'banner_mid').map(spBanner), ...ownBanners('mid')];
     const banners = [
       ...sponsors.filter((x) => x.placement === 'banner').map(spBanner),
       ...promo.banner.filter((a) => byId.has(a.store_id)).map((a) => ({ id: `ad${a.id}`, ad: a.id, sponsored: true, title: a.banner_title || a.store_name, subtitle: a.banner_subtitle, image: a.banner_image, emoji: byId.get(a.store_id).logo, theme: a.banner_theme, target_type: 'store', target_value: String(a.store_id) })),
-      ...q.all('SELECT * FROM banners WHERE active = 1 AND (city_id IS NULL OR city_id = ?) ORDER BY sort, id', city.id),
+      ...ownBanners('top'),
     ];
     const uniq = (list) => { const seen = new Set(); return list.filter((x) => x && !seen.has(x.id) && seen.add(x.id)); };
     const featuredRow = uniq(promo.home_featured.map(withAd));
     const suggestedRow = uniq(promo.performance.map(withAd)).filter((s) => !featuredRow.some((f) => f.id === s.id));
     const openFirst = (a, b) => Number(b.open) - Number(a.open);
     const featuredDishes = q.all(`SELECT p.id, p.name, p.price, p.image, p.store_id, s.name AS store_name, s.logo FROM products p JOIN stores s ON s.id = p.store_id
-      WHERE s.city_id = ? AND s.approval_status = 'approved' AND p.featured = 1 AND p.active = 1 AND p.in_stock = 1 ORDER BY p.id LIMIT 12`, city.id);
+      WHERE s.city_id = ? AND s.vertical = ? AND s.approval_status = 'approved' AND p.featured = 1 AND p.active = 1 AND p.in_stock = 1 ORDER BY p.id LIMIT 12`, city.id, vertical);
     return {
+      vertical,
       city: { id: city.id, name_ar: city.name_ar, active: !!city.active },
       banners,
       midBanners,
@@ -151,7 +160,9 @@ export function registerPublic(r) {
         { key: 'free', title: 'توصيل مجاني 🎁', stores: stores.filter((s) => s.freeDelivery).sort(openFirst) },
         { key: 'near', title: 'الأقرب إليك 📍', stores: [...stores].sort((a, b) => openFirst(a, b) || a.distanceKm - b.distanceKm).slice(0, 10) },
       ].filter((s) => s.stores.length) : [],
-      counts: Object.fromEntries(VERTICALS.map((v) => [v.key, stores.filter((s) => s.vertical === v.key).length])),
+      counts: Object.fromEntries(VERTICALS.map((v) => [v.key, allStores.filter((s) => s.vertical === v.key).length])),
+      stores: city.active ? [...stores].sort((a, b) => Number(b.open) - Number(a.open) || Number(!!b.featured) - Number(!!a.featured) || (b.rating || 0) - (a.rating || 0)) : [],
+      tags: [...new Set(stores.flatMap((s) => s.tags))].slice(0, 14),
       // Free promotion spaces (shown as a tasteful «أعلن هنا» invitation linking stores to «روّج متجرك»).
       adSpaces: (() => { const c = adsConfig(); return c.enabled && city.active ? { banner: Math.max(0, c.slots.banner.capacity - promo.banner.length), bannerMid: Math.max(0, c.slots.banner_mid.capacity - midBanners.length), featured: Math.max(0, c.slots.home_featured.capacity - featuredRow.length) } : null; })(),
     };

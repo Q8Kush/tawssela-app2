@@ -1288,9 +1288,9 @@ async function pageBanners() {
   const c = shell('banners', 'الواجهة والصور المتغيرة', can('content.manage') ? html`<button class="btn btn-primary" id="addb">+ بانر جديد</button>` : '');
   if (!can('content.view')) return denied(c);
   const { banners } = await api.get('/api/admin/banners');
-  mount(c, html`<p class="muted small" style="margin-bottom:1rem">البانرات تدور تلقائياً في أعلى الصفحة الرئيسية للعملاء بالترتيب الظاهر هنا.</p>
+  mount(c, html`<p class="muted small" style="margin-bottom:1rem">كل قسم (المطاعم، الصيدليات، السوبر ماركت) له بانراته في أعلى صفحته ووسطها — البانر يظهر في قسمه فقط، بالترتيب الظاهر هنا.</p>
     <div class="grid grid-3">${banners.map((b, i) => html`<div class="card" style="${b.active ? '' : 'opacity:.55'}">${bannerPreview(b)}
-      <div class="row between" style="margin-top:.6rem"><span class="small">${b.active ? html`<span class="badge green">ظاهر</span>` : html`<span class="badge">مخفي</span>`} ${b.city_name ? html`<span class="badge">${b.city_name}</span>` : html`<span class="badge">كل المدن</span>`}</span>
+      <div class="row between" style="margin-top:.6rem"><span class="small">${b.active ? html`<span class="badge green">ظاهر</span>` : html`<span class="badge">مخفي</span>`} ${b.city_name ? html`<span class="badge">${b.city_name}</span>` : html`<span class="badge">كل المدن</span>`} <span class="badge">${SECTION_AR[guessVertical(b)]}</span> <span class="badge">${b.placement === 'mid' ? 'وسط' : 'أعلى'}</span></span>
         <span class="tiny muted">${{ none: 'بدون رابط', store: 'متجر', vertical: 'قطاع', search: 'بحث' }[b.target_type]} ${b.target_value}</span></div>
       ${can('content.manage') ? html`<div class="row" style="margin-top:.6rem"><button class="btn btn-sm btn-outline" data-act="edit" data-id="${b.id}">تعديل</button><button class="btn btn-sm btn-ghost" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="أعلى">▲</button><button class="btn btn-sm btn-ghost" data-act="down" data-i="${i}" ${i === banners.length - 1 ? 'disabled' : ''} aria-label="أسفل">▼</button><span class="grow"></span><button class="btn btn-sm btn-danger" data-act="del" data-id="${b.id}">حذف</button></div>` : ''}</div>`)}</div>`);
   const reorder = async (i, j) => { const ids = banners.map((b) => b.id); [ids[i], ids[j]] = [ids[j], ids[i]]; await api.post('/api/admin/banners/reorder', { ids }).catch(errorToast); router.run(); };
@@ -1302,8 +1302,11 @@ async function pageBanners() {
   });
   $('#addb')?.addEventListener('click', () => bannerForm());
 }
+const guessVertical = (b) => b.vertical || (b.theme === 'pharmacy' || (b.target_type === 'vertical' && b.target_value === 'pharmacy') ? 'pharmacy' : b.theme === 'supermarket' || (b.target_type === 'vertical' && b.target_value === 'supermarket') ? 'supermarket' : 'restaurant');
+const SECTION_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت' };
 async function bannerForm(b = null) {
-  const cur = { title: '', subtitle: '', image: '', emoji: '🍔🍟', theme: 'orange', target_type: 'none', target_value: '', city_id: null, active: true, ...b, active: b ? !!b.active : true };
+  const cur = { title: '', subtitle: '', image: '', emoji: '🍔🍟', theme: 'orange', target_type: 'none', target_value: '', city_id: null, active: true, placement: 'top', ...b, active: b ? !!b.active : true };
+  cur.vertical = guessVertical(cur);
   const m = modal({
     title: b ? 'تعديل البانر' : 'بانر جديد', wide: true,
     body: html`<div id="bp"></div><form id="bf" class="grid grid-2" style="margin-top:1rem">
@@ -1313,6 +1316,8 @@ async function bannerForm(b = null) {
       <div class="field"><label>إيموجي العرض</label><input class="input" name="emoji" maxlength="24" value="${cur.emoji}"></div>
       <div class="field"><label>نوع الرابط</label><select class="input" name="target_type">${[['none', 'بدون'], ['store', 'متجر (رقم المتجر)'], ['vertical', 'قطاع'], ['search', 'كلمة بحث']].map(([k, v]) => html`<option value="${k}" ${cur.target_type === k ? 'selected' : ''}>${v}</option>`)}</select></div>
       <div class="field"><label>قيمة الرابط</label><input class="input" name="target_value" maxlength="80" value="${cur.target_value}" placeholder="مثال: سوداني أو restaurant أو 4"></div>
+      <div class="field"><label>القسم</label><select class="input" name="vertical">${Object.entries(SECTION_AR).map(([k, v]) => html`<option value="${k}" ${cur.vertical === k ? 'selected' : ''}>${v}</option>`)}</select></div>
+      <div class="field"><label>المكان</label><select class="input" name="placement"><option value="top" ${cur.placement !== 'mid' ? 'selected' : ''}>أعلى الصفحة</option><option value="mid" ${cur.placement === 'mid' ? 'selected' : ''}>وسط الصفحة</option></select></div>
       <div class="field"><label>المدينة</label><select class="input" name="city_id" data-type="number"><option value="">كل المدن</option>${st.meta.cities.map((x) => html`<option value="${x.id}" ${cur.city_id === x.id ? 'selected' : ''}>${x.name_ar}</option>`)}</select></div>
       <div class="field"><label>صورة الخلفية (اختياري)</label><div class="row"><label class="btn btn-outline btn-sm grow"><input type="file" accept="image/*" class="sr-only" id="bimg">📷 رفع صورة</label><button type="button" class="btn btn-sm btn-ghost" id="bclr">إزالة</button></div></div>
       <label class="check"><input type="checkbox" name="active" ${cur.active ? 'checked' : ''}> ظاهر للعملاء</label></form>`,

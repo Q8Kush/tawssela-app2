@@ -887,13 +887,14 @@ export function registerAdmin(r) {
     title: v.str({ min: 2, max: 80 }), subtitle: v.str({ max: 160, optional: true }), image: v.str({ max: 300, optional: true }), emoji: v.str({ max: 24, optional: true }),
     theme: v.oneOf(['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 'supermarket']), target_type: v.oneOf(['none', 'store', 'vertical', 'search']),
     target_value: v.str({ max: 80, optional: true }), city_id: v.int({ min: 1, optional: true }), active: v.bool(), sort: v.int({ min: 0, max: 1000, optional: true }),
+    vertical: v.oneOf(['restaurant', 'pharmacy', 'supermarket'], { optional: true }), placement: v.oneOf(['top', 'mid'], { optional: true }),
   };
   r.get('/api/admin/banners', P('content.view'), () => ({ banners: q.all('SELECT b.*, c.name_ar AS city_name FROM banners b LEFT JOIN cities c ON c.id = b.city_id ORDER BY b.sort, b.id') }));
   r.post('/api/admin/banners', P('content.manage'), ({ user, body }) => {
     const b = parse(bannerShape, body);
     const sort = b.sort ?? (q.get('SELECT COALESCE(MAX(sort),0) + 1 AS n FROM banners').n);
-    const id = Number(q.run('INSERT INTO banners(title, subtitle, image, emoji, theme, target_type, target_value, city_id, active, sort) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, sort).lastInsertRowid);
+    const id = Number(q.run('INSERT INTO banners(title, subtitle, image, emoji, theme, target_type, target_value, city_id, active, sort, vertical, placement) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, sort, b.vertical || 'restaurant', b.placement || 'top').lastInsertRowid);
     audit(user, 'banner.created', 'banner', id, { title: b.title });
     return { banner: q.get('SELECT * FROM banners WHERE id = ?', id) };
   });
@@ -902,8 +903,8 @@ export function registerAdmin(r) {
     const cur = q.get('SELECT * FROM banners WHERE id = ?', id);
     if (!cur) throw notFound('البانر غير موجود');
     const b = parse(bannerShape, body);
-    q.run('UPDATE banners SET title=?, subtitle=?, image=?, emoji=?, theme=?, target_type=?, target_value=?, city_id=?, active=?, sort=? WHERE id=?',
-      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, b.sort ?? cur.sort, id);
+    q.run('UPDATE banners SET title=?, subtitle=?, image=?, emoji=?, theme=?, target_type=?, target_value=?, city_id=?, active=?, sort=?, vertical=?, placement=? WHERE id=?',
+      b.title, b.subtitle || '', b.image || '', b.emoji || '', b.theme, b.target_type, b.target_value || '', b.city_id, b.active ? 1 : 0, b.sort ?? cur.sort, b.vertical || cur.vertical, b.placement || cur.placement || 'top', id);
     audit(user, 'banner.updated', 'banner', id, { title: b.title, active: b.active });
     return { banner: q.get('SELECT * FROM banners WHERE id = ?', id) };
   });

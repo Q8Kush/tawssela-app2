@@ -24,10 +24,13 @@ export const PACKAGES = {
   gold: { ar: 'الباقة الذهبية', icon: '🥈', placements: ['section_top', 'home_featured'], perks: ['كل مزايا الفضية', 'ظهور في صف «مميز في زول فود» بالصفحة الرئيسية'] },
   platinum: { ar: 'الباقة البلاتينية', icon: '🥇', placements: ['section_top', 'home_featured', 'banner'], perks: ['كل مزايا الذهبية', 'بانر إعلاني في واجهة التطبيق', 'إشعار ترويجي واحد لعملاء مدينتك', '🛡️ شارة «متجر موثّق» هدية لمدة شهر — مع الاشتراك الشهري فقط (ما مشمولة في الأسبوعي)'] },
 };
+// Every place is per section (owner, Dec 2026): restaurants, pharmacies and supermarkets each have their own page with
+// their own 5 top banners, 5 middle banners and featured row — a store books the places of its own section.
+export const PER_VERTICAL = ['banner', 'banner_mid', 'home_featured', 'section_top'];
 export const PLACEMENTS = {
-  banner: { ar: 'بانر أعلى الواجهة الرئيسية', icon: '🖼️' },
-  banner_mid: { ar: 'بانر وسط الصفحة الرئيسية', icon: '🎞️' },
-  home_featured: { ar: 'صف «مميز في زول فود»', icon: '⭐' },
+  banner: { ar: 'بانر أعلى صفحة قسمك', icon: '🖼️' },
+  banner_mid: { ar: 'بانر وسط صفحة قسمك', icon: '🎞️' },
+  home_featured: { ar: 'صف «مميز» في قسمك', icon: '⭐' },
   section_top: { ar: 'أعلى قسم متجرك', icon: '🔝' },
 };
 export const STATUS_AR = {
@@ -198,7 +201,7 @@ function holders(cityId, placement, from, to, vertical, excludeId = 0) {
     WHERE a.city_id = ? AND a.status IN (${LIVE.map(() => '?').join(',')}) AND a.kind IN ('package','slot') AND a.id <> ?
       AND a.starts_at <= ? AND (a.ends_at >= ? OR (a.auto_renew = 1 AND a.months > 0 AND a.status IN ('scheduled','active','paused')
         AND date(a.ends_at, '+' || (a.months * 30) || ' days') >= ? AND NOT EXISTS (SELECT 1 FROM ad_campaigns r WHERE r.renewal_of = a.id AND r.status NOT IN ('cancelled','rejected'))))`, cityId, ...LIVE, excludeId, to, from, from)
-    .filter((a) => placementsOf(a).includes(placement) && (placement !== 'section_top' || a.vertical === vertical));
+    .filter((a) => placementsOf(a).includes(placement) && (!PER_VERTICAL.includes(placement) || a.vertical === vertical));
 }
 
 /** Week-by-week availability for a placement (slots booking calendar). */
