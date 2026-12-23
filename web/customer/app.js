@@ -736,6 +736,7 @@ async function pageCheckout() {
     }, { onWait: (msg) => { if (Date.now() - waitNote > 20000) { waitNote = Date.now(); toast(msg, 'info'); } } });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');
+    window.zolSound?.();
     location.hash = `#/order/${d.order.id}`;
   }));
 }
@@ -932,7 +933,7 @@ async function pageOrder({ params }) {
   };
   await load();
   const off = api.on((ev, d) => {
-    if (ev === 'order' && d.id === Number(params.id)) { load(); if (d.status === 'DELIVERED') toast('تم توصيل طلبك 🎉', 'success'); }
+    if (ev === 'order' && d.id === Number(params.id)) { load(); if (d.status === 'DELIVERED') { toast('تم توصيل طلبك 🎉', 'success'); window.zolSound?.(); } }
     if (ev === 'courier_location' && d.orderId === Number(params.id) && mapCtl?.base) mapCtl.update([...mapCtl.base, { lat: d.lat, lng: d.lng, emoji: '🛵', bg: 'brand', label: 'المندوب' }]);
   });
   onLeave(off);
@@ -1011,6 +1012,7 @@ async function pageAccount() {
       <a href="#/notifications" class="row between"><span>🔔 الإشعارات</span><span class="row" style="gap:.4rem"><span class="nbadge" id="acct-notif" hidden></span><span class="muted">←</span></span></a><hr>
       ${pushRow()}<hr>
       <button class="row between set-row" data-act="theme"><span>${isDark() ? '☀️ الوضع النهاري' : '🌙 الوضع الليلي'}</span><span class="tiny muted">${isDark() ? 'الليلي مفعّل' : 'النهاري مفعّل'}</span></button><hr>
+      <button class="row between set-row" data-act="sound"><span>${window.zolSoundOn?.() === false ? '🔇 أصوات التطبيق' : '🔊 أصوات التطبيق'}</span><span class="tiny muted">${window.zolSoundOn?.() === false ? 'مقفولة' : 'شغّالة'}</span></button><hr>
       <button class="row between set-row" data-act="lang"><span>🌎 اللغة</span><span class="tiny muted">${isEn ? 'English' : 'العربية'} ←</span></button><hr>
       <button class="row between set-row" data-act="city"><span>🏙️ المدينة</span><span class="tiny muted">${city()?.name_ar || '—'} ←</span></button><hr>
       <button class="row between set-row" data-act="pw"><span>🔑 تغيير كلمة المرور</span><span class="muted">←</span></button>
@@ -1064,6 +1066,7 @@ async function pageAccount() {
   bind(view, {
     pw: () => changePasswordDialog(api),
     theme: () => { setTheme(isDark() ? 'light' : 'dark'); pageAccount(); },
+    sound: () => { const on = window.zolSoundOn?.() === false; window.zolSoundSet?.(on); if (on) window.zolSound?.(); pageAccount(); },
     lang: () => { try { localStorage.setItem('tw_lang', isEn ? 'ar' : 'en'); } catch { /* ignore */ } location.reload(); },
     logout: () => { api.setSession(null); toast('تم تسجيل الخروج'); location.hash = '#/'; },
     delacct: async () => { if (await deleteAccountDialog(api)) location.hash = '#/'; },

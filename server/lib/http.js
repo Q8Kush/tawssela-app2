@@ -74,7 +74,7 @@ export function sendJson(res, status, data) {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.webmanifest': 'application/manifest+json', '.m4a': 'audio/mp4',
 };
 export const mimeFor = (p) => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
 
@@ -85,6 +85,7 @@ export const CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
+  "media-src 'self' blob:",
   "connect-src 'self' https://tiles.openfreemap.org https://unpkg.com https://maps.googleapis.com https://maps.gstatic.com",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",

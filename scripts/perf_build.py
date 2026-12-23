@@ -55,7 +55,7 @@ const CACHE = 'tawseela-{app}-v{ver}';
 const PRECACHE = {pre_list!r};
 self.addEventListener('install', (e) => {{ self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {{}})); }});
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tawseela-{app}') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
-const STATIC = /\\.(js|css|json|svg|png|jpg|webp|woff2?|webmanifest)$/;
+const STATIC = /\\.(js|css|json|svg|png|jpg|webp|woff2?|webmanifest|m4a)$/;
 self.addEventListener('fetch', (e) => {{
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;

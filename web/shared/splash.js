@@ -2,6 +2,22 @@
 // turn, the «Z» box pops, the name appears — with «أهلاً وسهلاً», then the app shows. Once per app opening
 // (not on every page), about 2 seconds, shorter when the phone asks for less motion; a tap skips it.
 (function () {
+  // «صوت زول فود» (owner picked it, Dec 2026): one short cinematic sound of our own. Phones only let a page make a sound
+  // after a touch, so it plays when the opening screen is allowed to (an installed app often is), else on the first touch
+  // while it shows, and again when an order is placed or delivered (window.zolSound). Off in settings: zol_sound=off.
+  var snd = null;
+  function soundOn() { try { return localStorage.getItem('zol_sound') !== 'off'; } catch (e) { return true; } }
+  window.zolSound = function () {
+    if (!soundOn()) return Promise.resolve(false);
+    try {
+      if (!snd) { snd = new Audio('/shared/zol-sound.m4a'); snd.preload = 'auto'; snd.volume = 0.8; }
+      snd.currentTime = 0;
+      var p = snd.play();
+      return p && p.then ? p.then(function () { return true; }, function () { return false; }) : Promise.resolve(true);
+    } catch (e) { return Promise.resolve(false); }
+  };
+  window.zolSoundSet = function (on) { try { localStorage.setItem('zol_sound', on ? 'on' : 'off'); } catch (e) { /* ignore */ } };
+  window.zolSoundOn = soundOn;
   var d = document.documentElement;
   var app = d.getAttribute('data-app') || 'customer';
   try { if (sessionStorage.getItem('zol_splash_' + app)) return; sessionStorage.setItem('zol_splash_' + app, '1'); } catch (e) { /* private mode: show it */ }
@@ -43,6 +59,10 @@
       el.classList.add('sp-out');
       setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 450);
     };
+    var played = false;
+    window.zolSound().then(function (ok) { played = ok; });
+    // not allowed to start by itself: the first touch on the opening screen plays it (and skips the screen)
+    el.addEventListener('pointerdown', function () { if (!played) { played = true; window.zolSound(); } });
     el.addEventListener('click', close);
     setTimeout(close, MS);
     setTimeout(close, 6000); // never stay
