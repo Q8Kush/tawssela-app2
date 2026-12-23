@@ -226,7 +226,7 @@ async function pageOverview({ query }) {
 
     <div class="dash-3" style="margin-top:1rem">
       <section class="card"><h3 style="margin-bottom:.7rem">🍽️ حسب القطاع (30 يوم)</h3>
-        ${['restaurant', 'pharmacy', 'supermarket'].map((k) => { const v = vt[k] || { orders: 0, delivered: 0, gmv: 0 }; const share = Math.round((v.orders / totalVert) * 100);
+        ${['restaurant', 'pharmacy', 'supermarket', 'beauty', 'fashion'].map((k) => { const v = vt[k] || { orders: 0, delivered: 0, gmv: 0 }; const share = Math.round((v.orders / totalVert) * 100);
           return html`<div class="share"><div class="row between small"><b>${VERTICAL_AR[k]}</b><span><span class="num">${nfmt.format(v.orders)}</span> طلب · <b class="num">${share}%</b>${M ? html` · ${money(v.gmv)}` : ''}</span></div><div class="progress"><i style="width:${share}%"></i></div></div>`; })}
         <div class="mini-stats"><div><span>متاجر معتمدة</span><b class="num">${nfmt.format(d.counts.stores)}</b></div><div><span>مناديب معتمدون</span><b class="num">${nfmt.format(d.counts.couriers)}</b></div><div><span>العملاء</span><b class="num">${nfmt.format(d.counts.customers)}</b></div><div><span>مدن مفعّلة</span><b class="num">${d.counts.activeCities}<small> / 29</small></b></div></div>
       </section>
@@ -731,7 +731,7 @@ async function pageSettlements({ query }) {
   });
 }
 
-const SEG_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت' };
+const SEG_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت', beauty: '💄 صحة وجمال', fashion: '👗 الأزياء' };
 const ACC_AR = { STORE_RECEIVABLE: 'مستحقات على المتاجر', MERCHANT_PAYABLE: 'مستحقات للمتاجر (قديم)', COURIER_PAYABLE: 'أرباح مستحقة للمناديب', COURIER_CASH: 'نقد لدى المناديب (قديم)',
   PLATFORM_DELIVERY_SHARE: 'حصة زول فود من رسوم التوصيل', COMMISSION_REVENUE: 'إيراد العمولات', SERVICE_FEE_REVENUE: 'إيراد رسوم الخدمة', PROMO_EXPENSE: 'مصروف الخصومات والعروض',
   ADJUSTMENTS: 'التعديلات', PLATFORM_BANK: 'حساب زول فود البنكي', PLATFORM_CASH: 'صندوق زول فود النقدي', PLATFORM_REVENUE: 'إيراد المنصة (قديم)' };
@@ -1303,7 +1303,7 @@ async function pageBanners() {
   $('#addb')?.addEventListener('click', () => bannerForm());
 }
 const guessVertical = (b) => b.vertical || (b.theme === 'pharmacy' || (b.target_type === 'vertical' && b.target_value === 'pharmacy') ? 'pharmacy' : b.theme === 'supermarket' || (b.target_type === 'vertical' && b.target_value === 'supermarket') ? 'supermarket' : 'restaurant');
-const SECTION_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت' };
+const SECTION_AR = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبر ماركت', beauty: '💄 صحة وجمال', fashion: '👗 الأزياء' };
 async function bannerForm(b = null) {
   const cur = { title: '', subtitle: '', image: '', emoji: '🍔🍟', theme: 'orange', target_type: 'none', target_value: '', city_id: null, active: true, placement: 'top', ...b, active: b ? !!b.active : true };
   cur.vertical = guessVertical(cur);

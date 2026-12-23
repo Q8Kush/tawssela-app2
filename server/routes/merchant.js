@@ -56,6 +56,7 @@ const storeShape = {
   prep_minutes: v.int({ min: 5, max: 120 }), min_order: v.int({ min: 0, max: 1_000_000 }), free_delivery: v.bool(),
   promo_text: v.str({ max: 60, optional: true }), owner_contact: v.str({ max: 60, optional: true }), payment_info: v.str({ max: 300, optional: true }),
   lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
+  audience: v.oneOf(['men', 'women', 'kids', 'local', 'all']), // fashion stores only (checked below)
   week_hours: (val, f) => { // { "0": { closed: true } | { from: "09:00", to: "23:00" }, … } or null = same hours every day
     if (val === null || val === '' || val === undefined) return null;
     if (typeof val !== 'object' || Array.isArray(val)) fail(f, 'جدول الأيام غير صالح');
@@ -133,6 +134,7 @@ export function registerMerchant(r) {
     const b = parsePartial(storeShape, body);
     if (s.approval_status === 'suspended' && b.op_status && b.op_status !== 'closed') throw forbidden('المتجر موقوف من الإدارة');
     if ('free_delivery' in b) b.free_delivery = b.free_delivery ? 1 : 0;
+    if ('audience' in b && s.vertical !== 'fashion') delete b.audience;
     // The checkout note must not carry an account number: the account customers pay into changes only through
     // «حساب الاستلام» (password + the admins are told), so a stolen session cannot redirect customers' money here.
     for (const f of ['payment_info', 'promo_text', 'description']) {
@@ -142,6 +144,7 @@ export function registerMerchant(r) {
     }
     if ('payment_info' in b && (b.payment_info || '') !== (s.payment_info || '')) notifyAdmins('متجر عدّل ملاحظة الدفع للعميل', `${s.name}: «${b.payment_info || '—'}»`, '#/merchants');
     const cols = Object.keys(b);
+    if (!cols.length) return { store: s };
     q.run(`UPDATE stores SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...cols.map((c) => b[c]), s.id);
     if (b.op_status) publish('admin', 'store', { id: s.id, op_status: b.op_status });
     return { store: q.get('SELECT * FROM stores WHERE id = ?', s.id) };

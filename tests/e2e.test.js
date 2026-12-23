@@ -156,6 +156,30 @@ test('merchant onboarding: approval requires verified documents', async () => {
   assert.equal(r.status, 400);
 });
 
+test('new sections: a fashion store picks who it dresses and starts with ready-made sections; health & beauty too', async () => {
+  const doc = { type: 'commercial_registration', dataUrl: PNG, name: 'cr.png' };
+  const base = (phone, name, store) => ({ name, phone, password: 'Merchant@123', acceptTerms: true, documents: [doc], store: { cityId: 1, address: 'الخرطوم السوق العربي', lat: 15.5, lng: 32.56, ...store } });
+  const noKind = await api('POST', '/api/auth/register-merchant', { body: { ...base('0999111444', 'تاجر أزياء', { name: 'بوتيك بلا نوع', vertical: 'fashion' }), phoneVerification: await H.verifyPhone(api, '0999111444', 'merchant') } });
+  assert.equal(noKind.status, 400, 'a fashion store must say men / women / kids / Sudanese');
+  await ok(api('POST', '/api/auth/register-merchant', { body: { ...base('0999111555', 'تاجر أزياء', { name: 'أزياء الرجل الأنيق', vertical: 'fashion', audience: 'men' }), phoneVerification: await H.verifyPhone(api, '0999111555', 'merchant') } }));
+  const f = q.get("SELECT * FROM stores WHERE name = 'أزياء الرجل الأنيق'");
+  assert.equal(f.vertical, 'fashion'); assert.equal(f.audience, 'men');
+  const cats = q.all('SELECT name FROM categories WHERE store_id = ? ORDER BY sort', f.id).map((c) => c.name);
+  for (const c of ['تيشيرتات وبولو', 'قمصان', 'شورتات', 'أحذية']) assert.ok(cats.includes(c), c);
+  await ok(api('POST', '/api/auth/register-merchant', { body: { ...base('0999111666', 'تاجرة تجميل', { name: 'عطور وبخور الحبوبة', vertical: 'beauty' }), phoneVerification: await H.verifyPhone(api, '0999111666', 'merchant') } }));
+  const b = q.get("SELECT * FROM stores WHERE name = 'عطور وبخور الحبوبة'");
+  const bc = q.all('SELECT name FROM categories WHERE store_id = ?', b.id).map((c) => c.name);
+  for (const c of ['مكياج', 'عطور', 'بخور ودخان', 'دلكة وخمرة وحنة']) assert.ok(bc.includes(c), c);
+  // approved stores appear in their own section only, and the fashion filter finds them
+  q.run("UPDATE stores SET approval_status = 'approved' WHERE id IN (?, ?)", f.id, b.id);
+  const fh = await ok(api('GET', '/api/home?cityId=1&vertical=fashion&audience=men'));
+  assert.ok(fh.stores.some((s) => s.id === f.id));
+  assert.ok(fh.audiences.some((a) => a.key === 'women'));
+  assert.ok(!(await ok(api('GET', '/api/home?cityId=1&vertical=fashion&audience=women'))).stores.some((s) => s.id === f.id));
+  assert.ok((await ok(api('GET', '/api/home?cityId=1&vertical=beauty'))).stores.some((s) => s.id === b.id));
+  assert.ok(!(await ok(api('GET', '/api/home?cityId=1&vertical=restaurant'))).stores.some((s) => [f.id, b.id].includes(s.id)));
+});
+
 test('courier onboarding: pending courier cannot go online until approved', async () => {
   const reg = await ok(api('POST', '/api/auth/register-courier', { body: { name: 'مندوب جديد', phone: '0999222333', password: 'Courier@123', cityId: 1, vehicleType: 'bicycle', idDoc: PNG, photo: PNG, acceptTerms: true, deviceId: 'test-phone-000000001', phoneVerification: await H.verifyPhone(api, '0999222333', 'courier') } }));
   assert.equal((await api('POST', '/api/courier/online', { token: reg.token, body: { online: true } })).status, 403);

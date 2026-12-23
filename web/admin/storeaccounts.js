@@ -3,7 +3,7 @@
 import { html, mount, money, toast, debounce, fmtDateTime } from '/shared/ui.js';
 import { xtable } from './xtable.js';
 
-const VERT = [['', 'الكل'], ['restaurant', '🍽️ المطاعم'], ['pharmacy', '💊 الصيدليات'], ['supermarket', '🛒 السوبر ماركت']];
+const VERT = [['', 'الكل'], ['restaurant', '🍽️ المطاعم'], ['pharmacy', '💊 الصيدليات'], ['supermarket', '🛒 السوبر ماركت'], ['beauty', '💄 صحة وجمال'], ['fashion', '👗 الأزياء']];
 const VICON = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' };
 const nf = new Intl.NumberFormat('en-US');
 const TABS = [['statements', '📒', 'الكشوف والتسويات'], ['payments', '💸', 'الدفعات'], ['files', '🖼️', 'الإيصالات والفواتير'], ['fees', '⚖️', 'الغرامات والرسوم']];

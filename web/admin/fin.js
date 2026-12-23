@@ -7,7 +7,7 @@ import { xtable, acct } from './xtable.js';
 const PRESETS = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'هذا الأسبوع'], ['last_week', 'الأسبوع الماضي'], ['month', 'هذا الشهر'], ['last_month', 'الشهر الماضي'], ['year', 'هذا العام']];
 const TABS = [['overview', '📊', 'الملخص وقائمة الدخل'], ['orders', '🧾', 'سجل الطلبات المالي'], ['stores', '🏪', 'أرصدة المتاجر'], ['couriers', '🛵', 'أرصدة المناديب'],
   ['other', '💳', 'رسوم التسجيل والإعلانات'], ['ledger', '📚', 'دفتر الأستاذ'], ['integrity', '🛡️', 'سلامة الدفاتر']];
-const SEG = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبرماركت', other: '🏢 أخرى' };
+const SEG = { restaurant: '🍽️ المطاعم', pharmacy: '💊 الصيدليات', supermarket: '🛒 السوبرماركت', beauty: '💄 صحة وجمال', fashion: '👗 الأزياء', other: '🏢 أخرى' };
 const nf = new Intl.NumberFormat('en-US');
 const KEY_AR = { id: 'المعرّف', code: 'الطلب', journal: 'القيد', journals: 'عدد القيود', diff: 'الفرق', status: 'الحالة', name: 'الاسم', store: 'المتجر', storeId: 'رقم المتجر', courierId: 'رقم المندوب',
   ledger: 'رصيد الدفاتر', statementsAndUnbilled: 'الكشوف + غير المفوتر', courier_fee: 'رسوم التوصيل', courier_share: 'نصيب المندوب', platform_delivery_share: 'حصة زول فود', total: 'الإجمالي',
@@ -91,7 +91,7 @@ export async function pageFin({ query }, D) {
       title: '📑 قائمة الدخل حسب القطاع', filename: 'tawseela-income-statement', search: false, totalLabel: 'صافي إيراد زول فود',
       note: 'الإيرادات موجبة، والخصومات على حساب زول فود سالبة بين قوسين. الأرقام من دفتر الأستاذ مباشرة.',
       columns: [{ key: 'ar', label: 'البند', render: (r) => html`${r.group === 'expense' ? '➖' : '➕'} ${r.ar}` },
-        ...['restaurant', 'pharmacy', 'supermarket', 'other'].map((k) => ({ key: k, label: SEG[k], type: 'money', sum: true, blankZero: true })),
+        ...['restaurant', 'pharmacy', 'supermarket', 'beauty', 'fashion', 'other'].map((k) => ({ key: k, label: SEG[k], type: 'money', sum: true, blankZero: true })),
         { key: 'total', label: 'الإجمالي', type: 'money', sum: true, cls: 'bold' }],
       rows: pnlRows, empty: 'لا توجد إيرادات مسجلة في الفترة',
     });

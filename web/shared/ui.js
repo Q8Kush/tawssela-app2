@@ -73,7 +73,7 @@ export function timeAgo(s) {
   return fmtDay(s);
 }
 
-export const VERTICAL_AR = { restaurant: 'مطعم', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت' };
+export const VERTICAL_AR = { restaurant: 'مطعم', pharmacy: 'صيدلية', supermarket: 'سوبر ماركت', beauty: 'صحة وجمال', fashion: 'أزياء' };
 export const VERTICAL_EMOJI = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' };
 export const STATUS = {
   PLACED: ['بانتظار قبول المتجر', 'amber'], PREPARING: ['قيد التحضير', 'orange'], READY_FOR_PICKUP: ['جاهز للاستلام', 'blue'],

@@ -41,6 +41,8 @@ export const STATUS_AR = {
 export const WORDS = {
   restaurant: { store: 'مطعمك', storeOf: 'المطعم', section: 'قسم المطاعم', badge: 'مطعم موثّق', themes: ['orange', 'black', 'sudanese', 'fastfood'], titleEx: 'خصم 20% على كل الوجبات', subEx: 'لفترة محدودة — اطلب الآن', items: 'الوجبات' },
   pharmacy: { store: 'صيدليتك', storeOf: 'الصيدلية', section: 'قسم الصيدليات', badge: 'صيدلية موثّقة', themes: ['pharmacy', 'orange', 'black'], titleEx: 'أدويتك توصلك لحد البيت', subEx: 'صيدلي مرخّص — اطلب الآن', items: 'الأدوية والمنتجات' },
+  beauty: { store: 'متجرك', storeOf: 'المتجر', section: 'قسم صحة وجمال', badge: 'متجر موثّق', themes: ['orange', 'black'], titleEx: 'خصم 15% على العطور والمكياج', subEx: 'منتجات أصلية — توصيل لحد البيت', items: 'المنتجات' },
+  fashion: { store: 'متجرك', storeOf: 'المتجر', section: 'قسم الأزياء', badge: 'متجر موثّق', themes: ['orange', 'black'], titleEx: 'تشكيلة العيد وصلت', subEx: 'مقاسات وألوان كتيرة — اطلب الآن', items: 'المنتجات' },
   supermarket: { store: 'متجرك', storeOf: 'المتجر', section: 'قسم السوبر ماركت', badge: 'سوبر ماركت موثّق', themes: ['supermarket', 'orange', 'black'], titleEx: 'عروض الأسبوع على المواد الغذائية', subEx: 'خضار وفواكه طازجة — اطلب الآن', items: 'المنتجات' },
 };
 export const wordsFor = (vertical) => WORDS[vertical] || WORDS.supermarket;

@@ -16,7 +16,9 @@ const root = $('#root');
 const st = { store: null, docs: [], meta: null, soundOn: localStorage.getItem('tw_m_sound') !== '0', city: null };
 let routeCtl = new AbortController();
 const bind = (el, acts) => bindActions(el, acts, { signal: routeCtl.signal });
-const REQUIRED = { restaurant: ['commercial_registration', 'health_license'], supermarket: ['commercial_registration', 'health_license'], pharmacy: ['commercial_registration', 'health_license', 'pharmacy_permit'] };
+const REQUIRED = { restaurant: ['commercial_registration', 'health_license'], supermarket: ['commercial_registration', 'health_license'], pharmacy: ['commercial_registration', 'health_license', 'pharmacy_permit'], beauty: ['commercial_registration'], fashion: ['commercial_registration'] };
+// Fashion stores say who they dress; health & beauty and fashion stores start with ready-made sections they can edit.
+const AUDIENCES = [['men', '👔 رجالي'], ['women', '👗 نسائي'], ['kids', '🧒 أطفال'], ['local', '🧕 أزياء سودانية'], ['all', '🛍️ رجالي ونسائي وأطفال']];
 const REJECT_REASONS = ['المبلغ لم يصل لحسابنا', 'رقم العملية لا يطابق الإيصال', 'الإيصال غير واضح', 'المكونات غير متوفرة', 'المتجر مزدحم جداً', 'المتجر على وشك الإغلاق', 'المنتج غير متوفر في المخزون', 'عنوان التوصيل بعيد'];
 
 // ---------------- Shell ----------------
@@ -328,6 +330,7 @@ async function pageStore() {
       <div class="field"><label>اسم المتجر</label><input class="input" name="name" required minlength="2" maxlength="80" value="${s.name}"></div>
       <div class="field"><label>الوصف</label><textarea class="input" name="description" maxlength="300">${s.description}</textarea></div>
       <div class="field"><label>الوسوم (مفصولة بفاصلة)</label><input class="input" name="tags" maxlength="200" value="${s.tags}" placeholder="سوداني,فطور"></div>
+      ${s.vertical === 'fashion' ? html`<div class="field"><label>نوع متجر الأزياء</label><select class="input" name="audience">${AUDIENCES.map(([k, t]) => html`<option value="${k}" ${s.audience === k ? 'selected' : ''}>${t}</option>`)}</select></div>` : ''}
       <div class="field"><label>العنوان</label><input class="input" name="address" required minlength="3" maxlength="200" value="${s.address}"></div>
       <div class="field"><label>رقم التواصل</label><input class="input" name="owner_contact" dir="ltr" maxlength="60" value="${s.owner_contact}"></div>
       <div class="field"><label>الموقع على الخريطة</label><button type="button" class="btn btn-outline" id="pick">📍 تحديد الموقع</button><span class="hint" id="coords"></span></div>
@@ -962,7 +965,10 @@ function pageRegister() {
       <div class="field"><label>كلمة المرور (8 أحرف على الأقل)</label><input class="input" type="password" name="password" required minlength="8"></div>
       <h4 style="margin:.6rem 0 .5rem">2. بيانات المتجر</h4>
       <div class="grid grid-2 stack-sm"><div class="field"><label>اسم المتجر</label><input class="input" name="sname" required minlength="2"></div>
-        <div class="field"><label>نوع النشاط</label><select class="input" name="vertical" id="vert"><option value="restaurant">مطعم</option><option value="pharmacy">صيدلية</option><option value="supermarket">سوبر ماركت</option></select></div></div>
+        <div class="field"><label>نوع النشاط</label><select class="input" name="vertical" id="vert"><option value="restaurant">مطعم</option><option value="pharmacy">صيدلية</option><option value="supermarket">سوبر ماركت</option><option value="beauty">صحة وجمال (تجميل، عطور، بخور، عناية)</option><option value="fashion">أزياء وملابس وأحذية</option></select></div></div>
+      <div class="field" id="audbox" hidden><label>نوع متجر الأزياء</label><div class="chips" style="flex-wrap:wrap">${AUDIENCES.map(([k, t], i) => html`<label class="chip"><input type="radio" name="audience" value="${k}" ${i === 0 ? 'checked' : ''} style="margin-inline-end:.3rem">${t}</label>`)}</div>
+        <span class="hint">بيظهر متجرك للعملاء تحت القسم ده، وبتبدأ بأقسام جاهزة (تيشيرتات، قمصان، أحذية…) تقدر تعدّلها.</span></div>
+      <p class="hint" id="beautyhint" hidden>متجرك بيبدأ بأقسام جاهزة: مكياج، العناية بالبشرة والشعر، عطور، بخور ودخان، دلكة وخمرة وحنة… وتقدر تعدّلها من «المنيو والمنتجات».</p>
       <div class="grid grid-2 stack-sm"><div class="field"><label>المدينة</label><select class="input" name="cityId" data-type="number" id="city">${cities.map((c) => html`<option value="${c.id}">${c.name_ar}</option>`)}</select></div>
         <div class="field"><label>رقم التواصل للمتجر</label><input class="input" name="contact" dir="ltr"></div></div>
       <div class="field"><label>العنوان التفصيلي</label><input class="input" name="address" required minlength="3"></div>
@@ -982,6 +988,8 @@ function pageRegister() {
     }));
   };
   renderDocs();
+  const showKind = () => { const v = $('#vert').value; $('#audbox').hidden = v !== 'fashion'; $('#beautyhint').hidden = v !== 'beauty'; };
+  $('#vert').addEventListener('change', showKind); showKind();
   // 4. Registration fee (only when the owner set one): coupon, Tawseela's bank account, transfer number + receipt.
   const fee = { cfg: null, price: null, receipt: null };
   const renderFee = () => {
@@ -1022,7 +1030,7 @@ function pageRegister() {
       if (missing.length) throw new Error(`يرجى رفع: ${missing.map((t) => DOC_AR[t]).join('، ')}`);
       const r = await api.post('/api/auth/register-merchant', {
         name: b.name, phone: b.phone, password: b.password, acceptTerms: !!b.acceptTerms, phoneVerification,
-        store: { name: b.sname, vertical: b.vertical, cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
+        store: { name: b.sname, vertical: b.vertical, ...(b.vertical === 'fashion' ? { audience: $('#rf [name=audience]:checked')?.value || 'all' } : {}), cityId: b.cityId, address: b.address, description: b.description || '', contact: b.contact || '', lat: coords.lat, lng: coords.lng },
         documents: Object.values(docs).filter((d) => [...REQUIRED[b.vertical], 'tax_id'].includes(d.type)),
         ...(fee.price?.coupon ? { regCoupon: fee.price.coupon } : {}),
         ...(fee.receipt && $('#rref')?.value.trim() ? { regFeeRef: $('#rref').value.trim(), regFeeReceipt: fee.receipt } : {}),

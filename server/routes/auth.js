@@ -21,11 +21,8 @@ import { deletionBlockers, deleteAccount } from '../lib/accountdelete.js';
 
 // The owner (super_admin) never signs in here — only via /api/owner/login (email + password + MFA).
 const PORTAL_ROLES = { customer: ['customer'], merchant: ['merchant'], courier: ['courier'], admin: ['staff'] };
-export const REQUIRED_DOCS = {
-  restaurant: ['commercial_registration', 'health_license'],
-  supermarket: ['commercial_registration', 'health_license'],
-  pharmacy: ['commercial_registration', 'health_license', 'pharmacy_permit'],
-};
+import { REQUIRED_DOCS, VERTICAL_KEYS, AUDIENCE_KEYS, LOGO, templateCategories } from '../lib/verticals.js';
+export { REQUIRED_DOCS };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
 const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at, section: u.section || null });
@@ -156,7 +153,7 @@ export function registerAuth(r) {
     const b = parse({
       name: v.str({ min: 2, max: 80 }), phone, password,
       store: v.obj({
-        name: v.str({ min: 2, max: 80 }), vertical: v.oneOf(['restaurant', 'pharmacy', 'supermarket']), cityId: v.int({ min: 1 }),
+        name: v.str({ min: 2, max: 80 }), vertical: v.oneOf(VERTICAL_KEYS), audience: v.oneOf(AUDIENCE_KEYS, { optional: true }), cityId: v.int({ min: 1 }),
         address: v.str({ min: 3, max: 200 }), lat: v.num({ min: -90, max: 90 }), lng: v.num({ min: -180, max: 180 }),
         description: v.str({ max: 300, optional: true }), contact: v.str({ max: 60, optional: true }),
       }),
@@ -166,6 +163,7 @@ export function registerAuth(r) {
       regCoupon: v.str({ max: 30, optional: true }), regFeeRef: v.str({ max: 40, optional: true }), regFeeReceipt: v.str({ max: 8_000_000, optional: true }),
     }, body);
     requireTerms(body);
+    if (b.store.vertical === 'fashion' && !b.store.audience) throw bad('اختار نوع متجر الأزياء: رجالي، نسائي، أطفال، أزياء سودانية أو للجميع');
     assertPhoneFree(b.phone);
     activeCity(b.store.cityId);
     const fee = priceRegistration(b.regCoupon || null); // a wrong coupon is reported before anything is created
@@ -178,10 +176,13 @@ export function registerAuth(r) {
       const u = q.run("INSERT INTO users(role, name, phone, password_hash, city_id, phone_verified_at) VALUES ('merchant',?,?,?,?, datetime('now'))", b.name, b.phone, hashPassword(b.password), b.store.cityId);
       const uid = Number(u.lastInsertRowid);
       markTerms(uid);
-      const logo = { restaurant: '🍽️', pharmacy: '💊', supermarket: '🛒' }[b.store.vertical];
+      const logo = LOGO[b.store.vertical];
       const s = q.run(`INSERT INTO stores(owner_id, vertical, name, description, city_id, address, lat, lng, logo, owner_contact, approval_status)
         VALUES (?,?,?,?,?,?,?,?,?,?, 'pending')`, uid, b.store.vertical, b.store.name, b.store.description || '', b.store.cityId, b.store.address, b.store.lat, b.store.lng, logo, b.store.contact || b.phone);
       const storeId = Number(s.lastInsertRowid);
+      if (b.store.vertical === 'fashion') q.run('UPDATE stores SET audience = ? WHERE id = ?', b.store.audience, storeId);
+      // health & beauty and fashion stores start with ready-made sections (شورتات، تيشيرتات… / مكياج، عطور…)
+      templateCategories(b.store.vertical, b.store.audience).forEach((name, i) => q.run('INSERT INTO categories(store_id, name, sort) VALUES (?,?,?)', storeId, name, i));
       if (Number(getSetting('store_deposit_amount', 0)) > 0) q.run('UPDATE stores SET deposit_required = 1 WHERE id = ?', storeId); // new stores keep the security deposit
       saveStoreDocuments(storeId, b.store.vertical, b.documents);
       const f = applyRegistrationFee(storeId, { code: b.regCoupon || null, ref: paidNow ? String(b.regFeeRef).trim() : null, receiptFile: feeReceipt });

@@ -38,6 +38,7 @@ import * as refunds from '../lib/refunds.js';
 import * as recon from '../lib/reconcile.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
+import { VERTICAL_KEYS } from '../lib/verticals.js';
 import { topupsBoard, decideTopup, setWalletConfig, releaseHold, orderHold, getTopup } from '../lib/wallet.js';
 import { loyaltyConfig } from '../lib/loyalty.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
@@ -143,7 +144,7 @@ export function registerAdmin(r) {
     const months = Math.min(Math.max(Number(query.months) || 12, 1), 36);
     const cs = citySql(user, 'o.city_id');
     const cityFilter = query.cityId ? (assertCity(user, query.cityId), { sql: 'o.city_id = ?', params: [Number(query.cityId)] }) : cs;
-    const vert = ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : null;
+    const vert = VERTICAL_KEYS.includes(query.vertical) ? query.vertical : null;
     const tz = `'+${config.timezoneOffsetHours} hours'`;
     const REV = "COALESCE(o.platform_delivery_share,0) + o.commission_amount + o.service_fee + COALESCE(o.ad_fee,0) - o.discount";
     const where = `${cityFilter.sql}${vert ? ' AND s.vertical = ?' : ''} AND o.created_at >= datetime('now', ${tz}, 'start of month', ?, ${tz.replace('+', '-')})`;
@@ -286,7 +287,7 @@ export function registerAdmin(r) {
     return { fine: f, discipline: disc.storeDiscipline(s.id) };
   });
   // «حسابات المنشآت»: search every store, open one account file (statements, payments, invoices, receipts, fines).
-  r.get('/api/admin/store-accounts', P('finance.view'), ({ user, query }) => ({ stores: listStoreAccounts(user, { search: String(query.q || ''), vertical: ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : '' }) }));
+  r.get('/api/admin/store-accounts', P('finance.view'), ({ user, query }) => ({ stores: listStoreAccounts(user, { search: String(query.q || ''), vertical: VERTICAL_KEYS.includes(query.vertical) ? query.vertical : '' }) }));
   r.get('/api/admin/store-accounts/:id', P('finance.view'), ({ user, params }) => {
     const s = storeOr404(params.id); assertCity(user, s.city_id);
     return storeAccount(s.id);
@@ -887,7 +888,7 @@ export function registerAdmin(r) {
     title: v.str({ min: 2, max: 80 }), subtitle: v.str({ max: 160, optional: true }), image: v.str({ max: 300, optional: true }), emoji: v.str({ max: 24, optional: true }),
     theme: v.oneOf(['orange', 'black', 'sudanese', 'fastfood', 'pharmacy', 'supermarket']), target_type: v.oneOf(['none', 'store', 'vertical', 'search']),
     target_value: v.str({ max: 80, optional: true }), city_id: v.int({ min: 1, optional: true }), active: v.bool(), sort: v.int({ min: 0, max: 1000, optional: true }),
-    vertical: v.oneOf(['restaurant', 'pharmacy', 'supermarket'], { optional: true }), placement: v.oneOf(['top', 'mid'], { optional: true }),
+    vertical: v.oneOf(VERTICAL_KEYS, { optional: true }), placement: v.oneOf(['top', 'mid'], { optional: true }),
   };
   r.get('/api/admin/banners', P('content.view'), () => ({ banners: q.all('SELECT b.*, c.name_ar AS city_name FROM banners b LEFT JOIN cities c ON c.id = b.city_id ORDER BY b.sort, b.id') }));
   r.post('/api/admin/banners', P('content.manage'), ({ user, body }) => {
@@ -924,7 +925,7 @@ export function registerAdmin(r) {
   const promoShape = {
     code: v.str({ min: 3, max: 30, pattern: /^[A-Za-z0-9_-]+$/ }), description: v.str({ max: 160, optional: true }), type: v.oneOf(['percent', 'fixed', 'free_delivery']),
     value: v.int({ min: 0, max: 10_000_000 }), max_discount: v.int({ min: 0, max: 10_000_000, optional: true }), min_subtotal: v.int({ min: 0, max: 10_000_000 }),
-    city_id: v.int({ min: 1, optional: true }), vertical: v.oneOf(['restaurant', 'pharmacy', 'supermarket'], { optional: true }),
+    city_id: v.int({ min: 1, optional: true }), vertical: v.oneOf(VERTICAL_KEYS, { optional: true }),
     usage_limit: v.int({ min: 1, max: 10_000_000, optional: true }), per_user_limit: v.int({ min: 1, max: 1000 }),
     starts_at: v.str({ max: 30, optional: true }), ends_at: v.str({ max: 30, optional: true }), active: v.bool(),
   };
@@ -1318,7 +1319,7 @@ export function registerAdmin(r) {
         COALESCE(SUM(platform_delivery_share),0) AS platform_share, COALESCE(SUM(commission_amount),0) AS commissions, COALESCE(SUM(service_fee),0) AS service_fees,
         COALESCE(SUM(tip),0) AS tips, COALESCE(SUM(discount),0) AS discounts
       FROM orders WHERE status = 'DELIVERED' AND vertical = ? AND payment_method = 'direct_store' AND julianday(delivered_at) >= julianday(?) AND julianday(delivered_at) < julianday(?)`, v2, from, to);
-    const segments = Object.fromEntries(['restaurant', 'pharmacy', 'supermarket'].map((k) => [k, seg(k)]));
+    const segments = Object.fromEntries(VERTICAL_KEYS.map((k) => [k, seg(k)]));
     const stores = q.all('SELECT id FROM stores').map((x) => storeBalance(x.id));
     const couriersOwed = q.all('SELECT user_id FROM courier_profiles').reduce((a, c) => a + Math.max(0, courierEarnings(c.user_id)), 0);
     const paid = (party, dir) => q.get(`SELECT COALESCE(SUM(p.amount),0) AS s FROM statement_payments p JOIN statements s ON s.id = p.statement_id WHERE p.status = 'verified' AND s.party_type = ? AND p.direction = ?

@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS addresses (
 CREATE TABLE IF NOT EXISTS stores (
   id INTEGER PRIMARY KEY,
   owner_id INTEGER NOT NULL REFERENCES users(id),
-  vertical TEXT NOT NULL CHECK (vertical IN ('restaurant','pharmacy','supermarket')),
+  vertical TEXT NOT NULL CHECK (vertical IN ('restaurant','pharmacy','supermarket','beauty','fashion')),
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   city_id INTEGER NOT NULL REFERENCES cities(id),
@@ -1232,6 +1232,7 @@ const MIGRATIONS = [
   ['users', 'fraud_contact_alert_at', 'TEXT'],
   ['users', 'fraud_reset_at', 'TEXT'], // the owner lifted a block: strikes are counted again from here (the record is kept)
   ['orders', 'paid_by', 'TEXT'],
+  ['stores', 'audience', 'TEXT'], // fashion stores: men | women | kids | local | all
   ['banners', 'vertical', 'TEXT'], // restaurant | pharmacy | supermarket — each section shows only its own banners (NULL: guessed from the theme)
   ['banners', 'placement', "TEXT NOT NULL DEFAULT 'top'"], // top | mid — the strip at the top of the section or the one in the middle // 'wallet': the customer paid from his ZOL FOOD wallet; ZOL FOOD pays the store at the daily close
   ['statements', 'dispute_count', 'INTEGER NOT NULL DEFAULT 0'], // a store may dispute a statement once; after the review it pays or talks to support // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
@@ -1256,6 +1257,7 @@ export function openDb(file = config.dbFile) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   db = new DatabaseSync(file);
   relaxOrdersPaymentCheck(db);
+  widenStoreVerticals(db);
   db.exec(SCHEMA);
   for (const [table, col, def] of MIGRATIONS) {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -1354,6 +1356,22 @@ function adsV3(d) {
 }
 
 /** Databases from v1 restricted payment_method to cod/bankak; rebuild the table without that CHECK, keeping all rows. */
+/** Stores could be only restaurant / pharmacy / supermarket: rebuild the table once with the two new sections (Dec 2026). */
+function widenStoreVerticals(d) {
+  const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'stores'").get();
+  const old = "CHECK (vertical IN ('restaurant','pharmacy','supermarket'))";
+  if (!row || !row.sql.includes(old)) return;
+  d.exec('PRAGMA foreign_keys = OFF');
+  d.exec('BEGIN');
+  try {
+    d.exec(`CREATE TABLE stores__new ${row.sql.slice(row.sql.indexOf('(')).replace(old, "CHECK (vertical IN ('restaurant','pharmacy','supermarket','beauty','fashion'))")}`);
+    d.exec('INSERT INTO stores__new SELECT * FROM stores');
+    d.exec('DROP TABLE stores');
+    d.exec('ALTER TABLE stores__new RENAME TO stores');
+    d.exec('COMMIT');
+  } catch (e) { d.exec('ROLLBACK'); throw e; } finally { d.exec('PRAGMA foreign_keys = ON'); }
+}
+
 function relaxOrdersPaymentCheck(d) {
   const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'").get();
   if (!row || !row.sql.includes("CHECK (payment_method IN ('cod','bankak'))")) return;

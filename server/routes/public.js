@@ -11,11 +11,8 @@ import { STATUS_AR } from '../lib/orders.js';
 import * as places from '../lib/places.js';
 import { errandConfig, platformBank } from '../lib/errands.js';
 
-export const VERTICALS = [
-  { key: 'restaurant', name: 'المطاعم', emoji: '🍽️' },
-  { key: 'pharmacy', name: 'الصيدليات', emoji: '💊' },
-  { key: 'supermarket', name: 'السوبر ماركت', emoji: '🛒' },
-];
+import { VERTICALS, isVertical, AUDIENCES, AUDIENCE_KEYS, audienceTag, BEAUTY_KINDS } from '../lib/verticals.js';
+export { VERTICALS };
 
 /** Decorate a store row with customer-facing computed fields relative to a point. */
 export function storeCard(s, city, point) {
@@ -24,7 +21,7 @@ export function storeCard(s, city, point) {
   const fee = s.free_delivery ? 0 : deliveryFee(city, km);
   const avail = storeAvailability(s);
   return {
-    id: s.id, name: s.name, vertical: s.vertical, description: s.description, logo: s.logo, cover: s.cover, tags: s.tags ? s.tags.split(',') : [],
+    id: s.id, name: s.name, vertical: s.vertical, audience: s.audience || null, audienceName: audienceTag(s.audience), description: s.description, logo: s.logo, cover: s.cover, tags: [...(s.audience && s.audience !== 'all' ? [audienceTag(s.audience)] : []), ...(s.tags ? s.tags.split(',') : [])],
     rating: s.rating_count ? Math.round((s.rating_sum / s.rating_count) * 10) / 10 : null, ratingCount: s.rating_count,
     etaMinutes: etaMinutes(s.prep_minutes, km), deliveryFee: fee, freeDelivery: !!s.free_delivery, minOrder: Math.max(s.min_order, city.min_order),
     distanceKm: km, verified: isVerified(s.id), open: avail.open, busy: !!avail.busy, closedReason: avail.open ? null : avail.reason, promoText: s.promo_text, featured: !!s.featured,
@@ -114,11 +111,13 @@ export function registerPublic(r) {
     const point = pointFrom(query);
     // The home page is one section at a time (owner, Dec 2026): restaurants by default, or pharmacies / supermarkets —
     // only that section's stores, its own banners and its own paid places.
-    const vertical = ['restaurant', 'pharmacy', 'supermarket'].includes(query.vertical) ? query.vertical : 'restaurant';
+    const vertical = isVertical(query.vertical) ? query.vertical : 'restaurant';
+    const audience = vertical === 'fashion' && AUDIENCE_KEYS.includes(query.audience) ? query.audience : null;
     const promo0 = cityPromotions(city.id);
     const promo = Object.fromEntries(Object.entries(promo0).map(([k, list]) => [k, Array.isArray(list) ? list.filter((a) => a.vertical === vertical) : list]));
     const allStores = q.all("SELECT * FROM stores WHERE city_id = ? AND approval_status = 'approved' AND is_system = 0", city.id);
-    const stores = allStores.filter((s) => s.vertical === vertical).map((s) => storeCard(s, city, point));
+    // a fashion store for everyone («all») shows under every audience filter
+    const stores = allStores.filter((s) => s.vertical === vertical && (!audience || s.audience === audience || s.audience === 'all')).map((s) => storeCard(s, city, point));
     const byId = new Map(stores.map((s) => [s.id, s]));
     const withAd = (a) => { const s = byId.get(a.store_id); return s ? { ...s, ad: a.id, adLabel: adLabel(a) } : null; };
     const badge = new Map(); // every store with a live paid promotion shows its label everywhere
@@ -163,6 +162,8 @@ export function registerPublic(r) {
       counts: Object.fromEntries(VERTICALS.map((v) => [v.key, allStores.filter((s) => s.vertical === v.key).length])),
       stores: city.active ? [...stores].sort((a, b) => Number(b.open) - Number(a.open) || Number(!!b.featured) - Number(!!a.featured) || (b.rating || 0) - (a.rating || 0)) : [],
       tags: [...new Set(stores.flatMap((s) => s.tags))].slice(0, 14),
+      ...(vertical === 'fashion' ? { audiences: AUDIENCES.filter((a) => a.key !== 'all'), audience } : {}),
+      ...(vertical === 'beauty' ? { kinds: BEAUTY_KINDS } : {}),
       // Free promotion spaces (shown as a tasteful «أعلن هنا» invitation linking stores to «روّج متجرك»).
       adSpaces: (() => { const c = adsConfig(); return c.enabled && city.active ? { banner: Math.max(0, c.slots.banner.capacity - promo.banner.length), bannerMid: Math.max(0, c.slots.banner_mid.capacity - midBanners.length), featured: Math.max(0, c.slots.home_featured.capacity - featuredRow.length) } : null; })(),
     };

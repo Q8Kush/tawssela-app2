@@ -37,7 +37,7 @@ export const JOURNAL_AR = {
   store_deposit: 'تأمين متجر', deposit_released: 'إرجاع تأمين متجر', refund_on_behalf: 'استرداد للعميل نيابة عن متجر',
   wallet_topup: 'شحن محفظة عميل', wallet_hold: 'دفع طلب من المحفظة', wallet_release: 'إرجاع مبلغ للمحفظة',
 };
-export const SEG_AR = { restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' };
+export const SEG_AR = { restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت', beauty: 'صحة وجمال', fashion: 'الأزياء' };
 
 // ---------------------------------------------------------------- periods (Khartoum local time)
 const OFF = () => config.timezoneOffsetHours * 3600e3;
@@ -77,7 +77,7 @@ export function overview(user, per) {
   // Income statement by account and vertical.
   const pnlRows = q.all(`SELECT l.account, COALESCE(j.segment, 'other') AS segment, SUM(l.amount) AS s FROM ledger_lines l JOIN ledger_journals j ON j.id = l.journal_id
     WHERE l.account IN ${inList(PNL)} AND ${inRange('j.created_at')} AND ${cs.sql} GROUP BY l.account, segment`, per.from, per.to, ...cs.params);
-  const segs = ['restaurant', 'pharmacy', 'supermarket', 'other'];
+  const segs = ['restaurant', 'pharmacy', 'supermarket', 'beauty', 'fashion', 'other'];
   const pnl = PNL.map((acc) => {
     const bySeg = Object.fromEntries(segs.map((sg) => [sg, (-(pnlRows.find((r) => r.account === acc && r.segment === sg)?.s || 0)) || 0]));
     return { account: acc, ar: ACCOUNTS[acc].ar, group: ACCOUNTS[acc].group, bySeg, total: segs.reduce((a, sg) => a + bySeg[sg], 0) };

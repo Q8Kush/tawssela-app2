@@ -364,7 +364,7 @@ export const PLAYBOOKS = {
       const ideas = [];
       const repeatPct = m.customers.ordering ? Math.round((m.customers.repeat / m.customers.ordering) * 100) : null;
       if (repeatPct !== null && repeatPct < 30) ideas.push(`نسبة العملاء المتكررين ${repeatPct}% — ممكن كود خصم على الطلب الثاني (خصم على المنتجات بس، بدون المساس برسوم التوصيل).`);
-      const verts = ['restaurant', 'pharmacy', 'supermarket'];
+      const verts = ['restaurant', 'pharmacy', 'supermarket', 'beauty', 'fashion'];
       const counts = Object.fromEntries(verts.map((v) => [v, m.byVertical.find((x) => x.vertical === v)?.orders || 0]));
       const low = verts.sort((a, b) => counts[a] - counts[b])[0];
       if (m.byVertical.length) ideas.push(`القطاع الأقل طلباً: ${({ restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' })[low]} (${counts[low]} طلب) — ممكن بانر أو عرض مخصص.`);

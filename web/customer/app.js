@@ -227,14 +227,16 @@ const THEME_BG = { orange: 'grad-orange', black: 'grad-black', sudanese: 'grad-s
 
 // The home page is one section at a time (owner, Dec 2026): restaurants when the app opens, then pharmacies or
 // supermarkets from the tabs — each with only its own stores and its own banners (top and middle).
-const SECTIONS = [['restaurant', '🍽️', 'المطاعم', 'مطعم'], ['pharmacy', '💊', 'الصيدليات', 'صيدلية'], ['supermarket', '🛒', 'السوبر ماركت', 'متجر']];
+const SECTIONS = [['restaurant', '🍽️', 'المطاعم', 'مطعم'], ['pharmacy', '💊', 'الصيدليات', 'صيدلية'], ['supermarket', '🛒', 'السوبر ماركت', 'متجر'], ['beauty', '💄', 'صحة وجمال', 'متجر'], ['fashion', '👗', 'الأزياء', 'متجر']];
 async function pageHome({ query } = {}) {
   renderTop();
   if (!state.cityId) return chooseCity(true);
-  if (query?.s && SECTIONS.some(([k]) => k === query.s)) state.vertical = query.s;
+  if (query?.s && SECTIONS.some(([k]) => k === query.s)) { if (state.vertical !== query.s) state.audience = null; state.vertical = query.s; }
   const v = state.vertical || 'restaurant';
+  if (v === 'fashion' && query && 'a' in query) state.audience = query.a || null;
+  const aud = v === 'fashion' ? state.audience : null;
   view.innerHTML = '<div class="skeleton" style="height:46px;margin-top:.6rem;border-radius:16px"></div><div class="skeleton" style="height:150px;margin-top:.8rem"></div><div class="skeleton" style="height:120px;margin-top:1rem"></div>';
-  const d = await api.cached(`/api/home?cityId=${state.cityId}&vertical=${v}${pointQs()}`);
+  const d = await api.cached(`/api/home?cityId=${state.cityId}&vertical=${v}${aud ? `&audience=${aud}` : ''}${pointQs()}`);
   state.home = d;
   const [, , title, unit] = SECTIONS.find(([k]) => k === v);
   const mid = d.midBanners || [];
@@ -247,17 +249,18 @@ async function pageHome({ query } = {}) {
     ${d.surge ? html`<div class="alert warn small" style="margin-top:.8rem">⚡ ${d.surge.reason} — رسوم التوصيل أعلى بـ <span class="num">${d.surge.pct}%</span> حالياً</div>` : ''}
     ${!d.city.active ? html`<div class="alert warn" style="margin-top:1rem">⏳ خدمة التوصيل غير متاحة حالياً في ${d.city.name_ar}. قريباً جداً! يمكنك اختيار مدينة أخرى.</div>` : ''}
     ${slider('slides', d.banners, d.adSpaces?.banner, `اعرض متجرك لكل عملاء المدينة في أعلى صفحة ${title}`)}
+    ${d.audiences ? html`<div class="aud-tabs">${[{ key: '', name: 'الكل', emoji: '🛍️' }, ...d.audiences].map((a) => html`<a href="#/?s=fashion&a=${a.key}" class="${(aud || '') === a.key ? 'active' : ''}"><span>${a.emoji}</span>${a.name}</a>`)}</div>` : ''}
     ${d.tags?.length ? html`<div class="section"><div class="chips">${d.tags.map((t) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t)}">${t}</a>`)}</div></div>` : ''}
     <div id="favrow"></div>
     ${featured?.stores.length || d.adSpaces?.featured ? html`<div class="section sponsored"><div class="section-head"><h3>مميز ⭐</h3></div><div class="hscroll">${(featured?.stores || []).map(storeCard)}${d.adSpaces?.featured ? adSpaceCard() : ''}</div></div>` : ''}
-    <div class="row between" style="margin:1.1rem 0 .6rem"><div><h3>كل ${title}</h3><span class="small muted"><span class="num">${list.length}</span> ${unit}</span></div>
+    <div class="row between" style="margin:1.1rem 0 .6rem"><div><h3>${aud ? `${title} — ${d.audiences.find((a) => a.key === aud)?.name || ''}` : `كل ${title}`}</h3><span class="small muted"><span class="num">${list.length}</span> ${unit}</span></div>
       <div class="view-toggle" role="group" aria-label="طريقة العرض">
         <button type="button" data-view="list" class="${storeView() === 'list' ? 'active' : ''}" aria-label="عرض قائمة (عمود)" title="قائمة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></button>
         <button type="button" data-view="grid" class="${storeView() === 'grid' ? 'active' : ''}" aria-label="عرض شبكة" title="شبكة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button></div></div>
     ${list.length ? html`<div class="slist ${storeView() === 'grid' ? 'as-grid' : ''}">${list.slice(0, MID_AT).map(storeCard)}</div>
       ${midSlider}
       ${list.length > MID_AT ? html`<div class="slist ${storeView() === 'grid' ? 'as-grid' : ''}" style="margin-top:1rem">${list.slice(MID_AT).map(storeCard)}</div>` : ''}`
-    : html`${midSlider}${d.city.active ? html`<div class="empty"><div class="big">🏪</div>ما في ${title} في المدينة دي لسه</div>` : ''}`}
+    : html`${midSlider}${d.city.active ? html`<div class="empty"><div class="big">🏪</div>ما في ${title} في المدينة دي لسه<br><a class="btn btn-sm btn-outline" style="margin-top:.8rem" href="/merchant/#/register">عندك متجر؟ سجّله في زول فود</a></div>` : ''}`}
     ${siteFooter()}
   `);
   view.querySelectorAll('[data-view]').forEach((btn) => btn.addEventListener('click', () => {
@@ -265,6 +268,8 @@ async function pageHome({ query } = {}) {
     view.querySelectorAll('.slist').forEach((x) => x.classList.toggle('as-grid', btn.dataset.view === 'grid'));
     view.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === btn));
   }));
+  const act = view.querySelector('.sec-tabs a.active'); // keep the chosen section in view when the tab row scrolls
+  if (act) act.parentElement.scrollLeft += act.getBoundingClientRect().left - act.parentElement.getBoundingClientRect().left - (act.parentElement.clientWidth - act.clientWidth) / 2;
   trackAds(view);
   rowArrows(view);
   if (api.token) api.get(`/api/customer/favorites?cityId=${state.cityId}`).then((f) => {
@@ -314,7 +319,7 @@ async function pageVertical({ params, query }) {
   renderTop();
   const v = params.vertical;
   if (SECTIONS.some(([k]) => k === v) && !query.tag && !query.section && !query.sort && !query.free) { location.replace(`#/?s=${v}`); return; }
-  const titles = { restaurant: 'المطاعم 🍽️', pharmacy: 'الصيدليات 💊', supermarket: 'السوبر ماركت 🛒', all: 'كل المتاجر' };
+  const titles = { restaurant: 'المطاعم 🍽️', pharmacy: 'الصيدليات 💊', supermarket: 'السوبر ماركت 🛒', beauty: 'صحة وجمال 💄', fashion: 'الأزياء 👗', all: 'كل المتاجر' };
   const sort = query.sort || 'recommended';
   const tags = v === 'restaurant' ? ['سوداني', 'فطور', 'وجبات سريعة', 'برجر', 'شاورما', 'بيتزا', 'مشويات', 'أسماك', 'فرايد تشيكن'] : [];
   const base = `#/v/${v}`;
@@ -386,8 +391,8 @@ async function pageStore({ params, query }) {
   const productHtml = (p) => {
     const price = html`<span class="bold">${money(p.price)}</span>${p.unit_label ? html` <span class="tiny muted">/ ${p.unit_label}</span>` : ''}`;
     const flags = html`${p.requires_rx ? html`<span class="badge red">℞ يتطلب وصفة</span>` : ''}${!p.in_stock ? html`<span class="badge red">نفدت الكمية</span>` : ''}${p.featured ? html`<span class="badge orange">مميز</span>` : ''}${p.stock_qty !== null && p.stock_qty > 0 && p.stock_qty <= 5 ? html`<span class="badge amber">متبقي ${p.stock_qty}</span>` : ''}`;
-    if (s.vertical === 'supermarket') {
-      return html`<div class="pcard ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}">${media(p.image, { emoji: '🛒' })}<div class="act" data-slot="${p.id}">${actionFor(p)}</div>
+    if (['supermarket', 'beauty', 'fashion'].includes(s.vertical)) {
+      return html`<div class="pcard ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}">${media(p.image, { emoji: { beauty: '💄', fashion: '👕' }[s.vertical] || '🛒' })}<div class="act" data-slot="${p.id}">${actionFor(p)}</div>
         <div class="small bold" style="line-height:1.35;margin-top:.2rem">${p.name}</div><div class="small">${price}</div><div class="row wrap">${flags}</div></div>`;
     }
     return html`<div class="prod-row ${p.in_stock ? '' : 'oos'}" id="p-${p.id}" data-name="${p.name}" data-act="${p.in_stock && s.open ? 'open' : 'na'}" data-id="${p.id}">
@@ -416,7 +421,7 @@ async function pageStore({ params, query }) {
     </div>
     <div class="cat-tabs"><div class="chips" id="cat-chips">${byCat.map((c, i) => html`<button class="chip ${i === 0 ? 'active' : ''}" data-act="cat" data-id="${c.id}">${c.name}</button>`)}</div></div>
     <div id="menu">${byCat.map((c) => html`<section class="section" id="cat-${c.id}" data-cat="${c.id}"><h3 style="margin-bottom:.4rem">${c.name}</h3>
-      ${s.vertical === 'supermarket' ? html`<div class="prod-grid">${c.products.map(productHtml)}</div>` : c.products.map(productHtml)}</section>`)}</div>
+      ${['supermarket', 'beauty', 'fashion'].includes(s.vertical) ? html`<div class="prod-grid">${c.products.map(productHtml)}</div>` : c.products.map(productHtml)}</section>`)}</div>
     ${d.reviews.length ? html`<div class="section"><h3>آراء العملاء</h3>${d.reviews.map((r) => html`<div class="card flat" style="margin-top:.5rem"><div class="row between"><b class="small">${r.name}</b>${stars(r.rating)}</div>${r.comment ? html`<p class="small muted">${r.comment}</p>` : ''}</div>`)}</div>` : ''}
   `);
 

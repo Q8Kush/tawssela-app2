@@ -377,3 +377,15 @@ html[data-app="customer"] .chip { min-height: 36px; }
 .sec-tabs a.active small { background: var(--orange); color: #fff; }
 @media (max-width: 380px) { .sec-tabs a { font-size: .85rem; } .sec-tabs a small { display: none; } }
 html[data-app="customer"] .chip { display: inline-flex; align-items: center; justify-content: center; }
+
+/* five sections: the tab row scrolls sideways on phones, fits in one row on wider screens */
+.sec-tabs { display: flex; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
+.sec-tabs::-webkit-scrollbar { display: none; }
+.sec-tabs a { flex: 0 0 auto; padding-inline: .85rem; scroll-snap-align: start; }
+@media (min-width: 620px) { .sec-tabs a { flex: 1 1 0; } }
+@media (max-width: 380px) { .sec-tabs a small { display: inline; } }
+/* fashion: men / women / kids / Sudanese */
+.aud-tabs { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: none; margin-top: .8rem; padding-bottom: 2px; }
+.aud-tabs::-webkit-scrollbar { display: none; }
+.aud-tabs a { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .35rem; min-height: 40px; padding: 0 1rem; border-radius: 999px; border: 1.5px solid var(--line, #E3DED6); background: var(--surface, #fff); color: var(--ink); font-weight: 700; text-decoration: none; }
+.aud-tabs a.active { border-color: var(--orange); background: var(--orange-50); color: var(--orange-600); }
