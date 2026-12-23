@@ -18,6 +18,8 @@ export function refUsed(ref, { exceptOrder = 0, exceptCampaign = 0, exceptStore 
     // security deposits (paid in or returned) and customer refunds (by the store or by ZOL FOOD)
     || q.get("SELECT 1 FROM store_deposits WHERE ref_norm(reference) = ? AND status <> 'rejected' LIMIT 1", n)
     || q.get('SELECT 1 FROM order_refunds WHERE ref_norm(store_ref) = ? OR ref_norm(zol_ref) = ? LIMIT 1', n, n)
+    // customer wallet top-ups (a rejected one frees its number)
+    || q.get("SELECT 1 FROM wallet_topups WHERE ref_norm(pay_ref) = ? AND status <> 'rejected' LIMIT 1", n)
     // older direct settlements
     || q.get('SELECT 1 FROM settlements WHERE ref_norm(reference) = ? LIMIT 1', n)
     || q.get('SELECT 1 FROM merchant_settlements WHERE ref_norm(reference) = ? LIMIT 1', n));

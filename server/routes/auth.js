@@ -337,6 +337,7 @@ export function registerAuth(r) {
     const adRcpt = q.get('SELECT s.owner_id, s.city_id FROM ad_campaigns a JOIN stores s ON s.id = a.store_id WHERE a.pay_receipt = ?', n);
     const payDoc = q.get("SELECT st.owner_id, st.city_id FROM statement_payments p JOIN statements s ON s.id = p.statement_id AND s.party_type = 'store' JOIN stores st ON st.id = s.party_id WHERE p.receipt = ? OR p.invoice = ?", n, n)
       || q.get('SELECT st.owner_id, st.city_id FROM store_fines f JOIN stores st ON st.id = f.store_id WHERE f.receipt = ? OR f.invoice = ?', n, n);
+    const walletRcpt = q.get('SELECT user_id FROM wallet_topups WHERE receipt = ?', n);
     // Staff see a file only with the matching permission AND when its city is inside their scope.
     const staff = (perm, row) => hasPerm(user, perm) && canAccessCity(user, row.city_id);
     const ok = (doc && (doc.owner_id === user.id || staff('merchants.view', doc)))
@@ -346,6 +347,7 @@ export function registerAuth(r) {
       || (feeRcpt && (feeRcpt.owner_id === user.id || staff('merchants.view', feeRcpt) || staff('finance.view', feeRcpt)))
       || (adRcpt && (adRcpt.owner_id === user.id || staff('content.view', adRcpt)))
       || (payDoc && (payDoc.owner_id === user.id || staff('finance.view', payDoc)))
+      || (walletRcpt && (walletRcpt.user_id === user.id || hasPerm(user, 'finance.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" });

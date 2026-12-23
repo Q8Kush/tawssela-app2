@@ -229,3 +229,57 @@ html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var
   .c-nav .nav-brand .zol-en { font-size: 1.1rem; }
   .c-nav .nav-brand .zol-ar { font-size: 1.1rem; }
 }
+
+/* ---------- «محفظتي» (customer wallet) — calm cards, one big number, numbered steps ---------- */
+.wallet-entry { display: flex; align-items: center; gap: .8rem; margin-top: .8rem; padding: 1rem 1.1rem; border-radius: 20px; background: linear-gradient(135deg, #1A1A1F, #2A2A31); color: #fff; text-decoration: none; }
+.wallet-entry .we-ico { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--orange); font-size: 1.3rem; flex: none; }
+.wallet-entry b { display: block; font-size: 1.05rem; }
+.wallet-entry small { display: block; opacity: .7; font-size: .78rem; margin-top: .1rem; }
+.wallet-entry .we-bal { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wallet-entry .go { opacity: .6; }
+
+.wallet-card { position: relative; overflow: hidden; margin-top: .9rem; padding: 1.4rem 1.3rem 1.3rem; border-radius: 28px; color: #fff;
+  background: radial-gradient(120% 90% at 0% 0%, rgba(255,255,255,.10), transparent 55%), linear-gradient(140deg, #FF5A00 0%, #E04E00 55%, #B83F00 100%);
+  box-shadow: 0 18px 40px -18px rgba(224, 78, 0, .55); }
+.wallet-card::after { content: ''; position: absolute; inset-inline-start: -60px; bottom: -80px; width: 220px; height: 220px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); box-shadow: 0 0 0 40px rgba(255,255,255,.04), 0 0 0 80px rgba(255,255,255,.03); pointer-events: none; }
+.wallet-card .wc-top { display: flex; justify-content: space-between; align-items: center; font-size: .95rem; opacity: .92; }
+.wallet-card .wc-brand { font-weight: 600; }
+.wallet-card .wc-amount { display: flex; align-items: baseline; gap: .45rem; margin: .5rem 0 .3rem; }
+.wallet-card .wc-amount b { font-size: 3rem; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.wallet-card .wc-amount span { font-size: 1.2rem; opacity: .9; }
+.wallet-card .wc-hint { font-size: .92rem; opacity: .9; margin: 0 0 1rem; }
+.wallet-card .wc-btn { position: relative; z-index: 1; display: block; width: 100%; padding: .95rem 1rem; border: 0; border-radius: 999px; background: #fff; color: var(--orange-600); font: inherit; font-weight: 700; font-size: 1.1rem; cursor: pointer; }
+.wallet-card .wc-btn:active { transform: scale(.99); }
+.wallet-card .wc-soon { position: relative; z-index: 1; padding: .8rem 1rem; border-radius: 16px; background: rgba(255,255,255,.16); font-weight: 600; text-align: center; }
+
+.w-title { font-size: 1.25rem; font-weight: 700; margin: 1.5rem .2rem .7rem; }
+.w-steps { list-style: none; margin: 0; padding: .4rem 1rem; background: var(--surface, #fff); border: 1px solid var(--line, #ECE8E1); border-radius: 22px; }
+.w-steps li { display: flex; gap: .9rem; align-items: flex-start; padding: .9rem 0; }
+.w-steps li + li { border-top: 1px solid var(--line, #ECE8E1); }
+.w-steps .n, .w-step-t .n { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--orange-50); color: var(--orange-600); font-weight: 700; font-variant-numeric: tabular-nums; }
+.w-steps b { display: block; font-size: 1.05rem; }
+.w-steps small { display: block; color: var(--muted, #6B6670); font-size: .88rem; margin-top: .15rem; line-height: 1.5; }
+.w-fine { font-size: .82rem; color: var(--muted, #6B6670); margin: .7rem .3rem 0; line-height: 1.6; }
+.w-note { margin-top: .8rem; padding: .8rem 1rem; border-radius: 16px; font-size: .9rem; line-height: 1.6; }
+.w-note small { opacity: .8; }
+.w-note.warn { background: #FFF7E6; color: #8A5A00; }
+.w-note.danger { background: #FDECEC; color: #A12020; }
+.w-moves { background: var(--surface, #fff); border: 1px solid var(--line, #ECE8E1); border-radius: 22px; padding: .2rem 1rem; }
+.w-move { display: flex; align-items: center; gap: .8rem; padding: .8rem 0; }
+.w-move + .w-move { border-top: 1px solid var(--line, #ECE8E1); }
+.w-move .ico { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--canvas-2, #F3F0EA); flex: none; }
+.w-move b { font-weight: 600; }
+.w-move small { display: block; color: var(--muted, #6B6670); font-size: .78rem; }
+.w-empty { text-align: center; color: var(--muted, #6B6670); padding: 1.2rem; background: var(--surface, #fff); border: 1px dashed var(--line, #E3DED6); border-radius: 18px; }
+
+.w-dialog .w-step-t { display: flex; align-items: center; gap: .6rem; font-weight: 700; margin: 1rem 0 .55rem; }
+.w-dialog .w-step-t:first-child { margin-top: 0; }
+.w-dialog .w-step-t .n { width: 30px; height: 30px; font-size: .9rem; }
+.w-amounts { display: grid; grid-template-columns: repeat(2, 1fr); gap: .55rem; }
+.w-amt { padding: .8rem .5rem; border-radius: 16px; border: 1.5px solid var(--line, #E3DED6); background: var(--surface, #fff); font: inherit; cursor: pointer; display: flex; align-items: baseline; justify-content: center; gap: .3rem; }
+.w-amt b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.w-amt small { color: var(--muted, #6B6670); }
+.w-amt.active { border-color: var(--orange); background: var(--orange-50); color: var(--orange-600); }
+.w-acct { display: grid; gap: .55rem; padding: .9rem 1rem; border-radius: 16px; background: var(--canvas-2, #F3F0EA); }
+.w-acct small { display: block; color: var(--muted, #6B6670); font-size: .78rem; }
+.w-acct b { font-size: 1.02rem; }

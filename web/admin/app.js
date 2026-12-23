@@ -32,7 +32,7 @@ const HUBS = [
   ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
   ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
-  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['reg-fees', 'رسوم التسجيل والأكواد', ['finance.view', 'merchants.view'], 'regFees'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
+  ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['reg-fees', 'رسوم التسجيل والأكواد', ['finance.view', 'merchants.view'], 'regFees'], ['wallet-topups', 'محافظ العملاء', 'finance.view', 'walletTopups'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['support', '🎧', 'خدمة العملاء', [['chats', 'محادثات الدعم', ['orders.view', 'chats.desk'], 'chats'], ['complaints', 'الشكاوى والنزاعات', 'orders.view', 'complaints'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['content', '📣', 'المحتوى والتسويق', [['banners', 'الواجهة والبانرات', 'content.view'], ['products', 'المنتجات والقوائم', 'content.view'], ['promos', 'أكواد الخصم', 'content.view'], ['ads', 'الإعلانات والتميّز', 'content.view', 'ads'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['admin', '⚙️', 'الإدارة', [['settings', 'إعدادات المنصة', 'content.view'], ['staff', 'الموظفون والصلاحيات', 'staff.manage'], ['audit', 'سجل النشاط', 'staff.manage'], ['backups', 'النسخ الاحتياطي', 'staff.manage'], ['security', 'الأمان والجلسات', 'staff.manage'], ['account', 'حسابي والإشعارات', null]]],
@@ -154,6 +154,7 @@ function actionQueue() {
     [b.courierDevices, 'couriers.view', '#/couriers?status=devices', '📱', 'مندوب يطلب جهازاً جديداً', 'warn'],
     [b.regFees, ['finance.view', 'merchants.view'], '#/reg-fees', '💳', 'إيصال رسوم تسجيل للتأكيد', 'warn'],
     [b.errands, 'finance.view', '#/errands', '📦', 'تحويل مشوار بانتظار التأكيد', 'warn'],
+    [b.walletTopups, 'finance.view', '#/wallet-topups', '💳', 'شحن محفظة عميل بانتظار التأكيد', 'warn'],
     [b.payoutsNav, 'finance.view', '#/payouts', '💸', 'تأمين أو استرجاع للمتابعة', 'warn'],
     [b.statements, 'finance.view', '#/statements', '📒', 'دفعة أو اعتراض على كشف', 'warn'],
     [b.codLocked, 'finance.view', '#/finance?filter=locked', '🔒', 'مندوب تجاوز حد النقد', 'danger'],
@@ -1156,7 +1157,8 @@ async function orderDrawer(id) {
       <dl class="kv" style="margin-top:.8rem"><dt>المتجر</dt><dd>${o.store.name}</dd><dt>العميل</dt><dd>${o.customer.name} — <span class="num">${o.customer.phone}</span></dd><dt>العنوان</dt><dd>${o.address_label} — ${o.address_details}</dd>
         <dt>المندوب</dt><dd>${o.courier ? html`${o.courier.name} — <span class="num">${o.courier.phone}</span> ${o.courier_status === 'ARRIVED_AT_STORE' ? html`<span class="badge green">في المتجر</span>` : ''}` : '—'}</dd><dt>المسافة</dt><dd><span class="num">${o.distance_km}</span> كم</dd>
         <dt>المرحلة</dt><dd>${orderStageAr(o)}</dd>
-        ${o.payment_method === 'direct_store' ? html`<dt>الدفع للمتجر</dt><dd>${o.payment_status === 'confirmed' ? html`<span class="badge green">أكّده المتجر</span>` : html`<span class="badge amber">غير مؤكَّد</span>`}</dd>` : ''}
+        ${o.paid_by === 'wallet' ? html`<dt>الدفع</dt><dd><span class="badge green">💳 من محفظة العميل</span>${o.status === 'DELIVERY_FAILED' && can('finance.settle') ? html` <button class="btn btn-sm btn-outline" data-act="wrelease">↩️ إرجاع المبلغ للمحفظة</button>` : ''}</dd>` : ''}
+        ${o.paid_by !== 'wallet' && o.payment_method === 'direct_store' ? html`<dt>الدفع للمتجر</dt><dd>${o.payment_status === 'confirmed' ? html`<span class="badge green">أكّده المتجر</span>` : html`<span class="badge amber">غير مؤكَّد</span>`}</dd>` : ''}
         ${o.cancel_stage ? html`<dt>مرحلة الإلغاء</dt><dd>${CANCEL_STAGE_AR[o.cancel_stage]} · بواسطة ${o.cancelled_by}</dd>` : ''}
         ${o.reject_reason || o.cancel_reason || o.failure_reason ? html`<dt>السبب</dt><dd class="red">${o.reject_reason || o.cancel_reason || o.failure_reason}</dd>` : ''}
         ${o.delivered_off_reason ? html`<dt>تسليم بعيد</dt><dd class="red">📍 المندوب كان على بُعد <span class="num">${o.delivered_off_km}</span> كم من العنوان — السبب: ${o.delivered_off_reason}</dd>` : o.delivered_off_km != null ? html`<dt>موقع التسليم</dt><dd class="small muted">على بُعد <span class="num">${o.delivered_off_km}</span> كم من العنوان</dd>` : ''}
@@ -1178,6 +1180,10 @@ async function orderDrawer(id) {
   await render();
   bindActions(dr.el, {
     file: (el) => viewFile(el.dataset.file, ''),
+    wrelease: async () => {
+      const reason = await confirmDialog({ title: '↩️ إرجاع المبلغ للمحفظة', message: 'الطلب ما اتسلّم — المبلغ المحجوز بيرجع لمحفظة العميل الآن.', confirmText: 'إرجاع', input: { label: 'السبب', required: true, placeholder: 'مثلاً: العميل ما رد والطلب رجع للمتجر' } });
+      if (typeof reason === 'string' && reason.trim().length >= 2) { try { await api.post(`/api/admin/orders/${id}/wallet-release`, { reason: reason.trim() }); toast('رجع المبلغ للمحفظة', 'success'); render(); } catch (e) { errorToast(e); } }
+    },
     cancel: async () => { const reason = await confirmDialog({ title: 'إلغاء إداري', message: 'سيتم إبلاغ العميل والمتجر والمندوب، واسترداد المخزون.', confirmText: 'إلغاء الطلب', danger: true, choices: ['طلب العميل عبر الدعم', 'لا يوجد مندوب متاح', 'مشكلة في المتجر', 'اشتباه احتيال'], input: { label: 'السبب', required: true, min: 3 } }); if (reason) { try { await api.post(`/api/admin/orders/${id}/cancel`, { reason }); toast('تم إلغاء الطلب', 'success'); render(); } catch (e) { errorToast(e); } } },
     forcedeliver: async () => {
       const reason = await confirmDialog({ title: '🔓 تأكيد التسليم بدون باركود', message: 'استخدمه فقط بعد ما تتصل بالعميل/المستلم وتتأكد إنه استلم الطلب (مثلاً جواله مقفول أو الرمز اتقفل). الطلب بيدخل قائمة المراجعة.', confirmText: 'تأكيد التسليم',
@@ -1915,6 +1921,62 @@ async function pageErrands() {
   await load();
 }
 
+/** 💳 «محافظ العملاء»: match each top-up with ZOL FOOD's account; the balance appears only after the check. */
+async function pageWalletTopups() {
+  const c = shell('wallet-topups', '💳 محافظ العملاء');
+  const load = async () => {
+    const { topups, config: cfg, totals } = await api.get('/api/admin/wallet');
+    const pending = topups.filter((t) => t.status === 'pending');
+    const owner = isGM();
+    mount(c, html`
+      <div class="alert info small">العميل يحوّل لحساب زول فود ويرفق الإيصال ورقم العملية. طابقهم مع كشف الحساب ثم أكّد — الرصيد يظهر للعميل فوراً. الطلب المدفوع من المحفظة: زول فود تحوّل قيمته للمتجر في تسوية اليوم (الصرف اليومي). الإلغاء أو الرفض يرجّع المبلغ للمحفظة تلقائياً. الرصيد للطلبات فقط، ما بينسحب.</div>
+      <div class="grid grid-3 stack-sm" style="margin:1rem 0">
+        <div class="card"><div class="small muted">أرصدة العملاء (فلوس محفوظة لهم)</div><b class="num" style="font-size:1.4rem">${money(totals.customersBalance)}</b></div>
+        <div class="card"><div class="small muted">محجوز لطلبات جارية</div><b class="num" style="font-size:1.4rem">${money(totals.reservedForOrders)}</b></div>
+        <div class="card"><div class="small muted">الحالة</div><b>${cfg.enabled ? html`<span class="green">✓ الشحن مفتوح</span>` : html`<span class="amber">مقفول</span>`}</b>${!cfg.bank ? html`<div class="tiny muted">لسه ما اتكتب حساب زول فود</div>` : ''}</div></div>
+      ${owner ? html`<form id="wcf" class="card col" style="gap:.6rem;margin-bottom:1rem">
+        <h3>⚙️ إعدادات المحفظة <span class="tiny muted">(المدير العام فقط)</span></h3>
+        <div class="grid grid-3 stack-sm"><div class="field"><label>البنك</label><input class="input" name="bankName" value="${cfg.bank?.name || ''}" placeholder="مثلاً: بنك الخرطوم"></div>
+          <div class="field"><label>رقم حساب زول فود</label><input class="input num" dir="ltr" name="accountNo" value="${cfg.bank?.accountNo || ''}"></div>
+          <div class="field"><label>اسم الحساب كما يظهر للعميل</label><input class="input" name="accountName" value="${cfg.bank?.accountName || ''}"></div></div>
+        <div class="grid grid-2 stack-sm"><div class="field"><label>مبالغ الشحن السريعة (افصل بفاصلة)</label><input class="input num" dir="ltr" name="presets" value="${cfg.presets.join(', ')}"></div>
+          <div class="field"><label>أقل مبلغ للشحن</label><input class="input num" type="number" name="min" value="${cfg.min}"></div></div>
+        <label class="check"><input type="checkbox" name="enabled" ${cfg.switchedOn ? 'checked' : ''}> فتح شحن المحفظة للعملاء</label>
+        <p class="tiny muted">استخدم حساب الشركة (زول فود) بعد اكتمال التسجيل — الفلوس دي أمانة للعملاء.</p>
+        <button class="btn btn-primary" id="wcok" style="align-self:flex-start">حفظ</button></form>` : ''}
+      <h3 style="margin-bottom:.5rem">بانتظار التأكيد (<span class="num">${pending.length}</span>)</h3>
+      ${pending.length ? html`<div class="grid grid-2 stack-sm">${pending.map((t) => html`<div class="card">
+        <div class="row between"><b>👤 ${t.customer_name}</b><b class="orange">${money(t.amount)}</b></div>
+        <div class="small"><span class="num" dir="ltr">${t.customer_phone}</span> · <span class="muted">${fmtDateTime(t.created_at)}</span></div>
+        <div class="small" style="margin-top:.3rem">رقم العملية: <b class="num" dir="ltr">${t.pay_ref}</b></div>
+        <div class="tiny muted">إلى: ${t.bank_name || ''} <span class="num" dir="ltr">${t.account_no || ''}</span></div>
+        <div class="row" style="gap:.4rem;margin-top:.6rem">${t.receipt ? html`<button class="btn btn-sm btn-ghost" data-act="rcpt" data-f="${t.receipt}">🧾 الإيصال</button>` : ''}
+          ${can('finance.settle') ? html`<button class="btn btn-sm btn-primary" data-act="ok" data-id="${t.id}">✅ وصل التحويل</button><button class="btn btn-sm btn-danger" data-act="no" data-id="${t.id}">رفض</button>` : ''}</div></div>`)}</div>` : html`<div class="empty small">ما في طلبات شحن بانتظار التأكيد.</div>`}
+      <h3 style="margin:1.2rem 0 .5rem">آخر طلبات الشحن</h3>
+      <div class="table-wrap"><table class="table"><thead><tr><th>العميل</th><th>المبلغ</th><th>رقم العملية</th><th>الحالة</th><th>بواسطة</th><th>التاريخ</th></tr></thead><tbody>
+      ${topups.filter((t) => t.status !== 'pending').slice(0, 150).map((t) => html`<tr><td>${t.customer_name}</td><td class="num">${money(t.amount)}</td><td class="num" dir="ltr">${t.pay_ref}</td><td>${t.status === 'approved' ? html`<span class="badge green">مؤكد</span>` : html`<span class="badge red" title="${t.reason || ''}">مرفوض</span>`}</td><td class="small">${t.decided_by_name || '—'}</td><td class="small">${fmtDateTime(t.decided_at || t.created_at)}</td></tr>`)}</tbody></table></div>`);
+    bind(c, {
+      rcpt: (el) => viewFile(el.dataset.f, '', 'إيصال الشحن'),
+      ok: (el) => busy(el, async () => { await api.post(`/api/admin/wallet/topups/${el.dataset.id}/decide`, { action: 'approve' }); toast('تم الشحن — الرصيد ظهر للعميل', 'success'); load(); }),
+      no: async (el) => {
+        const reason = await confirmDialog({ title: 'رفض الشحن', message: 'ما بيتضاف أي رصيد، والعميل بيتبلّغ بالسبب.', confirmText: 'رفض', danger: true, input: { placeholder: 'السبب — مثلاً: المبلغ ما وصل الحساب' } });
+        if (reason === false) return;
+        const fake = await askFake('العميل');
+        busy(el, async () => { await api.post(`/api/admin/wallet/topups/${el.dataset.id}/decide`, { action: 'reject', reason: typeof reason === 'string' ? reason : undefined, fake }); toast(fake ? '⛔ تم الرفض وتسجيل محاولة تزوير' : 'تم الرفض', 'info'); load(); });
+      },
+    });
+    $('#wcf')?.addEventListener('submit', (e) => {
+      e.preventDefault(); const f = e.target;
+      const presets = String(f.presets.value).split(/[,،\s]+/).map((x) => Number(x)).filter((x) => x > 0);
+      busy($('#wcok'), async () => {
+        await api.put('/api/admin/wallet/config', { bankName: f.bankName.value.trim(), accountNo: f.accountNo.value.trim(), accountName: f.accountName.value.trim(), presets, min: Number(f.min.value) || 50000, enabled: f.enabled.checked });
+        toast('تم الحفظ', 'success'); load();
+      });
+    });
+  };
+  await load();
+}
+
 async function pageSettings() {
   const c = shell('settings', 'إعدادات المنصة');
   if (!can('content.view')) return denied(c);
@@ -2414,6 +2476,7 @@ const router = createRouter([
   ['/finance', authed(pageFinance)], ['/settlements', authed(pageSettlements)], ['/payables', authed(() => router.go('#/statements'))],
   ['/fin', authed((ctx) => pageFin(ctx, { shell, can, denied, api, router, qs, statementDrawer }))],
   ['/errands', authed(pageErrands)],
+  ['/wallet-topups', authed(pageWalletTopups)],
   ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile, isGM }))],
   ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
   ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/fraud', authed(pageFraud)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(({ query }) => router.go(`#/phones?${qs({ tab: 'customer', q: query.q })}`))], ['/phones', authed(pagePhones)],

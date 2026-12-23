@@ -1083,6 +1083,7 @@ function applyLedgerV3() {
 /** Owner's dues policy (Dec 2026): warn 1 hour after the close, pause after a full day. Moves the old defaults once. */
 function applyDuesPolicyV1() {
   try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_fine ON ledger_journals(type, ref_type, ref_id) WHERE type = 'store_fine'"); } catch (e) { console.error('[db] uq_ledger_fine:', e.message); }
+  try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_wallet ON ledger_journals(type, ref_type, ref_id) WHERE type IN ('wallet_topup','wallet_hold','wallet_release')"); } catch (e) { console.error('[db] uq_ledger_wallet:', e.message); }
   if (db.prepare("SELECT 1 FROM settings WHERE key = 'dues_policy_v1'").get()) return;
   db.prepare("UPDATE settings SET value = '24' WHERE key = 'store_hold_after_hours' AND value = '12'").run();
   db.prepare("UPDATE settings SET value = '1' WHERE key = 'store_pay_deadline_hours' AND value = '2'").run();
@@ -1230,6 +1231,7 @@ const MIGRATIONS = [
   ['users', 'fraud_block_reason', 'TEXT'],
   ['users', 'fraud_contact_alert_at', 'TEXT'],
   ['users', 'fraud_reset_at', 'TEXT'], // the owner lifted a block: strikes are counted again from here (the record is kept)
+  ['orders', 'paid_by', 'TEXT'], // 'wallet': the customer paid from his ZOL FOOD wallet; ZOL FOOD pays the store at the daily close
   ['statements', 'dispute_count', 'INTEGER NOT NULL DEFAULT 0'], // a store may dispute a statement once; after the review it pays or talks to support // … or said it did not (what they said) // a free verified badge given with this (platinum) campaign
 ];
 
@@ -1277,6 +1279,12 @@ export function openDb(file = config.dbFile) {
       theme TEXT NOT NULL DEFAULT 'black', starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, pay_ref TEXT, paid_at TEXT,
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','cancelled')), impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0,
       note TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS wallet_topups (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), amount INTEGER NOT NULL CHECK (amount > 0),
+      pay_ref TEXT NOT NULL, receipt TEXT, bank_name TEXT, account_no TEXT, account_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), reason TEXT, journal_id INTEGER,
+      decided_by INTEGER, decided_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_wallet_topups_user ON wallet_topups(user_id, id);
+    CREATE INDEX IF NOT EXISTS idx_wallet_topups_status ON wallet_topups(status);
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));

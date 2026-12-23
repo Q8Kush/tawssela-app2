@@ -8,6 +8,7 @@ import { bad, conflict, notFound, forbidden } from './http.js';
 import { roadKm, deliveryFee, storeAvailability, etaMinutes, surgeNow, courierPctFor } from './geo.js';
 import { publishOrder, notify } from './events.js';
 import { postOrderDelivered, postOrderDeliveredDirect, splitDelivery, courierPosition } from './ledger.js';
+import { holdForOrder, releaseHold } from './wallet.js';
 import { dispatchOrder, withdrawOffers } from './dispatch.js';
 import { postErrandDelivered } from './errands.js';
 import { redeemFor, onDelivered } from './loyalty.js';
@@ -172,11 +173,16 @@ export function placeOrder({ user, input, address, rxFile }) {
     while (q.get('SELECT 1 FROM orders WHERE code = ?', code)) code = newCode();
     const r = q.run(`INSERT INTO orders(code, customer_id, store_id, city_id, address_label, address_details, lat, lng, status, payment_method, payment_ref,
       subtotal, delivery_fee, courier_fee, service_fee, discount, tip, total, commission_pct, commission_amount, promo_code, distance_km, notes, rx_file, pharmacist_note, vertical, payment_status)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?)`,
     code, user.id, qt.store.id, qt.city.id, address.label, address.details, address.lat, address.lng, STATUS.PLACED, input.paymentMethod, input.paymentRef || null,
     qt.subtotal, qt.deliveryFee, qt.courierFee, qt.serviceFee, qt.discount, qt.tip, qt.total, qt.commissionPct, qt.commission, qt.promoCode, qt.distanceKm,
-    input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical);
+    input.notes || '', rxFile || null, input.pharmacistNote || '', qt.store.vertical, input.payWith === 'wallet' ? 'confirmed' : 'pending');
     const orderId = Number(r.lastInsertRowid);
+    // Paid from the wallet: the total is reserved now, so the store sees a paid order with nothing to check.
+    if (input.payWith === 'wallet') {
+      q.run("UPDATE orders SET paid_by = 'wallet', payment_confirmed_at = datetime('now') WHERE id = ?", orderId);
+      holdForOrder(getOrder(orderId), user.id);
+    }
     const rc = input.recipient;
     q.run('UPDATE orders SET courier_share_pct = ? WHERE id = ?', courierPctFor(qt.distanceKm), orderId);
     if (qt.surge) q.run('UPDATE orders SET surge_pct = ?, surge_reason = ? WHERE id = ?', qt.surge.pct, qt.surge.reason, orderId);
@@ -200,7 +206,7 @@ export function placeOrder({ user, input, address, rxFile }) {
     q.run('INSERT INTO order_events(order_id, from_status, to_status, actor_id, actor_role, note) VALUES (?,?,?,?,?,?)', orderId, null, STATUS.PLACED, user.id, 'customer', '');
     const order = getOrder(orderId);
     publishOrder(order);
-    notify(qt.store.owner_id, `طلب جديد ${code}`, `${qt.lines.length} صنف — ${qt.total} ج.س`, `#/orders`);
+    notify(qt.store.owner_id, `طلب جديد ${code}`, `${qt.lines.length} صنف — ${qt.total} ج.س${order.paid_by === 'wallet' ? ' — مدفوع من محفظة زول فود (ما في تحويل تراجعه)' : ''}`, `#/orders`);
     return order;
   });
 }
@@ -249,9 +255,10 @@ function releaseOrder(order) {
     q.run('UPDATE products SET stock_qty = stock_qty + ?, in_stock = 1 WHERE id = ? AND stock_qty IS NOT NULL', it.qty, it.product_id);
   }
   if (order.promo_code) q.run('UPDATE promo_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?', order.promo_code);
+  releaseHold(order, null, STATUS_AR[order.status] || order.status); // paid from the wallet: the amount goes straight back
 }
 
-const refundNote = (o) => (o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة'
+const refundNote = (o) => (o.paid_by === 'wallet' ? ' — المبلغ رجع لمحفظتك في زول فود' : o.payment_method === 'bankak' ? ' — سيتم استرداد مبلغ التحويل خلال 24 ساعة'
   : o.payment_method === 'direct_store' && o.payment_receipt ? ' — لو حوّلت المبلغ، المتجر ملزم بإرجاعه لك. لو ما رجع، قدّم شكوى من صفحة الطلب وحنتابعها معاك' : '');
 /** A voided order the customer had already paid for by transfer needs a human to make sure the money goes back. */
 function flagPaidVoid(o, why) {

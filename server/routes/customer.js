@@ -11,6 +11,7 @@ import { once } from '../lib/idem.js';
 import { storeCard } from './public.js';
 import { assertFreshRef, normRef } from '../lib/payref.js';
 import { checkReceipt, keepReceipt } from '../lib/fraud.js';
+import { walletConfig, walletView, requestTopup } from '../lib/wallet.js';
 import { refundForOrder, lastRefundAccount, setRefundAccount, customerRefundAnswer, REFUND_AR } from '../lib/refunds.js';
 import { errandQuote, placeErrand, SIZES, errandConfig } from '../lib/errands.js';
 import { quote, placeOrder, orderDetail, getOrder, cancelOrder, STATUS_AR, isSudanPhone, abroadCurrency } from '../lib/orders.js';
@@ -25,7 +26,7 @@ const itemShape = v.obj({
 const cartShape = {
   storeId: v.int({ min: 1 }), items: v.arr(itemShape, { min: 1, max: 60 }), addressId: v.int({ min: 1 }),
   promoCode: v.str({ max: 30, optional: true }), tip: v.int({ min: 0, max: 100000, optional: true }),
-  paymentMethod: v.oneOf(['direct_store']), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
+  paymentMethod: v.oneOf(['direct_store']), payWith: v.oneOf(['transfer', 'wallet'], { optional: true }), paymentRef: v.str({ max: 40, optional: true }), receiptDataUrl: v.str({ max: 8_000_000, optional: true }),
   forOther: v.bool({ optional: true }), usePoints: v.bool({ optional: true }),
   recipient: v.obj({ name: v.str({ min: 2, max: 60 }), phone, note: v.str({ max: 200, optional: true }) }, { optional: true }),
   adCampaignId: v.int({ min: 1, optional: true }), notes: v.str({ max: 300, optional: true }), rxFile: v.str({ max: 40, optional: true, pattern: /^[a-f0-9]{24}\.(jpg|png|webp|pdf)$/ }), pharmacistNote: v.str({ max: 300, optional: true }),
@@ -143,15 +144,22 @@ export function registerCustomer(r) {
       throw bad('ملف الوصفة غير صالح');
     }
     // Bank transfer to the store: the order arrives with the transfer number and the receipt photo.
-    const ref = String(b.paymentRef || '').trim();
-    if (ref.length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
-    if (!b.receiptDataUrl) throw bad('أرفق صورة إيصال التحويل');
+    const wallet = b.payWith === 'wallet';
+    if (wallet && !walletConfig().enabled) throw conflict('الدفع من المحفظة غير متاح حالياً');
+    const ref = wallet ? '' : String(b.paymentRef || '').trim();
+    if (!wallet && ref.length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
+    if (!wallet && !b.receiptDataUrl) throw bad('أرفق صورة إيصال التحويل');
     if (b.recipient && !isSudanPhone(b.recipient.phone)) throw bad('رقم المستلم لازم يكون رقم سوداني (يبدأ بـ 09 أو 01 أو ‎+249)');
     if (!b.recipient && !isSudanPhone(user.phone)) throw bad('رقمك من خارج السودان: اكتب اسم ورقم الشخص اللي بيستلم الطلب');
     const store = q.get('SELECT bank_account_no FROM stores WHERE id = ?', b.storeId);
     if (!store?.bank_account_no) throw bad('هذا المتجر لم يضف حسابه البنكي بعد، فلا يمكن الدفع له حالياً');
     // One transfer pays for one order: the same transaction number can't be used again at the same store.
     // One transfer pays for one order, once — at any store, by anyone, whatever happened to that order.
+    if (wallet) {
+      const order = placeOrder({ user, input: { ...b, paymentRef: null }, address: a, rxFile: b.rxFile });
+      audit(user, 'order.paid_wallet', 'order', order.id, { code: order.code, total: order.total });
+      return { order: orderDetail(order.id) };
+    }
     if (normRef(ref).length < 4) throw bad('اكتب رقم عملية التحويل كما يظهر في إيصال بنكك');
     assertFreshRef(ref, { by: user });
     const rh = checkReceipt(b.receiptDataUrl, user);
@@ -161,6 +169,16 @@ export function registerCustomer(r) {
     q.run("UPDATE orders SET payment_receipt = ?, payment_receipt_at = datetime('now') WHERE id = ?", receipt.fileName, order.id);
     audit(user, 'order.receipt_uploaded', 'order', order.id, { code: order.code, at: 'checkout' });
     return { order: orderDetail(order.id) };
+  }));
+
+  // ---- «محفظتي»: top up by transfer to ZOL FOOD, pay orders from the balance (lib/wallet.js) ----
+  r.get('/api/customer/wallet', guard, ({ user }) => walletView(user.id));
+  r.post('/api/customer/wallet/topups', guard, ({ user, body, req }) => once(req, user, 'wallet-topup', () => {
+    limit(`wallet-topup:${user.id}`, 6, 3600e3, 'طلبات شحن كثيرة خلال ساعة، حاول لاحقاً');
+    const b = parse({ amount: v.int({ min: 1, max: 100_000_000 }), paymentRef: v.str({ min: 4, max: 40 }), receiptDataUrl: v.str({ max: 8_000_000 }) }, body);
+    const t = requestTopup(user, b);
+    audit(user, 'wallet.topup_requested', 'wallet_topup', t.id, { amount: t.amount, ref: t.pay_ref });
+    return { topup: { id: t.id, amount: t.amount, status: t.status }, wallet: walletView(user.id) };
   }));
 
   r.get('/api/customer/orders', guard, ({ user }) => ({

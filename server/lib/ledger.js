@@ -10,12 +10,15 @@
 //   PLATFORM_DELIVERY_SHARE                  Tawseela's share of delivery charges (the rest after the courier)
 //   COURIER_PAYABLE         (party courier)  courier's share of delivery charges (by distance, lib/geo.js) + customer tip
 //   COMMISSION_REVENUE / SERVICE_FEE_REVENUE / AD_REVENUE / PROMO_EXPENSE / ADJUSTMENTS
+// Customer wallet (lib/wallet.js): money customers put in ZOL FOOD's bank to pay orders later.
+//   CUSTOMER_WALLET (party customer) what ZOL FOOD holds for each customer (liability; credit balance = spendable)
+//   WALLET_HOLD     (party order)    a wallet payment reserved for an order until it is delivered (→ the store) or voided (→ back)
 // Every journal carries a segment (restaurant | pharmacy | supermarket) so each vertical's ledger can be inspected alone.
 import { q, tx } from '../db.js';
 import { bad } from './http.js';
 
 // Journals that may exist at most once per reference (also enforced by a unique index — see db.js).
-export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'errand_delivered', 'reg_fee', 'ad_campaign', 'store_fine', 'store_deposit', 'deposit_released', 'refund_on_behalf'];
+export const ONCE_TYPES = ['order_delivered', 'order_delivered_direct', 'errand_delivered', 'reg_fee', 'ad_campaign', 'store_fine', 'store_deposit', 'deposit_released', 'refund_on_behalf', 'wallet_topup', 'wallet_hold', 'wallet_release'];
 
 /** City dimension of a journal, so every report can be scoped to a supervisor's cities. */
 function cityOf(j) {
@@ -165,10 +168,13 @@ export function postOrderDeliveredDirect(order) {
   const subsidy = order.courier_fee - order.delivery_fee; // store-funded free delivery
   const adFee = order.ad_fee || 0; // pay-on-results promotion fee (lib/ads.js)
   const owed = order.courier_fee + order.service_fee + order.tip + order.commission_amount + adFee - order.discount;
+  // Paid from the customer's wallet: ZOL FOOD already holds the whole total, so the store is owed the order less what it would have owed.
+  const fromWallet = order.paid_by === 'wallet' ? order.total : 0;
   return postJournal({
     type: 'order_delivered_direct', refType: 'order', refId: order.id, memo: `طلب ${order.code}${subsidy ? ' (توصيل مجاني على حساب المتجر)' : ''}`, segment: order.vertical,
     lines: [
-      { account: 'STORE_RECEIVABLE', partyType: 'store', partyId: order.store_id, amount: owed },
+      { account: 'STORE_RECEIVABLE', partyType: 'store', partyId: order.store_id, amount: owed - fromWallet },
+      ...(fromWallet ? [{ account: 'WALLET_HOLD', partyType: 'order', partyId: order.id, amount: fromWallet }] : []),
       { account: 'PLATFORM_DELIVERY_SHARE', amount: -order.platform_delivery_share },
       { account: 'COURIER_PAYABLE', partyType: 'courier', partyId: order.courier_id, amount: -(order.courier_share + order.tip) },
       { account: 'COMMISSION_REVENUE', amount: -order.commission_amount },

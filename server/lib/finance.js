@@ -26,6 +26,8 @@ export const ACCOUNTS = {
   COURIER_PAYABLE: { ar: 'مستحقات المناديب (دائن = لهم)', group: 'party', order: 14 },
   COURIER_CASH: { ar: 'نقد لدى المناديب — النموذج القديم', group: 'party', order: 15 },
   STORE_DEPOSIT: { ar: 'تأمينات المتاجر (دائن = محفوظ لهم)', group: 'party', order: 16 },
+  CUSTOMER_WALLET: { ar: 'أرصدة محافظ العملاء (دائن = لهم)', group: 'party', order: 17 },
+  WALLET_HOLD: { ar: 'مبالغ محجوزة من المحافظ لطلبات جارية', group: 'party', order: 18 },
 };
 const PNL = Object.keys(ACCOUNTS).filter((k) => ['revenue', 'expense'].includes(ACCOUNTS[k].group));
 const inList = (arr) => `(${arr.map((a) => `'${a}'`).join(',')})`;
@@ -33,6 +35,7 @@ export const JOURNAL_AR = {
   order_delivered_direct: 'طلب مسلَّم', order_delivered: 'طلب مسلَّم (قديم)', adjustment: 'تسوية مالية', statement_payment: 'دفعة كشف',
   reg_fee: 'رسوم تسجيل', ad_campaign: 'حملة ترويج', store_fine: 'غرامة تأخير', courier_settlement: 'تسوية مندوب (قديم)', merchant_settlement: 'تسوية متجر (قديم)',
   store_deposit: 'تأمين متجر', deposit_released: 'إرجاع تأمين متجر', refund_on_behalf: 'استرداد للعميل نيابة عن متجر',
+  wallet_topup: 'شحن محفظة عميل', wallet_hold: 'دفع طلب من المحفظة', wallet_release: 'إرجاع مبلغ للمحفظة',
 };
 export const SEG_AR = { restaurant: 'المطاعم', pharmacy: 'الصيدليات', supermarket: 'السوبرماركت' };
 
@@ -331,6 +334,18 @@ export function integrity() {
   add('stuck_payments', 'لا توجد دفعات معلّقة بدون تحقق أكثر من 48 ساعة',
     q.all("SELECT id, statement_id, amount, recorded_at FROM statement_payments WHERE status = 'pending_verification' AND julianday('now') - julianday(recorded_at) > 2"),
     'طابق الدفعات مع كشف الحساب البنكي ثم أكّدها أو ارفضها.', 'medium');
+
+  // Customer wallet: no balance below zero, and every reserved amount ends with its order (delivered → store, voided → back).
+  add('wallet_balances', 'لا يوجد رصيد محفظة سالب لأي عميل',
+    q.all("SELECT party_id AS customer, -SUM(amount) AS balance FROM ledger_lines WHERE account = 'CUSTOMER_WALLET' GROUP BY party_id HAVING SUM(amount) > 0"),
+    'رصيد محفظة بالسالب يعني دفع بأكثر من الشحن — راجع قيود المحفظة.');
+  add('wallet_holds', 'كل مبلغ محجوز من المحفظة اتحوّل للمتجر أو رجع للعميل',
+    q.all(`SELECT o.id, o.code, o.status, -SUM(l.amount) AS held FROM ledger_lines l JOIN orders o ON o.id = l.party_id
+      WHERE l.account = 'WALLET_HOLD' AND l.party_type = 'order' AND o.status IN ('DELIVERED','CANCELLED','REJECTED') GROUP BY o.id HAVING SUM(l.amount) <> 0`),
+    'طلب منتهي ومبلغه لسه محجوز في المحفظة — أرجعه للعميل أو راجع قيد التسليم.');
+  add('wallet_topups_booked', 'كل شحن محفظة مؤكد له قيد واحد في الدفاتر',
+    q.all("SELECT w.id, w.amount FROM wallet_topups w WHERE w.status = 'approved' AND (SELECT COUNT(*) FROM ledger_journals j WHERE j.type = 'wallet_topup' AND j.ref_id = w.id) <> 1"),
+    'شحن مؤكد بدون قيد أو بقيدين.');
 
   const failed = checks.filter((c) => !c.ok);
   return { ok: failed.every((c) => c.severity !== 'high'), clean: failed.length === 0, checkedAt: new Date().toISOString(), checks };

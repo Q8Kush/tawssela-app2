@@ -5,6 +5,7 @@
 // register again. Financial records (orders, ledger, statements, payments) are KEPT, without the personal details,
 // because stores, couriers and the accounts depend on them (stated in the privacy policy).
 // Not allowed while something is still open: an active order, an open dispute, an unsettled balance or statement.
+import { walletBalance } from './wallet.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +29,9 @@ export function deletionBlockers(user) {
     const n = q.get(`SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN (${inList(ACTIVE)})`, user.id, ...ACTIVE).n;
     if (n) out.push(`عندك ${n} طلب لم يكتمل بعد — انتظر التوصيل أو ألغِ الطلب أولاً.`);
     if (q.get(`SELECT 1 FROM dispute_cases d JOIN orders o ON o.id = d.order_id WHERE o.customer_id = ? AND d.${OPEN_CASES} LIMIT 1`, user.id)) out.push('عندك شكوى أو قضية مفتوحة — انتظر إقفالها أولاً.');
+    const w = walletBalance(user.id);
+    if (w > 0) out.push(`في محفظتك ${w.toLocaleString('en-US')} ج.س — اصرفها في طلبات، أو تواصل مع الدعم قبل حذف الحساب.`);
+    if (q.get("SELECT 1 FROM wallet_topups WHERE user_id = ? AND status = 'pending' LIMIT 1", user.id)) out.push('عندك شحن محفظة قيد المراجعة — انتظر تأكيده أولاً.');
   } else if (user.role === 'merchant') {
     for (const s of q.all('SELECT * FROM stores WHERE owner_id = ?', user.id)) {
       const n = q.get(`SELECT COUNT(*) AS n FROM orders WHERE store_id = ? AND status IN (${inList(ACTIVE)})`, s.id, ...ACTIVE).n;

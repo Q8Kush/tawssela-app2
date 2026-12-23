@@ -104,6 +104,7 @@ export function receiptUsed(hash) {
       OR (h.kind = 'ad' AND EXISTS (SELECT 1 FROM ad_campaigns a WHERE a.id = h.ref_id AND a.status NOT IN ('rejected','cancelled')))
       OR (h.kind = 'deposit' AND EXISTS (SELECT 1 FROM store_deposits d WHERE d.id = h.ref_id AND d.status <> 'rejected'))
       OR (h.kind = 'refund' AND EXISTS (SELECT 1 FROM order_refunds r WHERE r.id = h.ref_id))
+      OR (h.kind = 'wallet_topup' AND EXISTS (SELECT 1 FROM wallet_topups w WHERE w.id = h.ref_id AND w.status <> 'rejected'))
       OR (h.kind = 'reg_fee' AND EXISTS (SELECT 1 FROM stores s WHERE s.id = h.ref_id AND s.reg_fee_status IN ('submitted','paid')))
     ) LIMIT 1`, hash);
 }

@@ -563,12 +563,14 @@ async function pageCheckout() {
   if (!requireLogin()) return;
   if (!cart.data.items.length) { location.hash = '#/cart'; return; }
   await loadAddresses();
-  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null, receipt: null };
+  const st = { promo: sessionStorage.getItem('tw_promo') || '', tip: 0, pay: 'direct_store', rx: null, quote: null, error: null, receipt: null, payWith: 'transfer' };
   // «اطلب لأهلك»: a customer with a number outside Sudan always orders for someone in Sudan.
   const abroad = !isSudanPhone(api.user?.phone);
   let lastRc = {}; try { lastRc = JSON.parse(localStorage.getItem('tw_recipient') || '{}'); } catch { /* none */ }
   st.forOther = abroad || !!lastRc.on;
-  const L = await api.get('/api/customer/loyalty').catch(() => null);
+  const [L, W] = await Promise.all([api.get('/api/customer/loyalty').catch(() => null), api.get('/api/customer/wallet').catch(() => null)]);
+  const walletOn = !!W?.config?.enabled;
+  if (walletOn && W.balance > 0) st.payWith = 'wallet';
   st.usePoints = !!(L?.enabled && L.balance >= L.minRedeem);
   const items = () => cart.data.items.map((i) => ({ productId: i.productId, qty: i.qty, optionIds: i.optionIds, exclusions: i.exclusions, note: i.note }));
   const vertical = cart.data.vertical;
@@ -588,8 +590,11 @@ async function pageCheckout() {
         <div class="field"><label>رقم جوال المستلم (سوداني)</label><input class="input num" id="rcphone" dir="ltr" inputmode="tel" maxlength="15" value="${lastRc.phone || ''}" placeholder="09xxxxxxxx"></div></div>
         <div class="field"><label>رسالة مع الطلب (اختياري)</label><input class="input" id="rcnote" maxlength="200" placeholder="مثلاً: كل سنة وإنتي طيبة يا أمي 🧡"></div>
         <p class="tiny muted">العنوان فوق لازم يكون عنوان المستلم — ضيف «عنوان جديد» وحدّد بيته على الخريطة.</p></div></div></div>
-    <div class="section"><h3 style="margin-bottom:.5rem">💳 الدفع — تحويل بنكي للمتجر</h3>
-      ${storeInfo.bank ? html`<div class="card flat" style="border-color:var(--orange)">
+    <div class="section"><h3 style="margin-bottom:.5rem">💳 طريقة الدفع</h3>
+      ${walletOn && storeInfo.bank ? html`<div class="col" style="gap:.5rem;margin-bottom:.6rem">
+        <label class="pay-opt"><input type="radio" name="paywith" value="wallet" ${st.payWith === 'wallet' ? 'checked' : ''}><span class="grow"><b>💳 من محفظتي</b><div class="tiny muted">رصيدك <b class="num">${moneyText(W.balance)}</b> — بدون تحويل ولا إيصال</div></span><a class="small orange bold" href="#/wallet">شحن</a></label>
+        <label class="pay-opt"><input type="radio" name="paywith" value="transfer" ${st.payWith === 'transfer' ? 'checked' : ''}><span class="grow"><b>🏦 تحويل بنكي للمتجر</b><div class="tiny muted">تحوّل للمتجر وترفق الإيصال</div></span></label></div>` : ''}
+      ${storeInfo.bank ? html`<div class="card flat" id="transferBox" style="border-color:var(--orange)" ${st.payWith === 'wallet' ? 'hidden' : ''}>
         <p class="small" style="margin-bottom:.6rem"><b>1.</b> حوّل <b class="orange" id="payamt">المبلغ الإجمالي</b> للحساب ده:</p>
         <dl class="kv"><dt>البنك</dt><dd>${storeInfo.bank.name}</dd>
           <dt>رقم الحساب</dt><dd><span class="row" style="gap:.4rem;justify-content:flex-start"><b class="num" dir="ltr" style="font-size:1.1rem">${storeInfo.bank.accountNo}</b><button type="button" class="btn btn-sm btn-ghost" data-act="copyacc">📋 نسخ</button></span></dd>
@@ -632,7 +637,7 @@ async function pageCheckout() {
       ${q.tip ? html`<div class="sum-row"><span>إكرامية المندوب</span><span>${money(q.tip)}</span></div>` : ''}
       ${q.discount - (q.pointsDiscount || 0) ? html`<div class="sum-row green"><span>الخصم (${q.promoCode})</span><span>−${money(q.discount - (q.pointsDiscount || 0))}</span></div>` : ''}
       ${q.pointsDiscount ? html`<div class="sum-row green"><span>⭐ خصم النقاط (<span class="num">${q.pointsUsed}</span> نقطة)</span><span>−${money(q.pointsDiscount)}</span></div>` : ''}
-      <div class="sum-row total"><span>الإجمالي (يُدفع للمتجر)</span><span class="orange">${money(q.total)}</span></div>
+      <div class="sum-row total"><span>الإجمالي${st.payWith === 'wallet' ? ' (من محفظتك)' : ' (يُدفع للمتجر)'}</span><span class="orange">${money(q.total)}</span></div>
       ${q.fx ? html`<div class="sum-row small"><span class="muted">تقريباً بعملتك</span><b>≈ <span class="num">${q.fx.amount.toLocaleString('en-US')}</span> ${q.fx.label}</b></div><p class="tiny muted">السعر التقريبي حسب سعر الصرف المرجعي — التحويل للمتجر بالجنيه السوداني.</p>` : ''}
       <p class="tiny muted" style="margin-top:.4rem">⏱️ الوصول المتوقع خلال <span class="num">${q.etaMinutes}</span> دقيقة${q.busy ? ' — المتجر مزدحم حالياً' : ''}</p>`);
     const pm = $('#promo-msg');
@@ -640,7 +645,9 @@ async function pageCheckout() {
     if (q.requiresRx) { const h = $('#rx-hint'); if (h) { h.textContent = '⚠️ السلة تحتوي على أدوية تتطلب وصفة طبية — إرفاق الوصفة إلزامي.'; h.className = 'small red bold'; } }
     if ($('#payamt')) mount($('#payamt'), money(q.total));
     $('#place').disabled = !storeInfo.bank;
-    $('#place').innerHTML = String(html`حوّلت المبلغ — تأكيد الطلب · ${money(q.total)}`);
+    const low = st.payWith === 'wallet' && W && W.balance < q.total;
+    if (low) $('#place').disabled = true;
+    $('#place').innerHTML = String(st.payWith === 'wallet' ? (low ? html`رصيد المحفظة ما بيكفي (${money(W.balance)}) — اشحن أو حوّل للمتجر` : html`ادفع من محفظتي · ${money(q.total)}`) : html`حوّلت المبلغ — تأكيد الطلب · ${money(q.total)}`);
   };
   const refresh = debounce(async () => {
     st.quote = null; st.error = null; renderSummary();
@@ -656,6 +663,7 @@ async function pageCheckout() {
   renderAddr(); refresh();
 
   $('#forother')?.addEventListener('change', (e) => { st.forOther = e.target.checked; $('#rcbox').hidden = !st.forOther; refresh(); });
+  view.querySelectorAll('[name=paywith]').forEach((r) => r.addEventListener('change', () => { st.payWith = r.value; const tb = $('#transferBox'); if (tb) tb.hidden = st.payWith === 'wallet'; renderSummary(); }));
   $('#usepts')?.addEventListener('change', (e) => { st.usePoints = e.target.checked; refresh(); });
   $('#rcptfile')?.addEventListener('change', async (e) => {
     try {
@@ -681,9 +689,10 @@ async function pageCheckout() {
   });
   $('#place').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (st.quote?.requiresRx && !st.rx) throw new Error('يرجى إرفاق صورة الوصفة الطبية');
-    const ref = $('#payref')?.value.trim() || '';
-    if (ref.length < 4) { $('#payref')?.focus(); throw new Error('اكتب رقم عملية التحويل من الإيصال'); }
-    if (!st.receipt) throw new Error('أرفق صورة إيصال التحويل');
+    const byWallet = st.payWith === 'wallet';
+    const ref = byWallet ? '' : $('#payref')?.value.trim() || '';
+    if (!byWallet && ref.length < 4) { $('#payref')?.focus(); throw new Error('اكتب رقم عملية التحويل من الإيصال'); }
+    if (!byWallet && !st.receipt) throw new Error('أرفق صورة إيصال التحويل');
     let recipient;
     if (st.forOther) {
       recipient = { name: $('#rcname').value.trim(), phone: $('#rcphone').value.replace(/[\s-]/g, ''), note: $('#rcnote').value.trim() || undefined };
@@ -695,7 +704,7 @@ async function pageCheckout() {
     const d = await api.postReliably('/api/customer/orders', {
       ...(recipient ? { recipient } : {}),
       storeId: cart.data.storeId, items: items(), addressId: state.addressId, promoCode: st.quote?.promoCode || null, tip: st.tip, paymentMethod: st.pay, usePoints: st.usePoints,
-      paymentRef: ref, receiptDataUrl: st.receipt, ...(adCampaignFor(cart.data.storeId) ? { adCampaignId: adCampaignFor(cart.data.storeId) } : {}), notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
+      ...(byWallet ? { payWith: 'wallet' } : { paymentRef: ref, receiptDataUrl: st.receipt }), ...(adCampaignFor(cart.data.storeId) ? { adCampaignId: adCampaignFor(cart.data.storeId) } : {}), notes: $('#notes').value.trim(), rxFile: st.rx, pharmacistNote: $('#pnote')?.value.trim() || '',
     }, { onWait: (msg) => { if (Date.now() - waitNote > 20000) { waitNote = Date.now(); toast(msg, 'info'); } } });
     cart.clear(); sessionStorage.removeItem('tw_promo');
     toast('تم إرسال طلبك بنجاح 🎉', 'success');
@@ -807,7 +816,7 @@ async function pageOrder({ params }) {
         ${isErr ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ وصل تحويلك لزول فود</span>` : o.payment_status === 'rejected' ? html`<span class="badge red">التحويل غير مطابق</span>` : html`<span class="badge amber">زول فود بيراجع وصول تحويلك</span>`} <span class="tiny muted">رقم العملية: <span class="num" dir="ltr">${o.payment_ref}</span></span></div>
           <div class="small" style="margin:.5rem 0">📦 <b>${o.errand_item}</b></div>
           <div class="small">🅰️ الاستلام: ${o.pickup_label} — ${o.pickup_details}${o.pickup_name ? ` · ${o.pickup_name}` : ''}</div><div class="small">🅱️ التسليم: ${o.address_label} — ${o.address_details}</div>` : ''}
-        ${o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">المتجر بيراجع وصول تحويلك</span>`}${o.payment_ref ? html` <span class="tiny muted">رقم العملية: <span class="num" dir="ltr">${o.payment_ref}</span></span>` : ''}</div>
+        ${o.paid_by === 'wallet' ? html`<div class="small" style="margin:.3rem 0"><span class="badge green">💳 مدفوع من محفظتك</span></div>` : o.payment_method === 'direct_store' ? html`<div class="small" style="margin:.3rem 0">${o.payment_status === 'confirmed' ? html`<span class="badge green">✓ أكّد المتجر استلام الدفع</span>` : html`<span class="badge amber">المتجر بيراجع وصول تحويلك</span>`}${o.payment_ref ? html` <span class="tiny muted">رقم العملية: <span class="num" dir="ltr">${o.payment_ref}</span></span>` : ''}</div>
           ${o.payment_status !== 'confirmed' && !failed ? html`<div class="row between small" style="margin:.3rem 0;gap:.5rem"><span class="muted">${o.payment_receipt ? '✓ رفعت إيصال التحويل — بانتظار تأكيد المتجر' : 'حوّلت المبلغ؟ ارفع صورة الإيصال ليراها المتجر'}</span>
             <label class="btn btn-sm btn-outline" style="cursor:pointer">${o.payment_receipt ? 'تغيير الإيصال' : '📎 رفع الإيصال'}<input type="file" accept="image/*,application/pdf" id="rcpt" hidden></label></div>` : ''}` : ''}
         ${o.items.map((i) => html`<div class="sum-row small"><span><span class="num">${i.qty}</span>× ${i.name}${i.modifiers.length ? html` <span class="muted">(${i.modifiers.map((m) => m.name).join('، ')})</span>` : ''}${i.exclusions ? html` <span class="red">— ${i.exclusions}</span>` : ''}</span><span>${money(i.line_total)}</span></div>`)}
@@ -958,6 +967,7 @@ async function pageAccount() {
   const me = (await api.get('/api/me')).user;
   mount(view, html`
     <div class="card card-dark row" style="margin-top:.8rem"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">👤</span></div><div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
+    <a class="wallet-entry" href="#/wallet" id="walletEntry"><span class="we-ico">💳</span><div class="grow"><b>محفظتي</b><small>اشحن مرة، وادفع طلباتك بضغطة واحدة</small></div><span class="we-bal" id="walletBal"></span><span class="go">←</span></a>
     <div id="loyal"></div>
     <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
@@ -981,6 +991,7 @@ async function pageAccount() {
     <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button>
     <button class="btn btn-ghost btn-block small muted" style="margin-top:.5rem" data-act="delacct">حذف حسابي</button><div style="height:1rem"></div>`);
   wirePushToggle(view, api, 'customer');
+  api.get('/api/customer/wallet').then((w) => { const b = $('#walletBal'); if (b) b.textContent = moneyText(w.balance); }).catch(() => {});
   // ⭐ points and invite a friend (shown when the owner has switched them on)
   api.get('/api/customer/loyalty').then((L) => {
     const box = $('#loyal');
@@ -1198,11 +1209,91 @@ async function pageErrand() {
   draw();
 }
 
+// ---------------- «محفظتي» ----------------
+// Like the wallets customers already know in Sudan: transfer once to ZOL FOOD, the team confirms it, then every order is one tap.
+async function pageWallet() {
+  renderTop({ search: false, title: 'محفظتي', back: '#/account' });
+  if (!requireLogin()) return;
+  mount(view, html`<div class="center" style="padding:3rem"><div class="spinner"></div></div>`);
+  let w;
+  try { w = await api.get('/api/customer/wallet'); } catch (e) { mount(view, html`<div class="empty"><div class="big">📡</div>${e.message}</div>`); return; }
+  const c = w.config;
+  const kindIcon = { wallet_topup: '⬇️', wallet_hold: '🛍️', wallet_release: '↩️' };
+  mount(view, html`
+    <section class="wallet-card">
+      <div class="wc-top"><span class="wc-label">رصيدك المتاح</span><span class="wc-brand">محفظة زول فود</span></div>
+      <div class="wc-amount"><b class="num">${Number(w.balance).toLocaleString('en-US')}</b><span>ج.س</span></div>
+      <p class="wc-hint">اشحن محفظتك مرة، وادفع طلباتك بضغطة واحدة.</p>
+      ${c.enabled ? html`<button class="wc-btn" data-act="topup">＋ شحن المحفظة</button>` : html`<div class="wc-soon">⏳ شحن المحفظة بيتفتح قريباً</div>`}
+    </section>
+    ${w.pending.length ? html`<div class="w-note warn">⏳ ${w.pending.map((p) => html`شحن <b class="num">${moneyText(p.amount)}</b> (عملية <span class="num" dir="ltr">${p.pay_ref}</span>) قيد المراجعة`)}<br><small>بنطابق التحويل مع حساب زول فود — عادةً خلال دقائق، وبيوصلك إشعار.</small></div>` : ''}
+    ${w.rejected.map((r) => html`<div class="w-note danger">✗ ما قدرنا نأكد شحن <b class="num">${moneyText(r.amount)}</b>: ${r.reason || 'التحويل غير مطابق'} — <a href="#/chat">تواصل معنا</a></div>`)}
+    <h3 class="w-title">كيف تشحن محفظتك؟</h3>
+    <ol class="w-steps">
+      <li><span class="n">1</span><div><b>اختر المبلغ</b><small>ابتداءً من ${moneyText(c.min)}</small></div></li>
+      <li><span class="n">2</span><div><b>حوّل لحساب زول فود</b><small>من بنكك أو فوري أو أي تطبيق بنكي، وأرفق الإيصال ورقم العملية.</small></div></li>
+      <li><span class="n">3</span><div><b>اطلب وادفع من رصيدك</b><small>بعد ما نأكد التحويل يظهر المبلغ في رصيدك، وتدفع منه طلباتك مباشرة.</small></div></li>
+    </ol>
+    <p class="w-fine">الرصيد للطلبات داخل زول فود فقط. لو اتلغى طلب أو رفضه المتجر، المبلغ بيرجع لمحفظتك تلقائياً.</p>
+    <h3 class="w-title">حركة المحفظة</h3>
+    ${w.moves.length ? html`<div class="w-moves">${w.moves.map((m) => html`<div class="w-move"><span class="ico">${kindIcon[m.kind] || '•'}</span><div class="grow"><b>${m.title}${m.orderCode ? html` <span class="num muted">#${m.orderCode}</span>` : ''}</b><small>${fmtDateTime(m.at)}</small></div><b class="num ${m.amount > 0 ? 'green' : ''}">${m.amount > 0 ? '+' : '−'}${Number(Math.abs(m.amount)).toLocaleString('en-US')}</b></div>`)}</div>`
+    : html`<p class="w-empty">لسه ما في أي حركة — أول شحن بيظهر هنا.</p>`}
+    <div style="height:1.2rem"></div>`);
+  bind(view, { topup: () => topupDialog(c).then((done) => { if (done) pageWallet(); }) });
+}
+
+function topupDialog(c) {
+  return new Promise((resolve) => {
+    const st = { amount: c.presets[0] || c.min, receipt: null };
+    const m = modal({
+      title: 'شحن المحفظة',
+      onClose: () => resolve(false),
+      body: html`<div class="w-dialog">
+        <p class="w-step-t"><span class="n">1</span> اختر المبلغ</p>
+        <div class="w-amounts">${c.presets.map((a, i) => html`<button type="button" class="w-amt ${i === 0 ? 'active' : ''}" data-v="${a}"><b class="num">${Number(a).toLocaleString('en-US')}</b><small>ج.س</small></button>`)}</div>
+        <input class="input num" id="tamt" dir="ltr" inputmode="numeric" placeholder="أو اكتب مبلغ تاني" style="margin-top:.5rem">
+        <p class="w-step-t"><span class="n">2</span> حوّل <b class="orange" id="tsum"></b> لحساب زول فود</p>
+        <div class="w-acct"><div><small>البنك</small><b>${c.bank.name}</b></div>
+          <div><small>رقم الحساب</small><span class="row" style="gap:.4rem;justify-content:flex-start"><b class="num" dir="ltr">${c.bank.accountNo}</b><button type="button" class="btn btn-sm btn-ghost" id="tcopy">📋 نسخ</button></span></div>
+          <div><small>اسم الحساب</small><b>${c.bank.accountName}</b></div></div>
+        <p class="tiny muted" style="margin-top:.4rem">تأكد إن الاسم الظاهر في تطبيقك البنكي وقت التحويل هو نفس الاسم ده.</p>
+        <p class="w-step-t"><span class="n">3</span> رقم العملية وصورة الإيصال</p>
+        <input class="input num" id="tref" dir="ltr" inputmode="numeric" maxlength="40" placeholder="رقم العملية من الإيصال">
+        <label class="btn btn-outline btn-block" style="margin-top:.5rem"><input type="file" accept="image/*,application/pdf" id="tfile" class="sr-only">📷 إرفاق صورة الإيصال</label><div id="tprev" style="margin-top:.4rem"></div>
+      </div>`,
+      foot: html`<button class="btn btn-primary btn-lg btn-block" id="tsend">أرسل للمراجعة</button>`,
+    });
+    const el = m.el;
+    const sum = () => { el.querySelector('#tsum').textContent = moneyText(st.amount); };
+    sum();
+    el.querySelectorAll('.w-amt').forEach((b) => b.addEventListener('click', () => { st.amount = Number(b.dataset.v); el.querySelector('#tamt').value = ''; el.querySelectorAll('.w-amt').forEach((x) => x.classList.toggle('active', x === b)); sum(); }));
+    el.querySelector('#tamt').addEventListener('input', (e) => { const v = Number(String(e.target.value).replace(/[^\d]/g, '')); if (v) { st.amount = v; el.querySelectorAll('.w-amt').forEach((x) => x.classList.remove('active')); sum(); } });
+    el.querySelector('#tcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(c.bank.accountNo); toast('تم نسخ رقم الحساب', 'success'); } catch { toast('انسخ الرقم يدوياً'); } });
+    el.querySelector('#tfile').addEventListener('change', async (e) => {
+      try {
+        const f = e.target.files[0]; if (!f) return;
+        st.receipt = await fileToDataUrl(f, { allowPdf: true, maxDim: 1280, quality: 0.72 });
+        mount(el.querySelector('#tprev'), /^data:application\/pdf/.test(st.receipt) ? html`<span class="green small bold">✓ تم إرفاق الإيصال (PDF)</span>`
+          : html`<div class="row"><img src="${st.receipt}" alt="الإيصال" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><span class="green small bold">✓ تم إرفاق الإيصال</span></div>`);
+      } catch (err) { st.receipt = null; errorToast(err); }
+    });
+    el.querySelector('#tsend').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      if (!(st.amount >= c.min)) throw new Error(`أقل مبلغ للشحن ${moneyText(c.min)}`);
+      const ref = el.querySelector('#tref').value.trim();
+      if (ref.length < 4) { el.querySelector('#tref').focus(); throw new Error('اكتب رقم عملية التحويل من الإيصال'); }
+      if (!st.receipt) throw new Error('أرفق صورة إيصال التحويل');
+      await api.postReliably('/api/customer/wallet/topups', { amount: st.amount, paymentRef: ref, receiptDataUrl: st.receipt });
+      toast('✅ وصلنا طلب الشحن — بنأكده ويوصلك إشعار', 'success');
+      m.close(); resolve(true);
+    }));
+  });
+}
+
 // ---------------- Boot ----------------
 bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout], ['/errand', pageErrand],
-  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
+  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/wallet', pageWallet], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
   before: async () => { if (!state.meta) state.meta = await api.cached('/api/meta', 300_000, { persist: true }); },
   onRoute: (p) => {

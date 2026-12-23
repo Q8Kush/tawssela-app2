@@ -52,7 +52,7 @@ export function purgeDemoData(ownerId) {
     const stmts = q.all(`SELECT id FROM statements WHERE (party_type = 'store' AND party_id IN (${S})) OR (party_type = 'courier' AND party_id IN (${U}))`).map((r) => r.id);
     const ST = list(stmts);
     const journals = new Set(q.all(`SELECT id FROM ledger_journals WHERE ref_type = 'order' AND ref_id IN (${O})`).map((r) => r.id));
-    for (const r of q.all(`SELECT DISTINCT journal_id FROM ledger_lines WHERE (party_type = 'store' AND party_id IN (${S})) OR (party_type = 'courier' AND party_id IN (${U}))`)) journals.add(r.journal_id);
+    for (const r of q.all(`SELECT DISTINCT journal_id FROM ledger_lines WHERE (party_type = 'store' AND party_id IN (${S})) OR (party_type = 'courier' AND party_id IN (${U})) OR (party_type = 'customer' AND party_id IN (${U})) OR (party_type = 'order' AND party_id IN (${O}))`)) journals.add(r.journal_id);
     for (const [t, w] of [['settlements', `courier_id IN (${U})`], ['merchant_settlements', `store_id IN (${S})`], ['statement_payments', `statement_id IN (${ST})`],
       ['adjustments', `order_id IN (${O}) OR (party_type = 'store' AND party_id IN (${S})) OR (party_type = 'courier' AND party_id IN (${U}))`]]) {
       for (const r of q.all(`SELECT journal_id FROM ${t} WHERE (${w}) AND journal_id IS NOT NULL`)) journals.add(r.journal_id);
@@ -93,6 +93,8 @@ export function purgeDemoData(ownerId) {
     for (const t of ['staff_permissions', 'staff_cities', 'addresses', 'courier_shifts', 'notifications', 'sessions', 'push_subscriptions', 'courier_profiles']) {
       run(`DELETE FROM ${t} WHERE ${t === 'courier_shifts' ? 'courier_id' : 'user_id'} IN (${U})`);
     }
+    for (const f of q.all(`SELECT receipt AS f FROM wallet_topups WHERE user_id IN (${U}) AND receipt IS NOT NULL`)) files.push(f.f);
+    run(`DELETE FROM wallet_topups WHERE user_id IN (${U})`);
     run(`DELETE FROM password_resets WHERE user_id IN (${U})`);
     run(`DELETE FROM auth_events WHERE user_id IN (${U})`);
     const users = run(`DELETE FROM users WHERE id IN (${U})`);

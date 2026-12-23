@@ -70,6 +70,11 @@ function itemsHtml(o) {
 }
 // Bank transfer check, at the bottom of the order: amount, transfer number, the receipt photo.
 function paymentBlock(o) {
+  // Paid from the customer's ZOL FOOD wallet: nothing to check; ZOL FOOD pays the store at the daily close.
+  if (o.paid_by === 'wallet') return html`<div class="pay-check ok" style="margin-top:.6rem;padding:.6rem;border-radius:12px;border:1.5px dashed var(--green)">
+    <div class="row between small"><b>💳 مدفوع من محفظة زول فود</b><span class="badge green">✓ مدفوع</span></div>
+    <div class="row between small" style="margin-top:.3rem"><span>المبلغ</span><b>${money(o.total)}</b></div>
+    <div class="tiny muted">ما في تحويل تراجعه — زول فود بتحوّل ليك قيمة الطلب في تسوية اليوم بعد التسليم.</div></div>`;
   const ok = o.payment_status === 'confirmed';
   return html`<div class="pay-check ${ok ? 'ok' : ''}" style="margin-top:.6rem;padding:.6rem;border-radius:12px;border:1.5px dashed ${ok ? 'var(--green)' : 'var(--amber)'}">
     <div class="row between small"><b>🏦 الدفع بالتحويل</b>${ok ? html`<span class="badge green">✓ المبلغ وصل</span>` : html`<span class="badge amber">راجع قبل القبول</span>`}</div>

@@ -38,6 +38,7 @@ import * as refunds from '../lib/refunds.js';
 import * as recon from '../lib/reconcile.js';
 import { usage as waUsage } from '../lib/wabilling.js';
 import { decideErrand, errandConfig } from '../lib/errands.js';
+import { topupsBoard, decideTopup, setWalletConfig, releaseHold, orderHold, getTopup } from '../lib/wallet.js';
 import { loyaltyConfig } from '../lib/loyalty.js';
 import { regFeeConfig, setRegFeeConfig, feeShape, decideFee, listCoupons, createCoupon, updateCoupon, FEE_STATUS_AR } from '../lib/regfee.js';
 
@@ -190,6 +191,7 @@ export function registerAdmin(r) {
     return {
       merchants: q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
       errands: q.get(`SELECT COUNT(*) AS n FROM orders WHERE kind = 'errand' AND status = 'PLACED' AND payment_status = 'pending' AND ${cs.sql}`, ...cs.params).n,
+      walletTopups: q.get("SELECT COUNT(*) AS n FROM wallet_topups WHERE status = 'pending'").n,
       regFees: q.get(`SELECT COUNT(*) AS n FROM stores WHERE reg_fee_status='submitted' AND ${cs.sql}`, ...cs.params).n,
       ads: q.get(`SELECT COUNT(*) AS n FROM ad_campaigns WHERE status='submitted' AND ${cs.sql}`, ...cs.params).n,
       couriers: q.get(`SELECT COUNT(*) AS n FROM courier_profiles WHERE approval_status='pending' AND ${cs.sql}`, ...cs.params).n,
@@ -350,6 +352,38 @@ export function registerAdmin(r) {
     audit(user, `errand.${b.action}`, 'order', o.id, { code: o.code, fee: o.total, ref: o.payment_ref, reason: b.reason || null });
     return { order: o };
   });
+  // ---------- «محفظتي»: customer wallet top-ups (lib/wallet.js) ----------
+  r.get('/api/admin/wallet', P('finance.view'), () => topupsBoard());
+  r.post('/api/admin/wallet/topups/:id/decide', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ action: v.oneOf(['approve', 'reject']), reason: v.str({ max: 200, optional: true }), fake: v.bool({ optional: true }) }, body);
+    const t0 = getTopup(Number(params.id));
+    const t = decideTopup(Number(params.id), user, b.action === 'approve', b.fake ? `⛔ إيصال مزيف / التحويل ما وصل${b.reason ? ` — ${b.reason}` : ''}` : (b.reason || ''));
+    if (b.action === 'reject' && b.fake && t0) fraud.strike(q.get('SELECT * FROM users WHERE id = ?', t0.user_id), 'fake_receipt', `شحن محفظة #${t0.id} — رقم العملية ${t0.pay_ref}`, { reportedBy: user.id });
+    audit(user, `wallet.topup_${b.action}`, 'wallet_topup', t.id, { amount: t.amount, ref: t.pay_ref, customer: t.user_id, reason: b.reason || null });
+    return { topup: t };
+  });
+  // Turning the wallet on and the account customers transfer to: the owner only (money comes into ZOL FOOD's account).
+  r.put('/api/admin/wallet/config', superOnly, ({ user, body }) => {
+    const b = parse({ enabled: v.bool({ optional: true }), bankName: v.str({ max: 60, optional: true }), accountNo: v.str({ max: 40, optional: true }), accountName: v.str({ max: 80, optional: true }),
+      presets: v.arr(v.int({ min: 1000, max: 10_000_000 }), { min: 1, max: 6, optional: true }), min: v.int({ min: 1000, max: 10_000_000, optional: true }) }, body);
+    const c = setWalletConfig(b);
+    audit(user, 'wallet.config', 'settings', null, { enabled: c.switchedOn, bank: c.bank?.name || null, presets: c.presets, min: c.min });
+    return { config: c };
+  });
+  // A wallet order that failed to deliver: once the review is done, finance returns the reserved amount to the wallet.
+  r.post('/api/admin/orders/:id/wallet-release', P('finance.settle'), ({ user, params, body }) => {
+    const b = parse({ reason: v.str({ min: 2, max: 200 }) }, body);
+    const o = q.get('SELECT * FROM orders WHERE id = ?', Number(params.id));
+    if (!o) throw notFound('الطلب غير موجود');
+    assertCity(user, o.city_id);
+    if (o.paid_by !== 'wallet') throw bad('الطلب ده ما مدفوع من المحفظة');
+    if (!['DELIVERY_FAILED', 'CANCELLED', 'REJECTED'].includes(o.status)) throw conflict('الإرجاع للمحفظة بعد فشل التوصيل أو الإلغاء فقط');
+    if (orderHold(o.id) <= 0) throw conflict('المبلغ رجع للمحفظة مسبقاً');
+    releaseHold(o, user.id, b.reason);
+    audit(user, 'wallet.order_released', 'order', o.id, { code: o.code, total: o.total, reason: b.reason });
+    return { ok: true, held: orderHold(o.id) };
+  });
+
   r.put('/api/admin/errands/config', P('content.manage'), ({ user, body }) => {
     const b = parse({ enabled: v.bool(), minFee: v.int({ min: 0, max: 10_000_000 }) }, body);
     setSetting('errands_enabled', b.enabled); setSetting('errands_min_fee', b.minFee);
