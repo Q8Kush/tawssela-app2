@@ -2,10 +2,12 @@
 // turn, the «Z» box pops, the name appears — with «أهلاً وسهلاً», then the app shows. Once per app opening
 // (not on every page), about 2 seconds, shorter when the phone asks for less motion; a tap skips it.
 (function () {
-  // «صوت زول فود» (owner picked it, Dec 2026): one short cinematic sound of our own. Phones only let a page make a sound
+  // «صوت زول فود» (owner picked it, Dec 2026): a calm warm pad of our own, timed to the logo (rises with the ride-in, one clear tone as the Z box pops, settles with the greeting, fades into home). Phones only let a page make a sound
   // after a touch, so it plays when the opening screen is allowed to (an installed app often is), else on the first touch
   // while it shows, and again when an order is placed or delivered (window.zolSound). Off in settings: zol_sound=off.
   var snd = null;
+  // load it right away (from the app's own saved copy) so it starts exactly with the logo, not a moment later
+  try { if (localStorage.getItem('zol_sound') !== 'off') { snd = new Audio('/shared/zol-sound.m4a'); snd.preload = 'auto'; snd.volume = 0.8; snd.load(); } } catch (e) { /* ignore */ }
   function soundOn() { try { return localStorage.getItem('zol_sound') !== 'off'; } catch (e) { return true; } }
   window.zolSound = function () {
     if (!soundOn()) return Promise.resolve(false);

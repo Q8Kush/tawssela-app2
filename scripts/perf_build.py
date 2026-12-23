@@ -47,7 +47,7 @@ for app in APPS:
     swf = os.path.join(ROOT, app, 'sw.js')
     sw = open(swf, encoding='utf-8').read()
     ver = sys.argv[1] if len(sys.argv) > 1 else re.search(r"-v(\d+)'", sw).group(1)
-    pre_list = [f'/{app}/'] + css_of(html) + allmods + ['/shared/theme-boot.js', '/shared/splash.js', f'/icons/{app}/icon-192.png', f'/icons/{app}/favicon.svg']
+    pre_list = [f'/{app}/'] + css_of(html) + allmods + ['/shared/theme-boot.js', '/shared/splash.js', '/shared/zol-sound.m4a', f'/icons/{app}/icon-192.png', f'/icons/{app}/favicon.svg']
     pre_list = list(dict.fromkeys(pre_list))
     head = f'''// Service worker: static files come straight from this version's cache (instant), pages try the network first.
 // A new release ships a new CACHE name: the new worker precaches everything, then old caches are removed.
