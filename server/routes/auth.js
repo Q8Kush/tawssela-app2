@@ -25,7 +25,7 @@ import { REQUIRED_DOCS, VERTICAL_KEYS, AUDIENCE_KEYS, LOGO, templateCategories }
 export { REQUIRED_DOCS };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
-const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at, section: u.section || null });
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at, section: u.section || null, avatar: u.avatar || null });
 function requireTerms(body) {
   if (body?.acceptTerms !== true) throw bad('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
 }
@@ -231,6 +231,16 @@ export function registerAuth(r) {
     return { user: publicUser({ ...user, name: b.name, city_id: b.cityId || user.city_id }) };
   });
 
+  // Profile photo: any signed-in user can set or remove his own (kept private, at most 30 changes an hour).
+  r.put('/api/me/avatar', requireAuth, ({ user, body }) => {
+    limit(`avatar:${user.id}`, 30, 3600e3, 'غيّرت الصورة كثيراً، حاول بعد قليل');
+    const b = parse({ dataUrl: v.str({ max: 4_000_000, optional: true }) }, body);
+    if (b.dataUrl && !/^data:image\/(jpeg|png|webp);base64,/.test(b.dataUrl)) throw bad('الصورة لازم تكون JPG أو PNG');
+    const avatar = b.dataUrl ? saveDataUrl(b.dataUrl, { visibility: 'private', field: 'avatar' }).fileName : null;
+    q.run('UPDATE users SET avatar = ? WHERE id = ?', avatar, user.id);
+    return { user: publicUser({ ...user, avatar }) };
+  });
+
   // ---- Store registration fee: what applicants see, and coupon check ----
   r.get('/api/auth/store-registration', () => {
     const c = regFeeConfig();
@@ -339,6 +349,7 @@ export function registerAuth(r) {
     const payDoc = q.get("SELECT st.owner_id, st.city_id FROM statement_payments p JOIN statements s ON s.id = p.statement_id AND s.party_type = 'store' JOIN stores st ON st.id = s.party_id WHERE p.receipt = ? OR p.invoice = ?", n, n)
       || q.get('SELECT st.owner_id, st.city_id FROM store_fines f JOIN stores st ON st.id = f.store_id WHERE f.receipt = ? OR f.invoice = ?', n, n);
     const walletRcpt = q.get('SELECT user_id FROM wallet_topups WHERE receipt = ?', n);
+    const avatarOf = q.get('SELECT id FROM users WHERE avatar = ?', n);
     // Staff see a file only with the matching permission AND when its city is inside their scope.
     const staff = (perm, row) => hasPerm(user, perm) && canAccessCity(user, row.city_id);
     const ok = (doc && (doc.owner_id === user.id || staff('merchants.view', doc)))
@@ -349,6 +360,7 @@ export function registerAuth(r) {
       || (adRcpt && (adRcpt.owner_id === user.id || staff('content.view', adRcpt)))
       || (payDoc && (payDoc.owner_id === user.id || staff('finance.view', payDoc)))
       || (walletRcpt && (walletRcpt.user_id === user.id || hasPerm(user, 'finance.view')))
+      || (avatarOf && (avatarOf.id === user.id || hasPerm(user, 'orders.view')))
       || rxDraft;
     if (!ok) throw forbidden('لا تملك صلاحية عرض هذا الملف');
     res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" });

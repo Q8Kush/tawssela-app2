@@ -994,14 +994,15 @@ async function pageAccount() {
   await loadAddresses();
   const me = (await api.get('/api/me')).user;
   mount(view, html`
-    <div class="card card-dark row" style="margin-top:.8rem"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">👤</span></div><div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
+    <div class="card card-dark row profile-card" style="margin-top:.8rem">
+      <label class="avatar-pick" aria-label="تغيير صورة البروفايل"><span class="avatar" id="avatar">👤</span><span class="avatar-cam">📷</span><input type="file" accept="image/*" id="avatarFile" class="sr-only"></label>
+      <div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
     <a class="wallet-entry" href="#/wallet" id="walletEntry"><span class="we-ico">💳</span><div class="grow"><b>محفظتي</b><small>ادفع طلباتك بضغطة</small></div><span class="we-bal" id="walletBal"></span><span class="go">←</span></a>
     <div id="loyal"></div>
-    <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
-      ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
     ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق زول فود على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
     <h4 class="set-head">نشاطي</h4>
     <div class="card flat col set-group">
+      <a href="#/addresses" class="row between"><span>📍 العناوين</span><span class="tiny muted"><span class="num">${state.addresses.length}</span> ${state.addresses.length === 1 ? 'عنوان' : 'عناوين'} ←</span></a><hr>
       <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span class="muted">←</span></a><hr>
       <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span class="muted">←</span></a>
     </div>
@@ -1030,6 +1031,15 @@ async function pageAccount() {
     <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button>
     <button class="btn btn-ghost btn-block small muted" style="margin-top:.5rem" data-act="delacct">حذف حسابي</button><div style="height:1rem"></div>`);
   wirePushToggle(view, api, 'customer');
+  showAvatar(me.avatar);
+  $('#avatarFile')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const dataUrl = await fileToDataUrl(f, { maxDim: 512, quality: 0.8 });
+      const r = await api.put('/api/me/avatar', { dataUrl });
+      api.setSession({ token: api.token, user: r.user }); showAvatar(r.user.avatar); toast('تم تحديث الصورة', 'success');
+    } catch (err) { errorToast(err); }
+  });
   const we = $('#walletEntry'); if (we) we.hidden = true; // shown once the wallet is open (or the customer has a balance)
   api.get('/api/customer/wallet').then((w) => { const b = $('#walletBal'); if (b) b.textContent = moneyText(w.balance); if (we && (w.config.enabled || w.balance > 0)) we.hidden = false; }).catch(() => {});
   api.cached('/api/notifications').then((d) => { const n = $('#acct-notif'); if (n && d.unread) { n.textContent = d.unread; n.hidden = false; } }).catch(() => {});
@@ -1057,9 +1067,6 @@ async function pageAccount() {
     lang: () => { try { localStorage.setItem('tw_lang', isEn ? 'ar' : 'en'); } catch { /* ignore */ } location.reload(); },
     logout: () => { api.setSession(null); toast('تم تسجيل الخروج'); location.hash = '#/'; },
     delacct: async () => { if (await deleteAccountDialog(api)) location.hash = '#/'; },
-    add: async () => { if (await addressForm()) pageAccount(); },
-    editaddr: async (el) => { if (await addressForm(state.addresses.find((a) => a.id === Number(el.dataset.id)))) pageAccount(); },
-    deladdr: async (el) => { if (await confirmDialog({ title: 'حذف العنوان', message: 'هل أنت متأكد؟', danger: true, confirmText: 'حذف' })) { await api.del(`/api/customer/addresses/${el.dataset.id}`).catch(errorToast); pageAccount(); } },
     city: () => chooseCity(),
     edit: () => {
       const m = modal({ title: 'تعديل الملف الشخصي', body: html`<form id="pf"><div class="field"><label>الاسم</label><input class="input" name="name" value="${me.name}" required minlength="2"></div></form>
@@ -1071,6 +1078,32 @@ async function pageAccount() {
         m.close(); toast('تم الحفظ', 'success'); pageAccount();
       }));
     },
+  });
+}
+
+// Profile photo: a private file, loaded with the customer's own session.
+function showAvatar(name) {
+  const el = $('#avatar'); if (!el) return;
+  if (!name) { el.textContent = '👤'; el.style.backgroundImage = ''; return; }
+  api.fileUrl(name).then((u) => { el.textContent = ''; el.style.backgroundImage = `url("${u}")`; }).catch(() => {});
+}
+
+// «العناوين»: every saved address in one place — add, edit, delete.
+async function pageAddresses() {
+  renderTop({ search: false, title: '📍 العناوين', back: '#/account' });
+  if (!requireLogin()) return;
+  await loadAddresses();
+  mount(view, html`
+    <div class="addr-list">${state.addresses.length ? state.addresses.map((a) => html`<div class="addr-card">
+      <span class="addr-ico">${/بيت|منزل/.test(a.label) ? '🏠' : /عمل|شغل|مكتب/.test(a.label) ? '💼' : '📍'}</span>
+      <div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar || ''}</span><div class="small muted">${a.details}</div></div>
+      <button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`)
+    : html`<div class="empty"><div class="big">📍</div>لسه ما حفظت أي عنوان</div>`}</div>
+    <button class="btn btn-primary btn-lg btn-block" data-act="add" style="margin-top:1rem">＋ إضافة عنوان جديد</button>`);
+  bind(view, {
+    add: async () => { if (await addressForm()) pageAddresses(); },
+    editaddr: async (el) => { if (await addressForm(state.addresses.find((a) => a.id === Number(el.dataset.id)))) pageAddresses(); },
+    deladdr: async (el) => { if (await confirmDialog({ title: 'حذف العنوان', message: 'هل أنت متأكد؟', danger: true, confirmText: 'حذف' })) { await api.del(`/api/customer/addresses/${el.dataset.id}`).catch(errorToast); pageAddresses(); } },
   });
 }
 
@@ -1347,7 +1380,7 @@ function topupDialog(c) {
 bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout], ['/errand', pageErrand],
-  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/wallet', pageWallet], ['/services', pageServices], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
+  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/wallet', pageWallet], ['/services', pageServices], ['/addresses', pageAddresses], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
   before: async () => { if (!state.meta) state.meta = await api.cached('/api/meta', 300_000, { persist: true }); },
   onRoute: (p) => {
@@ -1355,7 +1388,7 @@ const router = createRouter([
     routeCtl.abort(); routeCtl = new AbortController();
     scrollTo(0, 0);
     document.documentElement.dataset.route = p.split('/')[1] || 'home'; // lets the desktop layout size each page
-    const navOf = (x) => (x.startsWith('/errand') ? '/services' : x.startsWith('/checkout') ? '/cart' : x.startsWith('/order/') ? '/orders' : /^\/(wallet|complaints|chat|notifications)/.test(x) ? '/account' : x);
+    const navOf = (x) => (x.startsWith('/errand') ? '/services' : x.startsWith('/checkout') ? '/cart' : x.startsWith('/order/') ? '/orders' : /^\/(wallet|complaints|chat|notifications|addresses)/.test(x) ? '/account' : x);
     const np = navOf(p);
     $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === np || (a.dataset.nav !== '/' && np.startsWith(a.dataset.nav))));
     renderCartBar();

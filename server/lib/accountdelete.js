@@ -57,7 +57,7 @@ export function deleteAccount(user) {
   const files = [];
   tx(() => {
     const tag = `deleted-${user.id}-${crypto.randomBytes(4).toString('hex')}`;
-    q.run(`UPDATE users SET name = 'حساب محذوف', phone = ?, email = NULL, password_hash = ?, status = 'suspended', deleted_at = datetime('now'),
+    q.run(`UPDATE users SET name = 'حساب محذوف', phone = ?, email = NULL, avatar = NULL, password_hash = ?, status = 'suspended', deleted_at = datetime('now'),
            token_version = token_version + 1, phone_verified_at = NULL WHERE id = ?`, tag, hashPassword(crypto.randomBytes(24).toString('hex')), user.id);
     q.run('DELETE FROM addresses WHERE user_id = ?', user.id);
     q.run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id);

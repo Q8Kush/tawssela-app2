@@ -145,3 +145,14 @@ test('not enough balance: refused, nothing reserved; the balance cannot be withd
   const del = await ok(api('GET', '/api/me/deletion', { token: customer }));
   assert.ok(del.blockers.some((x) => /محفظتك/.test(x)), 'an account with a balance cannot be deleted silently');
 });
+
+test('profile photo: set, opened only by its owner, removed', async () => {
+  const r = await ok(api('PUT', '/api/me/avatar', { token: customer, body: { dataUrl: PNG } }));
+  assert.ok(r.user.avatar);
+  const me = await ok(api('GET', '/api/me', { token: customer }));
+  assert.equal(me.user.avatar, r.user.avatar);
+  assert.equal((await fetch(`${base}/api/files/${r.user.avatar}`, { headers: { authorization: `Bearer ${customer}` } })).status, 200);
+  assert.equal((await fetch(`${base}/api/files/${r.user.avatar}`, { headers: { authorization: `Bearer ${merchant}` } })).status, 403, 'a store cannot open a customer photo');
+  assert.equal((await api('PUT', '/api/me/avatar', { token: customer, body: { dataUrl: 'data:text/html;base64,PGI+' } })).status, 400);
+  assert.equal((await ok(api('PUT', '/api/me/avatar', { token: customer, body: {} }))).user.avatar, null);
+});

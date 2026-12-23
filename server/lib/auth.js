@@ -102,7 +102,7 @@ export function loadUser(token) {
     tv = t.tv || 0;
     dv = t.dv || null;
   }
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section FROM users WHERE id = ?', uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section, avatar FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;

@@ -389,3 +389,13 @@ html[data-app="customer"] .chip { display: inline-flex; align-items: center; jus
 .aud-tabs::-webkit-scrollbar { display: none; }
 .aud-tabs a { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .35rem; min-height: 40px; padding: 0 1rem; border-radius: 999px; border: 1.5px solid var(--line, #E3DED6); background: var(--surface, #fff); color: var(--ink); font-weight: 700; text-decoration: none; }
 .aud-tabs a.active { border-color: var(--orange); background: var(--orange-50); color: var(--orange-600); }
+
+/* «حسابي»: profile photo (tap to change) */
+.avatar-pick { position: relative; flex: none; cursor: pointer; }
+.avatar { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; font-size: 1.7rem; background: var(--orange) center / cover no-repeat; border: 2px solid rgba(255,255,255,.85); }
+.avatar-cam { position: absolute; bottom: -2px; inset-inline-start: -2px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+/* «العناوين» */
+.addr-list { display: grid; gap: .6rem; margin-top: .9rem; }
+.addr-card { display: flex; align-items: center; gap: .7rem; padding: .85rem .9rem; border-radius: 18px; border: 1px solid var(--line, #ECE8E1); background: var(--surface, #fff); }
+.addr-card .addr-ico { width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; font-size: 1.25rem; background: var(--orange-50); flex: none; }
+.addr-card b { font-size: 1rem; }
