@@ -347,3 +347,23 @@ html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var
   .slist.as-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
   .slist.as-grid .scard .cover, .slist.as-grid .scard .closed { height: 130px; } .slist.as-grid .scard .logo { top: 100px; }
 }
+
+/* ===== Fixes (owner, Dec 2026): nothing under the status bar, a touch smaller text, every button reachable ===== */
+/* the store page has no header: its back and ❤️ buttons sit below the status bar / notch */
+.st-back, .st-fav { top: calc(.8rem + var(--safe-top)); width: 42px; height: 42px; }
+.st-cover { height: calc(190px + var(--safe-top)); }
+@media (min-width: 900px) { .st-back, .st-fav { top: 1rem; } .st-cover { height: 280px; } }
+/* text one step smaller */
+html[data-app="customer"] { font-size: 13.25px; }
+html[data-app="customer"] body { font-size: 13px; }
+/* iPhone zooms into any field under 16px — fields stay 16px so typing never jumps the page */
+@supports (-webkit-touch-callout: none) { html[data-app="customer"] .input, html[data-app="customer"] input, html[data-app="customer"] select, html[data-app="customer"] textarea { font-size: 16px; } }
+/* comfortable touch targets */
+html[data-app="customer"] .icon-btn { min-width: 40px; min-height: 40px; }
+html[data-app="customer"] .chip { min-height: 36px; }
+/* the bottom menu: above the iPhone home bar without a tall empty strip */
+@media (max-width: 899px) {
+  .c-nav { padding-bottom: max(6px, calc(var(--safe-bottom) - 12px)); }
+  .c-app { padding-bottom: calc(var(--nav-h) + max(6px, calc(var(--safe-bottom) - 12px)) + 22px); }
+  .cart-bar { bottom: calc(var(--nav-h) + max(6px, calc(var(--safe-bottom) - 12px)) + 10px); }
+}

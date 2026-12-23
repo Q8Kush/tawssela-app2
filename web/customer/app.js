@@ -390,8 +390,8 @@ async function pageStore({ params, query }) {
       <p class="small muted">${s.description}</p>
       ${s.promoText ? html`<div class="alert info" style="margin-top:.6rem">🏷️ ${s.promoText}</div>` : ''}
       ${!s.open ? html`<div class="alert danger" style="margin-top:.6rem">⛔ ${s.closedReason}. يمكنك تصفح القائمة والطلب لاحقاً.</div>` : ''}
-      ${s.week ? html`<details style="margin-top:.5rem"><summary class="small muted" style="cursor:pointer">🕒 ساعات العمل ${s.week[s.today]?.hours ? html`اليوم ${s.week[s.today].hours.from === s.week[s.today].hours.to ? html`<span class="num">24</span> ساعة` : html`<span class="num" dir="ltr">${s.week[s.today].hours.from} - ${s.week[s.today].hours.to}</span>`}` : 'اليوم: مغلق'}</summary>
-        <div class="card flat" style="margin-top:.4rem">${s.week.map((w, i) => html`<div class="sum-row small ${i === s.today ? 'bold' : ''}"><span>${w.day}</span><span>${!w.hours ? html`<span class="red">مغلق</span>` : w.hours.from === w.hours.to ? html`<span class="num">24</span> ساعة` : html`<span class="num" dir="ltr">${w.hours.from} - ${w.hours.to}</span>`}</span></div>`)}</div></details>` : ''}
+      ${s.week ? html`<details style="margin-top:.5rem"><summary class="small muted" style="cursor:pointer">🕒 ساعات العمل ${s.week[s.today]?.hours ? html`اليوم ${s.week[s.today].hours.from === s.week[s.today].hours.to ? html`<span class="num">24</span> ساعة` : html`من <span class="num">${s.week[s.today].hours.from}</span> إلى <span class="num">${s.week[s.today].hours.to}</span>`}` : 'اليوم: مغلق'}</summary>
+        <div class="card flat" style="margin-top:.4rem">${s.week.map((w, i) => html`<div class="sum-row small ${i === s.today ? 'bold' : ''}"><span>${w.day}</span><span>${!w.hours ? html`<span class="red">مغلق</span>` : w.hours.from === w.hours.to ? html`<span class="num">24</span> ساعة` : html`من <span class="num">${w.hours.from}</span> إلى <span class="num">${w.hours.to}</span>`}</span></div>`)}</div></details>` : ''}
       <div class="metrics">
         <div><b>⭐ <span class="num">${s.rating ?? '—'}</span></b><span>${s.ratingCount} تقييم</span></div>
         <div><b class="num">${s.etaMinutes}</b><span>دقيقة</span></div>
@@ -1100,7 +1100,7 @@ function authPage(mode) {
     if (query?.ref) { sessionStorage.setItem('tw_ref', String(query.ref).slice(0, 20)); if (api.token) toast('إنت مسجّل أصلاً — كود الدعوة للحسابات الجديدة', 'info'); }
     top.classList.add('hidden');
     const isReg = mode === 'register';
-    mount(view, html`<div style="padding:1.5rem .25rem">${brand()}
+    mount(view, html`<div style="padding:calc(1.5rem + var(--safe-top)) .25rem 1.5rem">${brand()}
       <h2 style="margin:1.5rem 0 .3rem">${isReg ? 'إنشاء حساب جديد' : 'أهلاً بعودتك 👋'}</h2><p class="muted small" style="margin-bottom:1.2rem">${isReg ? 'سجّل لتطلب من أفضل المطاعم والصيدليات والسوبر ماركت' : 'سجّل الدخول برقم هاتفك'}</p>
       <form id="af">
         ${isReg ? html`<div class="field"><label>الاسم الكامل</label><input class="input" name="name" required minlength="2" autocomplete="name"></div>` : ''}
