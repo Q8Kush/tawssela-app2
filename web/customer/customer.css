@@ -283,3 +283,67 @@ html[data-theme="dark"] .vtile.dark { background: #0B0A0D; border: 1px solid var
 .w-acct { display: grid; gap: .55rem; padding: .9rem 1rem; border-radius: 16px; background: var(--canvas-2, #F3F0EA); }
 .w-acct small { display: block; color: var(--muted, #6B6670); font-size: .78rem; }
 .w-acct b { font-size: 1.02rem; }
+
+/* ===== Layout v3 (owner, Dec 2026): a calm header, the menu docked at the very bottom, five tabs ===== */
+:root { --nav-h: 64px; }
+.c-nav { grid-template-columns: repeat(5, 1fr); }
+.c-nav a span { position: relative; display: inline-block; line-height: 1; }
+.nav-dot { position: absolute; top: -6px; inset-inline-end: -10px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--orange); color: #fff; font: 700 .66rem/18px inherit; font-style: normal; text-align: center; box-shadow: 0 0 0 2px var(--brand-deep, #111); }
+#nav-acct-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; top: -2px; inset-inline-end: -4px; font-size: 0; }
+@media (max-width: 899px) {
+  .c-app { padding-bottom: calc(var(--nav-h) + var(--safe-bottom) + 18px); }
+  /* docked to the bottom edge, full width, following the phone's rounded corners and home bar */
+  .c-nav { bottom: 0; left: 0; right: 0; transform: none; width: 100%; max-width: none; margin: 0 auto;
+    border-radius: 22px 22px 0 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--gold) 30%, transparent);
+    background: var(--brand-deep); box-shadow: 0 -8px 26px rgba(20,16,10,.16);
+    padding: 6px max(8px, var(--safe-right)) calc(6px + var(--safe-bottom)) max(8px, var(--safe-left)); gap: 2px; }
+  .c-nav a { min-height: calc(var(--nav-h) - 12px); justify-content: center; border-radius: 16px; padding: .25rem 0; font-size: .7rem; gap: 3px; }
+  .c-nav a span { font-size: 1.25rem; }
+  .c-nav a.active { background: color-mix(in srgb, var(--gold) 16%, transparent); color: var(--gold); }
+  .c-nav a.active span { filter: none; opacity: 1; }
+  .cart-bar { bottom: calc(var(--nav-h) + var(--safe-bottom) + 10px); width: calc(100% - 2rem); max-width: 560px; }
+}
+@media (min-width: 761px) and (max-width: 899px) { .c-nav { max-width: 760px; } }
+/* the header keeps only what you need: where we deliver, and sign-in for guests */
+.c-top .row.between { gap: .6rem; }
+.c-top h2 { font-size: 1.15rem; font-weight: 700; }
+
+/* «وصّل لي» services page */
+.svc-lead { color: var(--muted, #6B6670); font-size: .92rem; margin: .9rem .2rem .7rem; }
+.svc-list { display: grid; gap: .8rem; }
+.svc-card { display: flex; align-items: center; gap: .9rem; width: 100%; padding: 1.1rem 1rem; border-radius: 22px; border: 1px solid var(--line, #ECE8E1); background: var(--surface, #fff); color: inherit; text-decoration: none; text-align: start; font: inherit; cursor: pointer; box-shadow: 0 6px 18px rgba(20,16,10,.05); }
+.svc-card .svc-ico { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; font-size: 1.6rem; background: var(--orange-50); flex: none; }
+.svc-card b { display: block; font-size: 1.05rem; }
+.svc-card small { display: block; color: var(--muted, #6B6670); font-size: .84rem; margin-top: .2rem; line-height: 1.55; }
+.svc-card .svc-go { color: var(--orange); font-weight: 700; font-size: 1.1rem; }
+@media (min-width: 700px) { .svc-list { grid-template-columns: 1fr 1fr; } }
+
+/* «حسابي» grouped settings */
+.set-head { font-size: .85rem; font-weight: 700; color: var(--muted, #6B6670); margin: 1.3rem .4rem .45rem; }
+.set-group { padding: .35rem 1rem; border-radius: 20px; }
+.set-group > a, .set-group > button, .set-group > .row { padding: .75rem 0; }
+.set-group hr { margin: 0; }
+.set-row { border: 0; background: none; cursor: pointer; width: 100%; font: inherit; color: inherit; text-align: start; }
+.nbadge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--orange); color: #fff; font-size: .7rem; font-weight: 700; display: inline-grid; place-items: center; }
+.set-group { gap: 0 !important; }
+.set-group hr { border: 0; border-top: 1px solid var(--line, #ECE8E1); }
+.set-group .push-row, .set-group > div { padding: .65rem 0; }
+.set-group > a, .set-group > button { padding: .6rem 0; } .wallet-entry[hidden] { display: none; }
+
+/* list / grid switch for restaurants, pharmacies and supermarkets (left side of the title) */
+.view-toggle { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--surface, #fff); border: 1px solid var(--line, #ECE8E1); flex: none; }
+.view-toggle button { width: 36px; height: 32px; border: 0; border-radius: 9px; background: none; display: grid; place-items: center; cursor: pointer; color: var(--muted, #6B6670); }
+.view-toggle svg { width: 18px; height: 18px; fill: currentColor; }
+.view-toggle button.active { background: var(--orange); color: #fff; }
+.slist.as-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.slist.as-grid .scard .cover, .slist.as-grid .scard .closed { height: 96px; }
+.slist.as-grid .scard .logo { top: 70px; width: 36px; height: 36px; }
+.slist.as-grid .scard h3, .slist.as-grid .scard .name { font-size: .92rem; }
+.slist.as-grid .scard .meta, .slist.as-grid .scard .tiny { font-size: .7rem; }
+.slist.as-grid .scard .badge { font-size: .62rem; }
+@media (min-width: 600px) { .slist.as-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 900px) {
+  .slist:not(.as-grid) { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
+  .slist.as-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+  .slist.as-grid .scard .cover, .slist.as-grid .scard .closed { height: 130px; } .slist.as-grid .scard .logo { top: 100px; }
+}

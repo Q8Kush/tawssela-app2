@@ -4,7 +4,8 @@ import { html, raw, mount, $, $$, money, moneyText, fmtDateTime, toast, errorToa
 import { createApi } from '/shared/api.js';
 import { qrSvg } from '/shared/qr.js';
 import { seal, ribbon, verifiedInfo, badgeName } from '/shared/verified.js';
-import { prefButtons } from '/shared/prefs.js';
+import { setTheme, isDark } from '/shared/prefs.js';
+import { isEn } from '/shared/i18n.js';
 import { trackVisits } from '/shared/visit.js';
 import { pickLocation, showMap } from '/shared/map.js';
 import { renderChat } from '/shared/chat.js';
@@ -57,7 +58,10 @@ const cart = {
 
 function renderCartBar() {
   const el = $('#cartbar');
-  const hide = ['/cart', '/checkout', '/login', '/register'].some((p) => location.hash.startsWith('#' + p)) || location.hash.startsWith('#/order/');
+  const badge = $('#nav-cart-dot');
+  if (badge) { badge.textContent = cart.count() || ''; badge.hidden = !cart.count(); }
+  // The cart lives in the bottom menu; the big «عرض السلة» bar shows only while shopping inside a store.
+  const hide = !location.hash.startsWith('#/store/');
   if (!cart.count() || hide) { el.innerHTML = ''; return; }
   mount(el, html`<button class="cart-bar" data-href="#/cart"><span class="count num">${cart.count()}</span><span class="grow" style="text-align:start">عرض السلة<br><span class="tiny" style="opacity:.85;font-weight:600">${cart.data.storeName}</span></span><span>${money(cart.total())}</span></button>`);
 }
@@ -113,21 +117,18 @@ function renderTop({ search = true, title = null, back = null } = {}) {
   top.classList.remove('hidden');
   const a = currentAddress();
   mount(top, html`
-    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div>${raw(prefButtons())}</div>` : html`
+    ${title ? html`<div class="row between"><div class="row">${back ? html`<button class="icon-btn" ${back === true ? raw('data-back="#/"') : html`data-href="${back}"`} aria-label="رجوع">→</button>` : ''}<h2>${title}</h2></div></div>` : html`
     <a href="#/" class="top-brand" aria-label="زول فود">${brand()}</a>
     <div class="row between">
       <button class="loc-btn grow" data-act="location"><span class="pin">📍</span><span class="grow" style="min-width:0"><div class="t1">التوصيل إلى ▾</div><div class="t2 ellipsis">${a ? `${a.label} — ${a.details}` : (city()?.name_ar || 'تحديد الموقع')}</div></span></button>
       <div class="row">
-        ${raw(prefButtons())}
-        ${canOfferInstall() ? html`<button class="install-btn" data-act="install" aria-label="تحميل التطبيق">📲 <span>تحميل التطبيق</span></button>` : ''}
-        ${api.token ? html`<a class="icon-btn" href="#/notifications" aria-label="الإشعارات">🔔<span class="dot hidden" id="notif-dot"></span></a>` : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
-        <a class="icon-btn" href="#/cart" aria-label="السلة">🛒${cart.count() ? html`<span class="dot num">${cart.count()}</span>` : ''}</a>
+        ${api.token ? '' : html`<a class="btn btn-sm btn-dark" href="#/login">دخول</a>`}
       </div>
     </div>`}
     ${search ? html`<form class="searchbar" data-search><span>🔍</span><input name="q" placeholder="ابحث عن مطعم، أكلة سودانية، وجبات سريعة، صيدلية، أو سوبر ماركت..." autocomplete="off" aria-label="بحث"></form>` : ''}`);
   const f = top.querySelector('[data-search]');
   f?.addEventListener('submit', (e) => { e.preventDefault(); const qv = new FormData(f).get('q').trim(); if (qv) location.hash = `#/search?q=${encodeURIComponent(qv)}`; });
-  if (api.token) api.cached('/api/notifications').then((d) => { const dot = $('#notif-dot'); if (dot && d.unread) { dot.textContent = d.unread; dot.classList.remove('hidden'); } }).catch(() => {});
+  if (api.token) api.cached('/api/notifications').then((d) => { const dot = $('#nav-acct-dot'); if (dot) { dot.textContent = d.unread || ''; dot.hidden = !d.unread; } }).catch(() => {});
   document.documentElement.style.setProperty('--top-h', `${top.offsetHeight}px`);
 }
 window.addEventListener('scroll', () => top.classList.toggle('scrolled', scrollY > 4), { passive: true });
@@ -203,6 +204,8 @@ function familyGuide() {
 
 const adSpaceCard = () => html`<a class="scard ad-space-card" href="/merchant/#/promote"><div class="cover"><span>⭐</span><b>مكان مميز متاح</b><small>أعلن متجرك هنا</small></div><div class="body"><h4>هل عندك متجر؟</h4><div class="meta"><span class="orange bold">اعرض متجرك هنا ←</span></div></div></a>`;
 
+// The customer's choice for store lists: one column («list») or a grid, remembered on this device.
+const storeView = () => { try { return localStorage.getItem('tw_store_view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } };
 function storeCard(s) {
   return html`<a class="scard" href="#/store/${s.id}" ${s.ad ? raw(`data-ad="${Number(s.ad)}" data-store="${Number(s.id)}"`) : ''}>
     ${media(s.cover, { cls: 'cover', emoji: s.logo })}
@@ -239,8 +242,6 @@ async function pageHome() {
       <a class="vtile dark" href="#/v/pharmacy"><span class="e">💊</span><div><h3>الصيدليات</h3><span class="tiny"><span class="num">${d.counts.pharmacy}</span> صيدلية</span></div></a>
       <a class="vtile" href="#/v/supermarket"><span class="e">🛒</span><div><h3>السوبر ماركت</h3><span class="tiny"><span class="num">${d.counts.supermarket}</span> متجر</span></div></a>
     </div>
-    ${state.meta.errands ? html`<a class="install-card" href="#/errand" style="text-decoration:none"><span>📦</span><div><b>وصّل لي أي حاجة</b><small>مستندات، مفاتيح، شنطة، أكل من البيت… المندوب يستلم من مكان ويسلّم في مكان</small></div><span class="go">اطلب مشوار</span></a>` : ''}
-    <button class="install-card" data-act="family"><span>🎁</span><div><b>اطلب لأهلك في السودان</b><small>من السعودية، الخليج أو أي مكان — إنت تدفع، وهم يستلموا لحد البيت</small></div><span class="go">كيف؟</span></button>
     <div id="favrow"></div>
     <div class="section"><div class="chips">${QUICK.map(([e, t, v]) => html`<a class="chip" href="#/v/${v}?tag=${encodeURIComponent(t === 'بقالة' ? 'سوبر ماركت' : t)}">${e} ${t}</a>`)}</div></div>
     ${d.featuredDishes.length ? html`<div class="section"><div class="section-head"><h3>أطباق مميزة 🔥</h3></div><div class="hscroll">${d.featuredDishes.map((p) => html`
@@ -309,11 +310,19 @@ async function pageVertical({ params, query }) {
   else stores = (await api.cached(`/api/stores?cityId=${state.cityId}${v !== 'all' ? `&vertical=${v}` : ''}${query.tag ? `&tag=${encodeURIComponent(query.tag)}` : ''}&sort=${sort}${query.free ? '&free=1' : ''}${pointQs()}`)).stores;
   const qs = (o) => '?' + new URLSearchParams(Object.fromEntries(Object.entries({ tag: query.tag, sort, free: query.free, ...o }).filter(([, x]) => x))).toString();
   mount(view, html`
-    <div class="row between" style="margin:.9rem 0 .6rem"><h2>${query.section ? state.home?.sections.find((s) => s.key === query.section)?.title : titles[v]}</h2><span class="small muted"><span class="num">${stores.length}</span> متجر</span></div>
+    <div class="row between" style="margin:.9rem 0 .6rem"><div><h2>${query.section ? state.home?.sections.find((s) => s.key === query.section)?.title : titles[v]}</h2><span class="small muted"><span class="num">${stores.length}</span> متجر</span></div>
+      <div class="view-toggle" role="group" aria-label="طريقة العرض">
+        <button type="button" data-view="list" class="${storeView() === 'list' ? 'active' : ''}" aria-label="عرض قائمة (عمود)" title="قائمة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></button>
+        <button type="button" data-view="grid" class="${storeView() === 'grid' ? 'active' : ''}" aria-label="عرض شبكة" title="شبكة"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button></div></div>
     ${!query.section ? html`
       ${tags.length ? html`<div class="chips" style="margin-bottom:.55rem"><a class="chip ${!query.tag ? 'active' : ''}" href="${base}${qs({ tag: '' })}">الكل</a>${tags.map((t) => html`<a class="chip ${query.tag === t ? 'active' : ''}" href="${base}${qs({ tag: t })}">${t}</a>`)}</div>` : ''}
       <div class="chips" style="margin-bottom:1rem">${[['recommended', 'المقترح'], ['eta', 'الأسرع'], ['rating', 'الأعلى تقييماً'], ['distance', 'الأقرب'], ['fee', 'أقل رسوم']].map(([k, t]) => html`<a class="chip orange ${sort === k ? 'active' : ''}" href="${base}${qs({ sort: k })}">${t}</a>`)}<a class="chip orange ${query.free ? 'active' : ''}" href="${base}${qs({ free: query.free ? '' : '1' })}">🎁 توصيل مجاني</a></div>` : ''}
-    <div class="slist">${stores.length ? stores.map(storeCard) : html`<div class="empty"><div class="big">🔎</div>لا توجد متاجر مطابقة</div>`}</div>`);
+    <div class="slist ${storeView() === 'grid' ? 'as-grid' : ''}" id="slist">${stores.length ? stores.map(storeCard) : html`<div class="empty"><div class="big">🔎</div>لا توجد متاجر مطابقة</div>`}</div>`);
+  view.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem('tw_store_view', b.dataset.view); } catch { /* private mode */ }
+    $('#slist')?.classList.toggle('as-grid', b.dataset.view === 'grid');
+    view.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
+  }));
   trackAds(view);
 }
 
@@ -967,31 +976,44 @@ async function pageAccount() {
   const me = (await api.get('/api/me')).user;
   mount(view, html`
     <div class="card card-dark row" style="margin-top:.8rem"><div class="media" style="width:56px;height:56px;border-radius:50%;background:var(--orange)"><span class="emoji" style="font-size:1.6rem">👤</span></div><div class="grow"><h3>${me.name}</h3><span class="small num" style="opacity:.75">${me.phone}</span></div><button class="btn btn-sm btn-primary" data-act="edit">تعديل</button></div>
-    <a class="wallet-entry" href="#/wallet" id="walletEntry"><span class="we-ico">💳</span><div class="grow"><b>محفظتي</b><small>اشحن مرة، وادفع طلباتك بضغطة واحدة</small></div><span class="we-bal" id="walletBal"></span><span class="go">←</span></a>
+    <a class="wallet-entry" href="#/wallet" id="walletEntry"><span class="we-ico">💳</span><div class="grow"><b>محفظتي</b><small>ادفع طلباتك بضغطة</small></div><span class="we-bal" id="walletBal"></span><span class="go">←</span></a>
     <div id="loyal"></div>
     <div class="section"><div class="section-head"><h3>عناويني</h3><button class="btn btn-sm btn-outline" data-act="add">+ إضافة</button></div>
       ${state.addresses.length ? state.addresses.map((a) => html`<div class="card flat row" style="margin-top:.5rem"><span style="font-size:1.4rem">📍</span><div class="grow"><b>${a.label}</b> <span class="tiny muted">${state.meta.cities.find((c) => c.id === a.city_id)?.name_ar}</span><div class="tiny muted">${a.details}</div></div><button class="icon-btn" data-act="editaddr" data-id="${a.id}" aria-label="تعديل">✏️</button><button class="icon-btn" data-act="deladdr" data-id="${a.id}" aria-label="حذف">🗑</button></div>`) : html`<p class="muted small">لا توجد عناوين محفوظة</p>`}</div>
     ${canOfferInstall() ? html`<button class="install-card" data-act="install"><span>📲</span><div><b>حمّل تطبيق زول فود على جوالك</b><small>أسرع، يفتح بضغطة، وتوصلك الإشعارات — مجاناً</small></div><span class="go">تحميل</span></button>` : ''}
-    <a class="chat-entry" href="#/chat"><span style="font-size:1.6rem">💬</span><div><b>تواصل مع الموظفين</b><small>استفسار، شكوى، أو أي مشكلة — نرد عليك فوراً</small></div><span class="go">ابدأ ←</span></a>
-    <div class="section card flat col">
-      <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span>←</span></a><hr>
-      <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span>←</span></a><hr>
-      <a href="#/notifications" class="row between"><span>🔔 الإشعارات</span><span>←</span></a><hr>
+    <h4 class="set-head">نشاطي</h4>
+    <div class="card flat col set-group">
+      <a href="#/orders" class="row between"><span>🧾 طلباتي</span><span class="muted">←</span></a><hr>
+      <a href="#/complaints" class="row between"><span>📝 شكاواي</span><span class="muted">←</span></a>
+    </div>
+    <h4 class="set-head">⚙️ الإعدادات</h4>
+    <div class="card flat col set-group">
+      <a href="#/notifications" class="row between"><span>🔔 الإشعارات</span><span class="row" style="gap:.4rem"><span class="nbadge" id="acct-notif" hidden></span><span class="muted">←</span></span></a><hr>
       ${pushRow()}<hr>
-      <button class="row between" style="border:0;background:none;padding:0;cursor:pointer;width:100%" data-act="pw"><span>🔑 تغيير كلمة المرور</span><span>←</span></button><hr>
-      <button class="row between btn-ghost" style="border:0;background:none;padding:0;cursor:pointer" data-act="city"><span>🏙️ المدينة: <b>${city()?.name_ar}</b></span><span>←</span></button><hr>
-      <a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span>←</span></a><hr>
-      <a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span>←</span></a><hr>
-      <a href="#/chat" class="row between"><span>💬 الدعم الفني (محادثة)</span><span>←</span></a><hr>
-      ${state.meta.whatsapp ? html`<a href="https://wa.me/${state.meta.whatsapp}" target="_blank" rel="noopener" class="row between"><span>🟢 واتساب زول فود</span><span>←</span></a><hr>` : ''}
-      ${state.meta.support ? html`<a href="tel:${state.meta.support}" class="row between"><span>☎️ اتصال بالدعم</span><span class="num small">${state.meta.support}</span></a><hr>` : ''}
-      <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span>←</span></a><hr>
-      <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span>←</span></a>
+      <button class="row between set-row" data-act="theme"><span>${isDark() ? '☀️ الوضع النهاري' : '🌙 الوضع الليلي'}</span><span class="tiny muted">${isDark() ? 'الليلي مفعّل' : 'النهاري مفعّل'}</span></button><hr>
+      <button class="row between set-row" data-act="lang"><span>🌎 اللغة</span><span class="tiny muted">${isEn ? 'English' : 'العربية'} ←</span></button><hr>
+      <button class="row between set-row" data-act="city"><span>🏙️ المدينة</span><span class="tiny muted">${city()?.name_ar || '—'} ←</span></button><hr>
+      <button class="row between set-row" data-act="pw"><span>🔑 تغيير كلمة المرور</span><span class="muted">←</span></button>
+    </div>
+    <h4 class="set-head">💬 المساعدة</h4>
+    <div class="card flat col set-group">
+      <a href="#/chat" class="row between"><span>💬 تواصل مع الموظفين</span><span class="tiny muted">نرد عليك فوراً ←</span></a>
+      ${state.meta.whatsapp ? html`<hr><a href="https://wa.me/${state.meta.whatsapp}" target="_blank" rel="noopener" class="row between"><span>🟢 واتساب زول فود</span><span class="muted">←</span></a>` : ''}
+      ${state.meta.support ? html`<hr><a href="tel:${state.meta.support}" class="row between"><span>☎️ اتصال بالدعم</span><span class="num small muted">${state.meta.support}</span></a>` : ''}
+    </div>
+    <h4 class="set-head">عن زول فود</h4>
+    <div class="card flat col set-group">
+      <a href="/merchant/" class="row between"><span>🏪 سجّل متجرك كشريك</span><span class="muted">←</span></a><hr>
+      <a href="/courier/" class="row between"><span>🛵 انضم كمندوب توصيل</span><span class="muted">←</span></a><hr>
+      <a href="/legal/terms.html" class="row between"><span>📄 الشروط والأحكام</span><span class="muted">←</span></a><hr>
+      <a href="/legal/privacy.html" class="row between"><span>🔒 سياسة الخصوصية</span><span class="muted">←</span></a>
     </div>
     <button class="btn btn-danger btn-block" data-act="logout">تسجيل الخروج</button>
     <button class="btn btn-ghost btn-block small muted" style="margin-top:.5rem" data-act="delacct">حذف حسابي</button><div style="height:1rem"></div>`);
   wirePushToggle(view, api, 'customer');
-  api.get('/api/customer/wallet').then((w) => { const b = $('#walletBal'); if (b) b.textContent = moneyText(w.balance); }).catch(() => {});
+  const we = $('#walletEntry'); if (we) we.hidden = true; // shown once the wallet is open (or the customer has a balance)
+  api.get('/api/customer/wallet').then((w) => { const b = $('#walletBal'); if (b) b.textContent = moneyText(w.balance); if (we && (w.config.enabled || w.balance > 0)) we.hidden = false; }).catch(() => {});
+  api.cached('/api/notifications').then((d) => { const n = $('#acct-notif'); if (n && d.unread) { n.textContent = d.unread; n.hidden = false; } }).catch(() => {});
   // ⭐ points and invite a friend (shown when the owner has switched them on)
   api.get('/api/customer/loyalty').then((L) => {
     const box = $('#loyal');
@@ -1012,6 +1034,8 @@ async function pageAccount() {
   }).catch(() => {});
   bind(view, {
     pw: () => changePasswordDialog(api),
+    theme: () => { setTheme(isDark() ? 'light' : 'dark'); pageAccount(); },
+    lang: () => { try { localStorage.setItem('tw_lang', isEn ? 'ar' : 'en'); } catch { /* ignore */ } location.reload(); },
     logout: () => { api.setSession(null); toast('تم تسجيل الخروج'); location.hash = '#/'; },
     delacct: async () => { if (await deleteAccountDialog(api)) location.hash = '#/'; },
     add: async () => { if (await addressForm()) pageAccount(); },
@@ -1132,7 +1156,7 @@ function rowArrows(root) {
 
 // ---------------- «وصّل لي» ----------------
 async function pageErrand() {
-  renderTop({ search: false, title: '📦 وصّل لي', back: '#/' });
+  renderTop({ search: false, title: '📦 مشوار وصّل لي', back: '#/services' });
   if (!requireLogin()) return;
   await loadAddresses();
   const cfg = await api.get('/api/customer/errands/config');
@@ -1207,6 +1231,17 @@ async function pageErrand() {
     refresh();
   };
   draw();
+}
+
+// ---------------- «وصّل لي»: the two services that are not a store — a trip from anywhere to anywhere, and ordering for family ----------------
+function pageServices() {
+  renderTop({ search: false, title: '📦 وصّل لي' });
+  mount(view, html`
+    <p class="svc-lead">خدمات زول فود غير المطاعم والمتاجر — اختار اللي محتاجه:</p>
+    <div class="svc-list">
+      ${state.meta.errands ? html`<a class="svc-card" href="#/errand"><span class="svc-ico">📦</span><div class="grow"><b>مشوار — وصّل لي أي حاجة</b><small>مستندات، مفاتيح، شنطة، أكل من البيت… المندوب يستلم من مكان ويسلّم في مكان</small></div><span class="svc-go">←</span></a>` : ''}
+      <button class="svc-card" data-act="family"><span class="svc-ico">🎁</span><div class="grow"><b>اطلب لأهلك في السودان</b><small>من السعودية، الخليج أو أي مكان — إنت تدفع، وهم يستلموا لحد البيت</small></div><span class="svc-go">←</span></button>
+    </div>`);
 }
 
 // ---------------- «محفظتي» ----------------
@@ -1293,7 +1328,7 @@ function topupDialog(c) {
 bindActions(top, { location: openLocation, install: installApp });
 const router = createRouter([
   ['/', pageHome], ['/v/:vertical', pageVertical], ['/search', pageSearch], ['/store/:id', pageStore], ['/cart', pageCart], ['/checkout', pageCheckout], ['/errand', pageErrand],
-  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/wallet', pageWallet], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
+  ['/orders', pageOrders], ['/order/:id', pageOrder], ['/account', pageAccount], ['/wallet', pageWallet], ['/services', pageServices], ['/complaints', pageComplaints], ['/chat', pageChat], ['/notifications', pageNotifications], ['/login', authPage('login')], ['/register', authPage('register')],
 ], {
   before: async () => { if (!state.meta) state.meta = await api.cached('/api/meta', 300_000, { persist: true }); },
   onRoute: (p) => {
@@ -1301,7 +1336,9 @@ const router = createRouter([
     routeCtl.abort(); routeCtl = new AbortController();
     scrollTo(0, 0);
     document.documentElement.dataset.route = p.split('/')[1] || 'home'; // lets the desktop layout size each page
-    $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p || (a.dataset.nav !== '/' && p.startsWith(a.dataset.nav))));
+    const navOf = (x) => (x.startsWith('/errand') ? '/services' : x.startsWith('/checkout') ? '/cart' : x.startsWith('/order/') ? '/orders' : /^\/(wallet|complaints|chat|notifications)/.test(x) ? '/account' : x);
+    const np = navOf(p);
+    $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === np || (a.dataset.nav !== '/' && np.startsWith(a.dataset.nav))));
     renderCartBar();
   },
 });
