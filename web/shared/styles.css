@@ -474,3 +474,34 @@ html[data-theme="dark"] .zv-card{background:linear-gradient(160deg,rgba(255,122,
 .plan-toggle a{padding:.35rem .9rem;border-radius:999px;font-size:.85rem;font-weight:600;color:inherit;text-decoration:none}
 .plan-toggle a.on{background:var(--card,#fff);box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .season-tag{display:inline-block;margin-top:.15rem;font-size:.68rem;font-weight:700;color:#a33a00;background:#fff1e0;border-radius:6px;padding:.05rem .35rem}
+
+/* ---------- Opening screen (splash.js): the logo rides in, «أهلاً وسهلاً», then the app ---------- */
+.zol-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: radial-gradient(120% 80% at 50% 30%, #FFF4EC 0%, #F6F1E7 60%, #EFE7DA 100%); transition: opacity .42s ease, visibility .42s; --logo-ink: #141414; padding: var(--safe-top, 0) 0 var(--safe-bottom, 0); }
+html[data-theme="dark"] .zol-splash { background: radial-gradient(120% 80% at 50% 30%, #2A2420 0%, #141210 70%); --logo-ink: #F6F1E7; }
+.zol-splash.sp-out { opacity: 0; visibility: hidden; }
+.sp-stage { display: flex; flex-direction: column; align-items: center; gap: .4rem; text-align: center; padding: 1rem; }
+.sp-mark { width: min(46vw, 190px); height: auto; overflow: visible; animation: sp-ride 1s cubic-bezier(.2,.9,.25,1.15) both; }
+.zol-splash .zm-l { stroke: var(--logo-lines); stroke-width: 5; } .zol-splash .zm-b { fill: var(--logo-box); }
+.zol-splash .zm-z { stroke: var(--logo-z); stroke-width: 3.8; stroke-linecap: square; stroke-linejoin: miter; }
+.zol-splash .zm-i, .zol-splash .sp-spoke { stroke: var(--logo-ink); stroke-width: 5; }
+.zol-splash .sp-spoke { stroke-width: 2.2; opacity: .55; }
+.sp-wheel { animation: sp-spin .45s linear 3; }
+.sp-lines { animation: sp-lines .5s ease-in-out .15s 3 alternate both; }
+.sp-box { transform-box: fill-box; transform-origin: center; animation: sp-pop .55s cubic-bezier(.3,1.6,.5,1) .75s both; }
+.sp-z { stroke-dasharray: 40; animation: sp-draw .45s ease-out 1s both; }
+.sp-name { display: flex; flex-direction: column; align-items: center; line-height: 1.05; margin-top: .4rem; animation: sp-up .5s ease-out .95s both; }
+.sp-en { direction: ltr; font-family: 'Lexend', 'Fredoka', system-ui, sans-serif; font-weight: 800; font-size: 1.35rem; letter-spacing: .32em; margin-inline-end: -.32em; color: var(--logo-ink); }
+.sp-ar { font-family: 'Lalezar', 'Marhey', var(--font); font-size: 1.5rem; color: var(--logo-ar, #FF5A00); }
+.sp-hello { margin-top: .9rem; font-size: 1.7rem; font-weight: 800; color: var(--logo-ink); animation: sp-up .5s ease-out 1.15s both; }
+.sp-line { font-size: .95rem; color: color-mix(in srgb, var(--logo-ink) 60%, transparent); animation: sp-up .5s ease-out 1.3s both; }
+.sp-road { width: min(56vw, 230px); height: 3px; border-radius: 3px; margin-top: 1.1rem; background: linear-gradient(90deg, transparent, #FF5A00 30%, #FF5A00 70%, transparent); transform-origin: center; animation: sp-road 1.2s ease-out .1s both; }
+@keyframes sp-ride { 0% { transform: translateX(70vw) scale(.9); opacity: 0; } 70% { transform: translateX(-4%) scale(1); opacity: 1; } 100% { transform: none; } }
+html[dir="ltr"] .sp-mark { animation-name: sp-ride-ltr; }
+@keyframes sp-ride-ltr { 0% { transform: translateX(-70vw) scale(.9); opacity: 0; } 70% { transform: translateX(4%); opacity: 1; } 100% { transform: none; } }
+@keyframes sp-spin { to { transform: rotate(-360deg); } }
+@keyframes sp-lines { from { transform: translateX(0); opacity: 1; } to { transform: translateX(5px); opacity: .35; } }
+@keyframes sp-pop { 0% { transform: scale(0) rotate(-20deg); } 100% { transform: none; } }
+@keyframes sp-draw { from { stroke-dashoffset: 40; } to { stroke-dashoffset: 0; } }
+@keyframes sp-up { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sp-road { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: .9; } }
+.zol-splash.sp-reduce * { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
