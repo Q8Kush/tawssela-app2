@@ -124,16 +124,33 @@ document.addEventListener('error', (e) => {
   const img = e.target;
   if (img?.tagName === 'IMG' && img.dataset.fallback !== undefined) img.replaceWith(Object.assign(document.createElement('span'), { className: 'emoji', textContent: img.dataset.fallback }));
 }, true);
-// In-app page changes since this tab opened: «back» only steps back inside the app (never out of it / to nothing).
-let inAppNav = 0;
-window.addEventListener('hashchange', () => { inAppNav++; });
+// «Back» (→) walks the app's own trail of pages, never out of the app and never into a page that would bounce
+// the customer forward again (the same page, sign-in, or a finished checkout) — a cart → sign-in → cart trip used
+// to send «back» from the cart to the cart.
+const SKIP_BACK = /^#\/(login|register|checkout|reset)/;
+const pathOf = (h) => String(h || '#/').split('?')[0];
+const trail = [location.hash || '#/'];
+window.addEventListener('hashchange', () => {
+  const h = location.hash || '#/';
+  if (trail.length > 1 && trail[trail.length - 2] === h) trail.pop(); // went back to the previous page
+  else if (trail[trail.length - 1] !== h) trail.push(h);
+  if (trail.length > 60) trail.splice(0, trail.length - 60);
+});
+function backTarget(fallback) {
+  const here = pathOf(location.hash);
+  for (let i = trail.length - 2; i >= 0; i--) {
+    const h = trail[i];
+    if (pathOf(h) !== here && !SKIP_BACK.test(h)) { trail.length = i + 2; return h; } // keep the target just below the current page
+  }
+  return fallback || '#/';
+}
 // Global delegated handlers instead of inline event attributes (blocked by the Content Security Policy).
 document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-print],[data-href],[data-back],[data-reload]');
   if (!el) return;
   if (el.hasAttribute('data-print')) window.print();
   else if (el.hasAttribute('data-reload')) location.reload();
-  else if (el.hasAttribute('data-back')) { if (inAppNav > 0) history.back(); else location.hash = el.dataset.back || '#/'; }
+  else if (el.hasAttribute('data-back')) location.hash = backTarget(el.dataset.back);
   else if (el.dataset.href) location.hash = el.dataset.href;
 });
 
