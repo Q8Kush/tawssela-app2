@@ -1,6 +1,6 @@
 // «مكاتبنا» — the offices of ZOL FOOD: head office + one office per city, each with its departments and employees.
 // Only the general manager and the executive director. Employees see their own assignments in «شغلي ومهامي».
-import { html, money, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy } from '/shared/ui.js';
+import { html, money, moneyText, fmtDateTime, timeAgo, toast, errorToast, modal, confirmDialog, formData, busy } from '/shared/ui.js';
 
 const nf = new Intl.NumberFormat('en-US');
 const DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -129,7 +129,7 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
           ${x.done_note ? html`<p class="small" style="margin:.3rem 0 0">📝 ${x.done_note}</p>` : ''}
           ${self ? '' : x.status === 'open' ? html`<button class="btn btn-sm btn-ghost" data-act="tcancel" data-id="${x.id}">إلغاء التكليف</button>` : x.status !== 'done' ? '' : html`<button class="btn btn-sm btn-ghost" data-act="treopen" data-id="${x.id}">إعادة فتح</button>`}</section>`) : html`<div class="empty">ما في تكليفات</div>`}`,
       reviews: html`${self ? '' : html`<div class="row wrap" style="gap:.4rem;margin-bottom:.8rem">${Object.entries(KIND_AR).map(([k, [lbl]]) => html`<button class="btn btn-sm btn-outline" data-act="review" data-kind="${k}">+ ${lbl}</button>`)}</div>`}
-        ${s.reviews.length ? s.reviews.map((r) => html`<section class="card"><div class="row between"><span class="badge ${KIND_AR[r.kind][1]}">${KIND_AR[r.kind][0]}${r.score ? ` ${'★'.repeat(r.score)}${'☆'.repeat(5 - r.score)}` : ''}${r.amount ? ` ${money(r.amount)}` : ''}</span><span class="tiny muted">${r.period || ''} · ${r.by_name || ''} · ${fmtDateTime(r.created_at)}</span></div>${r.note ? html`<p class="small" style="margin:.4rem 0 0">${r.note}</p>` : ''}</section>`) : html`<div class="empty">ما في تقييمات لسه</div>`}
+        ${s.reviews.length ? s.reviews.map((r) => html`<section class="card"><div class="row between"><span class="badge ${KIND_AR[r.kind][1]}">${KIND_AR[r.kind][0]}${r.score ? ` ${'★'.repeat(r.score)}${'☆'.repeat(5 - r.score)}` : ''}${r.amount ? ` ${moneyText(r.amount)}` : ''}</span><span class="tiny muted">${r.period || ''} · ${r.auto_key ? 'تلقائي من الحضور' : r.by_name || ''} · ${fmtDateTime(r.created_at)}</span></div>${r.note ? html`<p class="small" style="margin:.4rem 0 0">${r.note}</p>` : ''}</section>`) : html`<div class="empty">ما في تقييمات لسه</div>`}
         <p class="tiny muted">التقييم والإنذار والمكافأة بتوصل للموظف إشعار ويشوفها في «شغلي ومهامي». الملاحظة الخاصة ما بتظهر ليه.</p>`,
     };
     mount(c, html`<div class="row between wrap" style="gap:.5rem;margin-bottom:.8rem"><a class="btn btn-sm btn-ghost" href="${s.office ? `#/offices/${s.office.id}` : '#/offices'}">→ ${s.office?.name || 'مكاتبنا'}</a>
@@ -224,14 +224,14 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
       <div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>المكتب</th><th>الدرجة</th><th class="n">الطلبات</th><th class="n">اتوصّل</th><th class="n">الإكمال</th><th class="n">الحضور</th><th class="n">التكليفات في وقتها</th><th class="n">التقييم</th><th class="n">رسوم التوصيل</th></tr></thead><tbody>
       ${rows.map((r, i) => html`<tr><td>${['🥇', '🥈', '🥉'][i] || i + 1}</td><td><a href="#/offices/${r.id}"><b>${r.name}</b></a><div class="tiny muted">${r.staff} موظف</div></td>
         <td style="min-width:120px">${r.score === null ? html`<span class="muted small">${r.staff ? 'ما في بيانات كفاية' : 'ما في موظفين'}</span>` : html`<div class="of-score"><span style="width:${r.score}%"></span></div><b class="num">${r.score}</b>`}</td>
-        <td class="n num">${nf.format(r.orders)}</td><td class="n num">${nf.format(r.delivered)}</td><td class="n">${pct(r.completion)}</td><td class="n">${pct(r.attendance)}</td><td class="n">${pct(r.tasksOnTime)}</td><td class="n">${r.review ? html`<span class="num">${r.review}/5</span>` : html`<span class="muted">—</span>`}</td><td class="n">${money(r.fees)}</td></tr>`)}</tbody></table></div>`);
+        <td class="n num">${nf.format(r.orders)}</td><td class="n num">${nf.format(r.delivered)}</td><td class="n">${pct(r.completion)}</td><td class="n">${pct(r.attendance)}</td><td class="n">${pct(r.tasksOnTime)}</td><td class="n">${r.review ? html`<span class="num">${r.review}/5</span>` : html`<span class="muted">—</span>`}</td><td class="n">${moneyText(r.fees)}</td></tr>`)}</tbody></table></div>`);
   }
 
   // ---------------- the employee's own page ----------------
   async function myWork() {
     const c = shell('my-work', '📌 شغلي ومهامي');
     if (st.me.role !== 'staff') return denied(c);
-    const d = await api.get('/api/me/work');
+    const [d, pay] = await Promise.all([api.get('/api/me/work'), api.get('/api/me/payslips').catch(() => null)]);
     const open = d.tasks.filter((t) => t.status === 'open'), done = d.tasks.filter((t) => t.status === 'done');
     mount(c, html`${st.me.readOnly ? '' : html`<div class="alert info" style="margin-bottom:1rem">ℹ️ للشفافية: حضورك (أول دخول وآخر نشاط ومدة الشغل) وكل إجراء بتعمله في لوحة الإدارة بيتسجّل، والمدير العام والمدير التنفيذي بيقدروا يشوفوه.</div>`}
       <div class="kpi-grid">${kpi('🕘', 'اليوم', d.today ? (ST_AR[d.today.status]?.[0] || '—') : '—', d.today?.firstAt ? `دخلت ${localTime(d.today.firstAt)} · ${hrs(d.today.activeMin)}` : '')}${kpi('📌', 'تكليفات مفتوحة', open.length, '', open.length ? 'accent' : '')}${kpi('✅', 'اتنجز', done.length)}${kpi('⭐', 'آخر تقييم', d.reviews.find((r) => r.kind === 'review')?.score ? `${d.reviews.find((r) => r.kind === 'review').score}/5` : '—')}</div>
@@ -241,8 +241,12 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
         ${x.details ? html`<p class="small" style="margin:.3rem 0">${x.details}</p>` : ''}<div class="tiny muted">من ${x.by_name || '—'} · ${fmtDateTime(x.created_at)}${x.due_at ? ` · التسليم ${fmtDateTime(x.due_at)}` : ''}</div>
         ${x.done_note ? html`<p class="small" style="margin:.3rem 0 0">📝 ${x.done_note}</p>` : ''}
         ${x.status === 'open' && !st.me.readOnly ? html`<button class="btn btn-sm btn-primary" data-act="done" data-id="${x.id}" style="margin-top:.4rem">✅ أنجزته</button>` : ''}</section>`) : html`<div class="empty">ما عندك تكليفات</div>`}
+      ${pay ? html`<h3 class="of-h">🧾 راتبي</h3>
+        <section class="card"><p class="small" style="margin:0 0 .4rem">شهر ${pay.current.month} لحد اليوم: أجر اليوم <b>${moneyText(pay.current.rate)}</b> (الأساسي ${moneyText(pay.current.base)} ÷ ${pay.config.divisor}) · غياب بدون إذن <b class="${pay.current.absent ? 'red' : ''}">${pay.current.absent}</b> · تأخير ${pay.current.late}${pay.current.unreasonable ? ` (${pay.current.unreasonable} فوق ساعتين)` : ''} · رصيد الإجازة <b>${pay.current.leaveAvail}</b> يوم · الصافي لحد هسة <b>${moneyText(pay.current.netSoFar)}</b></p>
+          <p class="tiny muted" style="margin:0">الغياب بدون إذن بيتخصم بأجر يوم. التأخير ما بيتخصم، لكن التأخير الخامس والتامن في الشهر، وأي تأخير فوق ${Math.round(pay.config.unreasonableMin / 60)} ساعة بدون إذن، بيجيب إنذار مكتوب.</p></section>
+        ${pay.slips.map((x) => html`<section class="card"><div class="row between"><b>كشف راتب ${x.month || ''}</b><b>${moneyText(x.net)}</b></div><div class="tiny muted">الأساسي ${moneyText(x.base)} · حضر ${x.present} من ${x.workDays} · غياب ${x.absent} · إجازة ${x.leaveDays} · خصم ${moneyText(x.deduction)}</div></section>`)}` : ''}
       <h3 class="of-h">⭐ التقييمات والملاحظات</h3>
-      ${d.reviews.length ? d.reviews.map((r) => html`<section class="card"><div class="row between"><span class="badge ${KIND_AR[r.kind][1]}">${KIND_AR[r.kind][0]}${r.score ? ` ${'★'.repeat(r.score)}${'☆'.repeat(5 - r.score)}` : ''}${r.amount ? ` ${money(r.amount)}` : ''}</span><span class="tiny muted">${r.period || ''} · ${r.by_name || ''}</span></div>${r.note ? html`<p class="small" style="margin:.4rem 0 0">${r.note}</p>` : ''}</section>`) : html`<div class="empty">ما في تقييمات لسه</div>`}`);
+      ${d.reviews.length ? d.reviews.map((r) => html`<section class="card"><div class="row between"><span class="badge ${KIND_AR[r.kind][1]}">${KIND_AR[r.kind][0]}${r.score ? ` ${'★'.repeat(r.score)}${'☆'.repeat(5 - r.score)}` : ''}${r.amount ? ` ${moneyText(r.amount)}` : ''}</span><span class="tiny muted">${r.period || ''} · ${r.auto_key ? 'تلقائي من الحضور' : r.by_name || ''}</span></div>${r.note ? html`<p class="small" style="margin:.4rem 0 0">${r.note}</p>` : ''}</section>`) : html`<div class="empty">ما في تقييمات لسه</div>`}`);
     bind(c, {
       done: (el) => {
         const m = modal({ title: '✅ إنجاز التكليف', body: html`<div class="field"><label>شنو عملت؟ (اختياري)</label><textarea class="input" id="dn" rows="3"></textarea></div>`, foot: html`<button class="btn btn-primary" id="ok">تم</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
@@ -251,5 +255,94 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
     });
   }
 
-  return { list, office, staff, rank, myWork };
+  // ---------------- «الرواتب» ----------------
+  const DAY_AR = { present: ['حاضر', 'green'], absent: ['غايب — بيتخصم', 'red'], leave: ['إجازة', 'blue'], sick: ['مرضي بشهادة', 'blue'], excused: ['غياب بعذر — ما بيتخصم', ''], off: ['عطلة', ''], holiday: ['عطلة رسمية', ''], future: ['لسه', ''], pending: ['اليوم', ''], before: ['قبل التعيين', ''] };
+  const MARKS = [['', 'تلقائي (من الحضور)'], ['present', '✅ حاضر (كان شغّال برّه اللوحة)'], ['excused', '🟨 غياب بعذر — ما بيتخصم'], ['sick', '🩺 مرضي بشهادة طبية'], ['leave', '🌴 إجازة (من الرصيد)'], ['absent', '❌ غياب بدون إذن'], ['late_ok', '⏰ إذن تأخير']];
+  const shiftMonth = (m, n) => { const [y, mm] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mm - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+  async function payroll({ query }) {
+    const c = shell('offices-payroll', '🧾 الرواتب');
+    if (!isBoss()) return denied(c);
+    const d = await api.get(`/api/offices/payroll${query.month ? `?month=${query.month}` : ''}`);
+    const cfg = d.config;
+    const canApprove = isGM() && !d.approved && !d.open;
+    const sum = (k) => d.rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+    mount(c, html`<div class="row between wrap" style="gap:.5rem;margin-bottom:.8rem">
+        <div class="row" style="gap:.4rem"><a class="btn btn-sm btn-outline" href="#/offices-payroll?month=${shiftMonth(d.month, -1)}">→ الشهر السابق</a><b class="num" style="font-size:1.1rem">${d.month}</b>${d.month < d.today.slice(0, 7) ? html`<a class="btn btn-sm btn-outline" href="#/offices-payroll?month=${shiftMonth(d.month, 1)}">الشهر الجاي ←</a>` : ''}
+          ${d.approved ? html`<span class="badge green">✅ معتمد — ${d.approvedBy || ''} ${fmtDateTime(d.approvedAt)}</span>` : d.open ? html`<span class="badge orange">الشهر شغّال — الأرقام لحد اليوم</span>` : html`<span class="badge">منتظر الاعتماد</span>`}</div>
+        <div class="row" style="gap:.4rem">${isGM() ? html`<button class="btn btn-sm btn-outline" data-act="cfg">⚙️ قواعد الرواتب</button>` : ''}${canApprove ? html`<button class="btn btn-sm btn-primary" data-act="approve">✅ اعتماد رواتب ${d.month}</button>` : ''}</div></div>
+      <div class="alert info" style="margin-bottom:1rem">📐 الراتب الأساسي ${moneyText(cfg.baseSalary)} ÷ ${cfg.divisor} يوم = <b>${moneyText(Math.round(cfg.baseSalary / cfg.divisor * 100) / 100)}</b> لليوم (الجمعة عطلة).
+        <b>الراتب = الأساسي − (أيام الغياب بدون إذن × أجر اليوم)</b> — الشهر الكامل بيدفع الأساسي كامل مهما كانت أيامه 24 أو 26 أو 27. الموظف الجديد بياخد أيام شغله × أجر اليوم.
+        التأخير ما بيتخصم: سماح ${cfg.graceMin} دقيقة، التأخير التالت تنبيه، الخامس والتامن إنذار مكتوب، وفوق ${Math.round(cfg.unreasonableMin / 60)} ساعة بدون إذن إنذار مكتوب فوري، و3 إنذارات في 90 يوم إنذار نهائي. الإجازة المدفوعة ${cfg.leavePerMonth} يوم في الشهر، والمرضي بشهادة ما بيتخصم.</div>
+      <div class="kpi-grid">${kpi('👥', 'الموظفين', d.rows.length)}${kpi('💵', d.approved ? 'إجمالي الرواتب المعتمدة' : 'إجمالي الرواتب لحد هسة', money(d.total), '', 'accent')}${kpi('❌', 'أيام الغياب بدون إذن', sum('absent'), sum('deduction') ? `خصم ${moneyText(sum('deduction'))}` : '', sum('absent') ? 'alert' : '')}${kpi('⏰', 'مرات التأخير', sum('late'), `غير منطقي ${sum('unreasonable')} · إنذارات ${sum('warnings')}`, sum('unreasonable') ? 'alert' : '')}</div>
+      <div class="table-wrap" style="margin-top:1rem"><table class="table"><thead><tr><th>الموظف</th><th class="n">الأساسي</th><th class="n">أيام الشغل</th><th class="n">حضر</th><th class="n">غاب بدون إذن</th><th class="n">إجازة (مدفوعة/مخصومة)</th><th class="n">مرضي / بعذر</th><th class="n">تأخير</th><th class="n">إنذارات</th><th class="n">الخصم</th><th class="n">الصافي</th></tr></thead><tbody>
+      ${d.rows.length ? d.rows.map((r) => html`<tr class="clickable" data-act="detail" data-id="${r.userId}"><td><b>${r.name}</b><div class="tiny muted">${r.office || 'بدون مكتب'}${r.partial ? ' · بدأ هذا الشهر' : ''}</div></td>
+        <td class="n">${moneyText(r.base)}</td><td class="n num">${r.workDays}${r.pending ? html`<span class="tiny muted"> (${r.pending} لسه)</span>` : ''}</td><td class="n num">${r.present}</td>
+        <td class="n num">${r.absent ? html`<span class="red bold">${r.absent}</span>` : 0}</td><td class="n num">${r.leaveDays ? `${r.paidLeave} / ${r.unpaidLeave}` : '—'}</td><td class="n num">${r.sick || r.excused ? `${r.sick} / ${r.excused}` : '—'}</td>
+        <td class="n num">${r.late}${r.unreasonable ? html` <span class="badge red tiny">${r.unreasonable} فوق ساعتين</span>` : ''}</td><td class="n num">${r.warnings ? html`<span class="red bold">${r.warnings}</span>` : 0}</td>
+        <td class="n">${r.deduction ? html`<span class="red">${moneyText(r.deduction)}</span>` : '—'}</td><td class="n"><b>${moneyText(r.net)}</b></td></tr>`) : html`<tr><td colspan="11"><div class="empty">ما في موظفين في الشهر ده</div></td></tr>`}
+      </tbody>${d.rows.length ? html`<tfoot><tr><td><b>المجموع</b></td><td class="n">${moneyText(sum('base'))}</td><td></td><td></td><td class="n num">${sum('absent')}</td><td></td><td></td><td class="n num">${sum('late')}</td><td class="n num">${sum('warnings')}</td><td class="n">${moneyText(sum('deduction'))}</td><td class="n"><b>${moneyText(d.total)}</b></td></tr></tfoot>` : ''}</table></div>
+      <p class="tiny muted">اضغط على أي موظف عشان تشوف أيامه يوم بيوم وتصلّح أي يوم قبل الاعتماد (مثلاً «كان شغّال برّه اللوحة»، أو «مرضي بشهادة»).</p>`);
+    bind(c, {
+      detail: (el) => payDetail(Number(el.dataset.id), d),
+      cfg: () => payConfig(cfg),
+      approve: async (el) => {
+        const ok = await confirmDialog({ title: `اعتماد رواتب ${d.month}`, message: `إجمالي ${moneyText(d.total)} لـ ${d.rows.length} موظف. بعد الاعتماد الأرقام بتتقفل، وكل موظف بيوصله كشف راتبه. متأكد؟`, confirmText: 'اعتماد' });
+        if (ok) busy(el, async () => { await api.post('/api/offices/payroll/approve', { month: d.month }); toast('اتعتمدت الرواتب ووصلت الكشوف للموظفين', 'success'); router.run(); });
+      },
+    });
+  }
+  async function payDetail(uid, d) {
+    let x;
+    try { x = await api.get(`/api/offices/payroll/staff/${uid}?month=${d.month}`); } catch (e) { errorToast(e); return; }
+    const s = x.salary;
+    const self = !isGM() && uid === st.me.id;
+    const editable = !x.approved && !self;
+    const m = modal({ title: `🧾 ${s.name} — ${d.month}`, wide: true, body: html`
+      <div class="kpi-grid">${kpi('💵', 'الصافي', money(s.net), s.deduction ? `خصم ${moneyText(s.deduction)}` : 'ما في خصم', 'accent')}${kpi('📅', 'أجر اليوم', money(s.rate), `الأساسي ${moneyText(s.base)}`)}${kpi('❌', 'غياب بدون إذن', s.absent, '', s.absent ? 'alert' : '')}${kpi('🌴', 'رصيد الإجازة المتاح', s.leaveAvail, `استخدم ${s.leaveDays} الشهر ده`)}</div>
+      ${isGM() && !x.approved ? html`<div class="row" style="gap:.4rem;margin:.8rem 0"><label class="small">راتب أساسي خاص للموظف ده:</label><input class="input" id="bs" type="number" min="0" style="width:160px" placeholder="${d.config.baseSalary}" value="${s.base !== d.config.baseSalary ? s.base : ''}"><button class="btn btn-sm btn-outline" id="bsok">حفظ</button><span class="tiny muted">فاضي = الراتب العام</span></div>` : ''}
+      <div class="table-wrap" style="margin-top:.6rem"><table class="table"><thead><tr><th>اليوم</th><th>الحالة</th><th>أول دخول</th><th>التأخير</th><th>مدة الشغل</th>${editable ? html`<th>تصليح</th>` : ''}</tr></thead><tbody>
+      ${x.days.filter((dd) => dd.status !== 'before').map((dd) => html`<tr><td class="num small">${dd.day} <span class="tiny muted">${DAYS_AR[new Date(`${dd.day}T12:00:00Z`).getUTCDay()]}</span></td>
+        <td><span class="badge ${DAY_AR[dd.status]?.[1] || ''}">${DAY_AR[dd.status]?.[0] || dd.status}</span>${dd.mark ? html` <span class="tiny muted">✍️ ${dd.mark.kind === 'late_ok' ? 'إذن تأخير' : 'معدّل يدوياً'}${dd.mark.note ? ` — ${dd.mark.note}` : ''}</span>` : ''}</td>
+        <td class="small">${localTime(dd.firstAt)}</td><td class="small">${dd.lateMin ? html`<span class="${dd.lateMin > d.config.unreasonableMin ? 'red bold' : 'orange'}">${dd.lateMin} د</span>` : '—'}</td><td class="small">${dd.activeMin ? hrs(dd.activeMin) : '—'}</td>
+        ${editable ? html`<td>${['off', 'holiday', 'before'].includes(dd.status) ? '' : html`<select class="input" style="min-height:34px;font-size:.8rem" data-day="${dd.day}">${MARKS.map(([k, l]) => html`<option value="${k}" ${(dd.mark?.kind || '') === k ? 'selected' : ''}>${l}</option>`)}</select>`}</td>` : ''}</tr>`)}</tbody></table></div>`,
+    foot: html`<button class="btn btn-ghost" data-close>إغلاق</button>` });
+    m.el.querySelectorAll('select[data-day]').forEach((sel) => { sel.dataset.prev = sel.value; }, null);
+    m.el.querySelectorAll('select[data-day]').forEach((sel) => sel.addEventListener('change', async () => {
+      let note = '';
+      if (sel.value) {
+        note = await askNote(sel.value === 'sick' ? 'بيانات الشهادة الطبية (الجهة والتاريخ)' : 'ملاحظة (اختياري)', sel.value === 'sick');
+        if (note === null) { sel.value = sel.dataset.prev || ''; return; }
+      }
+      try { await api.put(`/api/offices/payroll/mark/${uid}`, { day: sel.dataset.day, kind: sel.value, note }); toast('اتصلّح اليوم', 'success'); m.close(); payDetail(uid, d); router.run(); } catch (e) { errorToast(e); }
+    }));
+    m.el.querySelector('#bsok')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const v = Number(m.el.querySelector('#bs').value) || undefined;
+      await api.put(`/api/offices/payroll/salary/${uid}`, { baseSalary: v }); toast('اتحفظ الراتب', 'success'); m.close(); router.run();
+    }));
+  }
+  const askNote = (label, required) => new Promise((resolve) => {
+    let done = false;
+    const m = modal({ title: label, body: html`<input class="input" id="nt" maxlength="200" ${required ? 'required' : ''}>`, foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>`, onClose: () => { if (!done) resolve(null); } });
+    m.el.querySelector('#ok').addEventListener('click', () => { const v = m.el.querySelector('#nt').value.trim(); if (required && !v) { m.el.querySelector('#nt').reportValidity(); return; } done = true; m.close(); resolve(v); });
+  });
+  function payConfig(cfg) {
+    const m = modal({ title: '⚙️ قواعد الرواتب', body: html`<form id="pc"><div class="grid grid-2">
+      <div class="field"><label>الراتب الأساسي العام (ج.س)</label><input class="input" name="baseSalary" type="number" min="1000" data-type="number" value="${cfg.baseSalary}" required></div>
+      <div class="field"><label>الراتب بيتقسم على (يوم)</label><input class="input" name="divisor" type="number" min="20" max="31" data-type="number" value="${cfg.divisor}" required></div>
+      <div class="field"><label>سماح التأخير (دقيقة)</label><input class="input" name="graceMin" type="number" min="0" max="60" data-type="number" value="${cfg.graceMin}" required></div>
+      <div class="field"><label>التأخير الغير منطقي بعد (دقيقة)</label><input class="input" name="unreasonableMin" type="number" min="30" max="480" data-type="number" value="${cfg.unreasonableMin}" required></div>
+      <div class="field"><label>الإجازة المدفوعة في الشهر (يوم)</label><input class="input" name="leavePerMonth" type="number" min="0" max="5" step="0.5" data-type="number" value="${cfg.leavePerMonth}" required></div></div>
+      <div class="field"><label>العطلات الرسمية (تاريخ في كل سطر، مثلاً 2027-01-01)</label><textarea class="input" name="holidays" rows="4" dir="ltr">${(cfg.holidays || []).join('\n')}</textarea></div></form>`,
+    foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
+    m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const f = m.el.querySelector('#pc'); if (!f.reportValidity()) return;
+      const b = formData(f);
+      const holidays = String(b.holidays || '').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+      if (holidays.some((h) => !/^\d{4}-\d{2}-\d{2}$/.test(h))) throw new Error('اكتب العطلات بالشكل 2027-01-01');
+      await api.put('/api/offices/payroll/config', { baseSalary: b.baseSalary, divisor: b.divisor, graceMin: b.graceMin, unreasonableMin: b.unreasonableMin, leavePerMonth: b.leavePerMonth, holidays });
+      m.close(); toast('اتحفظت القواعد', 'success'); router.run();
+    }));
+  }
+
+  return { list, office, staff, rank, myWork, payroll };
 }

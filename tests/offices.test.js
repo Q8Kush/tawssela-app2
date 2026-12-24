@@ -94,8 +94,9 @@ test('assignments and reviews; private notes never reach the employee', async ()
   await ok(api('POST', `/api/offices/staff/${finId}/reviews`, { token: owner, body: { kind: 'note', note: 'ملاحظة للإدارة بس' } }));
   w = await ok(api('GET', '/api/me/work', { token: fin }));
   assert.equal(w.tasks.find((t) => t.id === id).status, 'done');
-  assert.equal(w.reviews.length, 1);
-  assert.equal(w.reviews[0].kind, 'review');
+  assert.equal(w.reviews.filter((r) => !r.auto_key).length, 1); // automatic lateness warnings may also be there
+  assert.ok(w.reviews.some((r) => r.kind === 'review'));
+  assert.ok(!w.reviews.some((r) => r.kind === 'note'), 'private notes stay with the management');
   // the executive director does not grade himself
   assert.equal((await api('POST', `/api/offices/staff/${supId}/reviews`, { token: sup, body: { kind: 'review', score: 5 } })).status, 403);
 });

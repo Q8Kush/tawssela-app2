@@ -1161,7 +1161,8 @@ const MIGRATIONS = [
   ['users', 'chat_desks', "TEXT NOT NULL DEFAULT '[]'"],
   ['users', 'admin_section', 'TEXT'],
   ['users', 'office_id', 'INTEGER'], // «مكاتبنا»: the office (HQ or a city) a staff member works in; their department is admin_section
-  ['users', 'exec_director', 'INTEGER NOT NULL DEFAULT 0'], // the executive director: sees «مكاتبنا» with the owner
+  ['users', 'exec_director', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'base_salary', 'INTEGER'], // «الرواتب»: monthly base salary of a staff member (NULL: the default in payroll settings) // the executive director: sees «مكاتبنا» with the owner
   ['sessions', 'viewer_id', 'INTEGER'], // a read-only «شوف بعينه» session: the owner/executive watching this staff member's screen // the one admin section a staff member works in (ops, partners, money, support, content) // which AI employees' conversations this human staff member takes over (e.g. ["sarah","omar"])
   ['chat_threads', 'desk_staff_id', 'INTEGER'], // the human desk employee the conversation was handed to
   ['chat_threads', 'human_level', 'TEXT'], // 'desk' (specialist human) | 'management' (the general manager)
@@ -1306,13 +1307,20 @@ export function openDb(file = config.dbFile) {
     CREATE INDEX IF NOT EXISTS idx_staff_tasks_user ON staff_tasks(user_id, status);
     CREATE TABLE IF NOT EXISTS staff_reviews (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       kind TEXT NOT NULL CHECK (kind IN ('review','warning','bonus','note')), period TEXT, score INTEGER CHECK (score IS NULL OR score BETWEEN 1 AND 5), amount INTEGER,
-      note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), auto_key TEXT);
     CREATE INDEX IF NOT EXISTS idx_staff_reviews_user ON staff_reviews(user_id, id);
     CREATE TABLE IF NOT EXISTS staff_covers (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, cover_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       from_day TEXT NOT NULL, to_day TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', cancelled_at TEXT, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS office_reports (id INTEGER PRIMARY KEY, office_id INTEGER NOT NULL REFERENCES offices(id) ON DELETE CASCADE, day TEXT NOT NULL, body TEXT NOT NULL,
       data TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (office_id, day));
+    CREATE TABLE IF NOT EXISTS staff_day_marks (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('present','excused','sick','leave','absent','late_ok')), note TEXT NOT NULL DEFAULT '', by_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, day));
+    CREATE TABLE IF NOT EXISTS payroll_runs (month TEXT PRIMARY KEY, data TEXT NOT NULL, total INTEGER NOT NULL, approved_by INTEGER NOT NULL, approved_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
+  // automatic warnings (lateness) are written once per key — the column came after the table (Dec 2026)
+  if (!db.prepare('PRAGMA table_info(staff_reviews)').all().some((c) => c.name === 'auto_key')) db.exec('ALTER TABLE staff_reviews ADD COLUMN auto_key TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_reviews_auto ON staff_reviews(auto_key) WHERE auto_key IS NOT NULL');
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));
   db.function('ref_norm', { deterministic: true }, (v) => normRef(v));

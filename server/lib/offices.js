@@ -9,6 +9,7 @@
 import { q, tx } from '../db.js';
 import { config } from '../config.js';
 import { SECTIONS } from './sections.js';
+import { lateCheck } from './payroll.js';
 
 export const DEPTS = {
   ops: { ...SECTIONS.ops, icon: '🧾' },
@@ -56,7 +57,11 @@ export function notePresence(u) {
   const day = sdDay(now);
   const t = new Date(now).toISOString().replace('T', ' ').slice(0, 19);
   const row = q.get('SELECT last_at FROM staff_presence WHERE user_id = ? AND day = ?', u.id, day);
-  if (!row) { q.run('INSERT INTO staff_presence(user_id, day, first_at, last_at, active_min) VALUES (?,?,?,?,1)', u.id, day, t, t); return; }
+  if (!row) {
+    q.run('INSERT INTO staff_presence(user_id, day, first_at, last_at, active_min) VALUES (?,?,?,?,1)', u.id, day, t, t);
+    lateCheck(u, t).catch((e) => console.error('[late]', e.message)); // lateness: recorded and warned, never deducted
+    return;
+  }
   const gap = (now - Date.parse(`${row.last_at.replace(' ', 'T')}Z`)) / 60e3;
   // a gap of up to 10 minutes counts as working time (reading a page); longer means away
   q.run('UPDATE staff_presence SET last_at = ?, active_min = active_min + ? WHERE user_id = ? AND day = ?', t, gap <= 10 ? Math.max(1, Math.round(gap)) : 1, u.id, day);

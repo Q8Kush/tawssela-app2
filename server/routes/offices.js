@@ -4,6 +4,7 @@ import { v, parse } from '../lib/validate.js';
 import { requireAuth, requireRole, requireFreshAuth, audit, createViewSession } from '../lib/auth.js';
 import { forbidden, notFound, bad } from '../lib/http.js';
 import { notify } from '../lib/events.js';
+import { payrollConfig, setPayrollConfig, payrollMonth, approveMonth, staffDetail, isMonthApproved, salaryFor } from '../lib/payroll.js';
 import { DEPTS, DEPT_KEYS, isOfficeBoss, officeCard, officeDetail, staffFile, activity, ranking, officeReport, sdDay, attendance } from '../lib/offices.js';
 
 const boss = (ctx) => { requireAuth(ctx); if (!isOfficeBoss(ctx.user)) throw forbidden('قسم «مكاتبنا» للمدير العام والمدير التنفيذي فقط'); };
@@ -32,7 +33,6 @@ export function registerOffices(r) {
     isOwner: user.role === 'super_admin', today: sdDay(),
   }));
   r.get('/api/offices/rank', boss, ({ query }) => ({ days: Number(query.days) || 30, rows: ranking(Math.min(90, Math.max(7, Number(query.days) || 30))) }));
-  r.get('/api/offices/:id', boss, ({ params }) => ({ office: officeDetail(getOffice(params.id)) }));
 
   r.post('/api/offices', ownerOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse(officeShape, body);
@@ -137,12 +137,62 @@ export function registerOffices(r) {
     return { token, name: u.name, minutes: 30 };
   });
 
+  // ---------- «الرواتب»: base ÷ 26 a day, absences deducted, lateness warned (never deducted) ----------
+  const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+  const monthOf = (m) => (MONTH.test(m || '') ? m : sdDay().slice(0, 7));
+  r.get('/api/offices/payroll', boss, ({ query }) => ({ ...payrollMonth(monthOf(query.month)), today: sdDay() }));
+  r.get('/api/offices/payroll/staff/:uid', boss, ({ params, query }) => {
+    const d = staffDetail(params.uid, monthOf(query.month));
+    if (!d) throw notFound('الموظف غير موجود');
+    return d;
+  });
+  r.put('/api/offices/payroll/config', ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse({ baseSalary: v.int({ min: 1000, max: 1e9 }), divisor: v.int({ min: 20, max: 31 }), graceMin: v.int({ min: 0, max: 60 }), unreasonableMin: v.int({ min: 30, max: 480 }),
+      leavePerMonth: v.num({ min: 0, max: 5 }), holidays: v.arr(v.str({ pattern: DAY }), { max: 60 }) }, body);
+    const c = setPayrollConfig(b);
+    audit(user, 'payroll.config', 'settings', null, b);
+    return { config: c };
+  });
+  r.put('/api/offices/payroll/salary/:uid', ownerOnly, requireFreshAuth, ({ user, params, body }) => {
+    const u = getStaff(params.uid);
+    const b = parse({ baseSalary: v.int({ min: 0, max: 1e9, optional: true }) }, body);
+    q.run('UPDATE users SET base_salary = ? WHERE id = ?', b.baseSalary || null, u.id);
+    audit(user, 'payroll.salary', 'user', u.id, { name: u.name, baseSalary: b.baseSalary || null });
+    return { ok: true };
+  });
+  r.put('/api/offices/payroll/mark/:uid', boss, (ctx) => {
+    const u = getStaff(ctx.params.uid); notSelf(ctx, u);
+    const b = parse({ day: v.str({ pattern: DAY }), kind: v.oneOf(['', 'present', 'excused', 'sick', 'leave', 'absent', 'late_ok']), note: v.str({ max: 200, optional: true }) }, ctx.body);
+    if (isMonthApproved(b.day.slice(0, 7))) throw bad('رواتب الشهر ده اتعتمدت — ما بتقدر تغيّر أيامه');
+    if (b.kind === 'sick' && !b.note) throw bad('اكتب بيانات الشهادة الطبية');
+    if (b.kind) q.run('INSERT INTO staff_day_marks(user_id, day, kind, note, by_id) VALUES (?,?,?,?,?) ON CONFLICT(user_id, day) DO UPDATE SET kind = excluded.kind, note = excluded.note, by_id = excluded.by_id, created_at = datetime(\'now\')', u.id, b.day, b.kind, b.note || '', ctx.user.id);
+    else q.run('DELETE FROM staff_day_marks WHERE user_id = ? AND day = ?', u.id, b.day);
+    audit(ctx.user, 'payroll.day_mark', 'user', u.id, { name: u.name, day: b.day, kind: b.kind || 'auto', note: b.note || '' });
+    return { ok: true };
+  });
+  r.post('/api/offices/payroll/approve', ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse({ month: v.str({ pattern: MONTH }) }, body);
+    let p;
+    try { p = approveMonth(b.month, user); } catch (e) { throw bad(e.message); }
+    audit(user, 'payroll.approved', 'payroll', null, { month: b.month, total: p.total, staff: p.rows.length });
+    for (const row of p.rows) notify(row.userId, `🧾 كشف راتب ${b.month} جاهز`, `صافي الراتب ${row.net.toLocaleString('en-US')} ج.س`, '#/my-work');
+    return { ok: true, total: p.total };
+  });
+  r.get('/api/me/payslips', requireAuth, ({ user }) => {
+    if (user.role !== 'staff') throw forbidden();
+    const slips = q.all('SELECT month, data, approved_at FROM payroll_runs ORDER BY month DESC LIMIT 24').map((r) => ({ ...JSON.parse(r.data).find((x) => x.userId === user.id), month: r.month, approvedAt: r.approved_at })).filter((x) => x.userId);
+    const u = q.get('SELECT id, name, office_id, admin_section, created_at, base_salary FROM users WHERE id = ?', user.id);
+    const month = sdDay().slice(0, 7);
+    const cur = salaryFor(u, month);
+    return { slips, current: { month, absent: cur.absent, late: cur.late, unreasonable: cur.unreasonable, leaveDays: cur.leaveDays, leaveAvail: cur.leaveAvail, sick: cur.sick, warnings: cur.warnings, base: cur.base, rate: cur.rate, netSoFar: cur.net }, config: { divisor: payrollConfig().divisor, graceMin: payrollConfig().graceMin, unreasonableMin: payrollConfig().unreasonableMin, leavePerMonth: payrollConfig().leavePerMonth } };
+  });
+
   // ---------- the employee's own side: assignments, reviews, leave ----------
   r.get('/api/me/work', requireAuth, ({ user }) => {
     if (user.role !== 'staff') throw forbidden();
     return {
       tasks: q.all("SELECT t.id, t.title, t.details, t.priority, t.due_at, t.status, t.done_note, t.done_at, t.created_at, x.name AS by_name FROM staff_tasks t LEFT JOIN users x ON x.id = t.created_by WHERE t.user_id = ? AND t.status != 'cancelled' ORDER BY (t.status = 'open') DESC, t.id DESC LIMIT 40", user.id),
-      reviews: q.all("SELECT r.id, r.kind, r.period, r.score, r.amount, r.note, r.created_at, x.name AS by_name FROM staff_reviews r LEFT JOIN users x ON x.id = r.created_by WHERE r.user_id = ? AND r.kind != 'note' ORDER BY r.id DESC LIMIT 30", user.id),
+      reviews: q.all("SELECT r.id, r.kind, r.period, r.score, r.amount, r.note, r.created_at, r.auto_key, x.name AS by_name FROM staff_reviews r LEFT JOIN users x ON x.id = r.created_by WHERE r.user_id = ? AND r.kind != 'note' ORDER BY r.id DESC LIMIT 30", user.id),
       leave: q.all('SELECT c.from_day, c.to_day, x.name AS cover FROM staff_covers c JOIN users x ON x.id = c.cover_id WHERE c.user_id = ? AND c.cancelled_at IS NULL AND c.to_day >= ? ORDER BY c.from_day', user.id, sdDay()),
       covering: q.all('SELECT c.from_day, c.to_day, x.name AS for_name FROM staff_covers c JOIN users x ON x.id = c.user_id WHERE c.cover_id = ? AND c.cancelled_at IS NULL AND c.to_day >= ? ORDER BY c.from_day', user.id, sdDay()),
       today: attendance(user.id, 1).days[0],
@@ -157,4 +207,6 @@ export function registerOffices(r) {
     notify(t.created_by, `✅ ${user.name} أنجز التكليف: ${t.title}`, b.note || '', `#/offices/staff/${user.id}`);
     return { ok: true };
   });
+  // last: «/api/offices/rank» and «/api/offices/payroll» must be matched before this one
+  r.get('/api/offices/:id', boss, ({ params }) => ({ office: officeDetail(getOffice(params.id)) }));
 }
