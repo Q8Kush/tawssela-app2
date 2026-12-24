@@ -14,10 +14,12 @@ function blockedBanner(portal, msg) {
   document.body.append(d);
 }
 
-export function createApi(portal) {
+export function createApi(portal, { temp = null } = {}) {
   const KEY = `tw_${portal}_session`;
   let session = null;
-  try { session = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { session = null; }
+  // A temporary session (the owner's read-only «شوف بعينه» tab) lives only in this tab and never replaces the saved sign-in.
+  if (temp) session = temp;
+  else try { session = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { session = null; }
   const listeners = new Set();
   let es = null;
   // Same GET already on its way → share it; recently fetched catalogue data → answer instantly (api.cached).
@@ -36,7 +38,8 @@ export function createApi(portal) {
     setSession(s) {
       if ((s?.token || null) !== (session?.token || null)) memo.clear(); // a different person: forget their data
       session = s;
-      try { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); } catch { /* storage blocked */ }
+      if (temp) { if (!s) try { sessionStorage.removeItem(`tw_${portal}_viewas`); } catch { /* storage off */ } }
+      else try { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); } catch { /* storage blocked */ }
       api.reconnect();
     },
     logout() { api.setSession(null); location.hash = '#/login'; },

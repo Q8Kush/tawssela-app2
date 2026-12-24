@@ -1159,7 +1159,10 @@ const MIGRATIONS = [
   ['dispute_cases', 'kind', "TEXT NOT NULL DEFAULT 'customer_store'"],
   ['users', 'deleted_at', 'TEXT'],
   ['users', 'chat_desks', "TEXT NOT NULL DEFAULT '[]'"],
-  ['users', 'admin_section', 'TEXT'], // the one admin section a staff member works in (ops, partners, money, support, content) // which AI employees' conversations this human staff member takes over (e.g. ["sarah","omar"])
+  ['users', 'admin_section', 'TEXT'],
+  ['users', 'office_id', 'INTEGER'], // «مكاتبنا»: the office (HQ or a city) a staff member works in; their department is admin_section
+  ['users', 'exec_director', 'INTEGER NOT NULL DEFAULT 0'], // the executive director: sees «مكاتبنا» with the owner
+  ['sessions', 'viewer_id', 'INTEGER'], // a read-only «شوف بعينه» session: the owner/executive watching this staff member's screen // the one admin section a staff member works in (ops, partners, money, support, content) // which AI employees' conversations this human staff member takes over (e.g. ["sarah","omar"])
   ['chat_threads', 'desk_staff_id', 'INTEGER'], // the human desk employee the conversation was handed to
   ['chat_threads', 'human_level', 'TEXT'], // 'desk' (specialist human) | 'management' (the general manager)
   ['support_tickets', 'desk_staff_id', 'INTEGER'], // WhatsApp cases handed to a human desk employee (see lib/desks.js)
@@ -1290,6 +1293,25 @@ export function openDb(file = config.dbFile) {
       decided_by INTEGER, decided_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE INDEX IF NOT EXISTS idx_wallet_topups_user ON wallet_topups(user_id, id);
     CREATE INDEX IF NOT EXISTS idx_wallet_topups_status ON wallet_topups(status);
+    CREATE TABLE IF NOT EXISTS offices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'city' CHECK (kind IN ('hq','city')),
+      city_id INTEGER REFERENCES cities(id), manager_id INTEGER REFERENCES users(id), depts TEXT NOT NULL DEFAULT '[]', address TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+      work_start TEXT NOT NULL DEFAULT '08:00', work_end TEXT NOT NULL DEFAULT '16:00', work_days TEXT NOT NULL DEFAULT '6,0,1,2,3,4',
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','planned','closed')), sort INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_offices_city ON offices(city_id) WHERE city_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS staff_presence (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+      active_min INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day));
+    CREATE TABLE IF NOT EXISTS staff_tasks (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, office_id INTEGER REFERENCES offices(id),
+      title TEXT NOT NULL, details TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high')), due_at TEXT,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')), done_note TEXT, done_at TEXT, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_staff_tasks_user ON staff_tasks(user_id, status);
+    CREATE TABLE IF NOT EXISTS staff_reviews (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('review','warning','bonus','note')), period TEXT, score INTEGER CHECK (score IS NULL OR score BETWEEN 1 AND 5), amount INTEGER,
+      note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_staff_reviews_user ON staff_reviews(user_id, id);
+    CREATE TABLE IF NOT EXISTS staff_covers (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, cover_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      from_day TEXT NOT NULL, to_day TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', cancelled_at TEXT, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE IF NOT EXISTS office_reports (id INTEGER PRIMARY KEY, office_id INTEGER NOT NULL REFERENCES offices(id) ON DELETE CASCADE, day TEXT NOT NULL, body TEXT NOT NULL,
+      data TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (office_id, day));
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));

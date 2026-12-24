@@ -212,6 +212,7 @@ export function registerAdmin(r) {
       support: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'").n : q.get("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open' AND desk_staff_id = ?", user.id).n,
       chats: managerWaiting(user),
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
+      myTasks: user.role === 'staff' ? q.get("SELECT COUNT(*) AS n FROM staff_tasks WHERE user_id = ? AND status = 'open'", user.id).n : 0,
     };
   });
 
@@ -1044,13 +1045,14 @@ export function registerAdmin(r) {
 
   // ---------- Staff & RBAC (General Manager only) ----------
   r.get('/api/admin/staff', superOnly, () => ({
-    staff: q.all("SELECT id, name, phone, email, status, role, created_at, owner_approved_at, chat_desks, admin_section FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
+    staff: q.all("SELECT id, name, phone, email, status, role, created_at, owner_approved_at, chat_desks, admin_section, office_id, exec_director FROM users WHERE role IN ('staff','super_admin') AND (role = 'staff' OR id IN (SELECT user_id FROM owner_auth)) ORDER BY role DESC, id").map((u) => ({
       ...u, phone: u.role === 'super_admin' ? '' : u.phone,
       permissions: u.role === 'super_admin' ? ['*'] : q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((x) => x.permission),
       cityIds: q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((x) => x.city_id),
       chatDesks: (() => { try { return JSON.parse(u.chat_desks || '[]'); } catch { return []; } })(),
-      section: u.admin_section || '',
+      section: u.admin_section || '', officeId: u.office_id || null, execDirector: !!u.exec_director,
     })),
+    offices: q.all("SELECT id, name, kind, status, city_id FROM offices WHERE status != 'closed' ORDER BY sort, id"),
     sections: Object.fromEntries(Object.entries(SECTIONS).map(([k, x]) => [k, { title: x.title, perms: x.perms, desks: x.desks || [], ai: x.ai.map((e) => ({ key: e, name: EMP[e].name, title: EMP[e].title, avatar: EMP[e].avatar })) }])),
     desks: Object.entries(EMP).map(([key, e]) => ({ key, name: e.name, title: e.title, avatar: e.avatar })),
     permissions: ASSIGNABLE_PERMISSIONS,
@@ -1066,6 +1068,7 @@ export function registerAdmin(r) {
     name: v.str({ min: 2, max: 80 }), phone, email: v.str({ max: 120, optional: true, pattern: /^[^@\s]+@[^@\s]+\.[^@\s]+$/ }),
     password: creating ? password : v.str({ min: 8, max: 72, optional: true, trim: false }),
     permissions: v.arr(v.oneOf(ASSIGNABLE_PERMISSIONS), { max: 30 }), cityIds: v.arr(v.int({ min: 1 }), { max: 29 }), chatDesks: v.arr(v.oneOf(Object.keys(EMP)), { max: 10, optional: true }), section: v.oneOf(['', ...SECTION_KEYS], { optional: true }), status: v.oneOf(['active', 'suspended'], { optional: true }),
+    officeId: v.int({ min: 1, optional: true }), execDirector: v.bool({ optional: true }),
   });
   const writeStaffAccess = (id, b) => {
     q.run('DELETE FROM staff_permissions WHERE user_id = ?', id);
@@ -1073,6 +1076,13 @@ export function registerAdmin(r) {
     for (const p of new Set(b.permissions)) q.run('INSERT INTO staff_permissions(user_id, permission) VALUES (?,?)', id, p);
     q.run('UPDATE users SET chat_desks = ? WHERE id = ?', JSON.stringify([...new Set(b.chatDesks || [])]), id);
     q.run('UPDATE users SET admin_section = ? WHERE id = ?', b.section || null, id);
+    if (b.officeId && !q.get('SELECT 1 FROM offices WHERE id = ?', b.officeId)) throw bad('مكتب غير صالح');
+    q.run('UPDATE users SET office_id = ? WHERE id = ?', b.officeId || null, id);
+    if (b.execDirector !== undefined) {
+      // one executive director at a time: giving it to someone takes it from the previous one
+      if (b.execDirector) q.run("UPDATE users SET exec_director = 0 WHERE role = 'staff' AND id != ?", id);
+      q.run('UPDATE users SET exec_director = ? WHERE id = ?', b.execDirector ? 1 : 0, id);
+    }
     for (const c of new Set(b.cityIds)) {
       if (!q.get('SELECT 1 FROM cities WHERE id = ?', c)) throw bad('مدينة غير صالحة');
       q.run('INSERT INTO staff_cities(user_id, city_id) VALUES (?,?)', id, c);

@@ -25,7 +25,7 @@ import { REQUIRED_DOCS, VERTICAL_KEYS, AUDIENCE_KEYS, LOGO, templateCategories }
 export { REQUIRED_DOCS };
 export const DOC_TYPES = ['commercial_registration', 'health_license', 'pharmacy_permit', 'tax_id'];
 
-const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at, section: u.section || null, avatar: u.avatar || null });
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, phone: u.role === 'super_admin' ? '' : u.phone, isOwner: u.role === 'super_admin', email: u.email, cityId: u.city_id, permissions: u.permissions || [], cityIds: u.cityIds || [], mustChangePassword: !!u.must_change_password, fraudBlocked: !!u.fraud_blocked_at, section: u.section || null, avatar: u.avatar || null, execDirector: !!u.execDirector, readOnly: !!u.readOnly, viewer: u.viewer || null, coveringFor: u.coveringFor || [], extraSections: u.extraSections || [] });
 function requireTerms(body) {
   if (body?.acceptTerms !== true) throw bad('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
 }

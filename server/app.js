@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ROOT, config } from './config.js';
 import { Router, HttpError, readJson, sendJson, serveStatic } from './lib/http.js';
 import { loadUser } from './lib/auth.js';
+import { notePresence } from './lib/offices.js';
 import { gate as fraudGate, strike, noteRefusal } from './lib/fraud.js';
 import { clientIp, userAgent, hit } from './lib/security.js';
 import { registerOwner } from './routes/owner.js';
@@ -19,6 +20,7 @@ import { registerChat } from './routes/chat.js';
 import { registerAi } from './routes/ai.js';
 import { registerMigration } from './routes/migration.js';
 import { registerVoice } from './routes/voice.js';
+import { registerOffices } from './routes/offices.js';
 import { handoverState, handoverGuard } from './lib/migration.js';
 
 const WEB = path.join(ROOT, 'web');
@@ -33,6 +35,7 @@ export function buildRouter() {
   registerPublic(r);
   registerAuth(r);
   registerVoice(r);
+  registerOffices(r);
   registerOtp(r);
   registerOwner(r);
   registerCustomer(r);
@@ -90,6 +93,9 @@ export function createServer({ quiet = false } = {}) {
         const auth = req.headers.authorization || '';
         reqUser = auth.startsWith('Bearer ') ? loadUser(auth.slice(7)) : null;
         fraudGate(reqUser, req.method, url.pathname); // a blocked account can only read and talk to the management
+        // «شوف بعينه» sessions only read: nothing can be changed from them (signing out ends them).
+        if (reqUser?.readOnly && !['GET', 'HEAD'].includes(req.method) && url.pathname !== '/api/auth/logout') throw new HttpError(403, '👁 وضع المشاهدة فقط — ما بتقدر تغيّر حاجة من شاشة الموظف');
+        try { notePresence(reqUser); } catch (e) { console.error('[presence]', e.message); }
         const ctx = {
           req, res, params: m.params,
           query: Object.fromEntries(url.searchParams), ip, ua: userAgent(req),

@@ -10,13 +10,23 @@ import { pageFin } from './fin.js';
 import { pagePayouts } from './payouts.js';
 import { pageStoreAccounts } from './storeaccounts.js';
 import { xtable } from './xtable.js';
+import { createOffices } from './offices-page.js';
 
-const api = createApi('admin');
+// «شوف بعينه»: a tab opened by the owner / executive director with a read-only session on a staff member's account.
+const viewTok = (() => {
+  try {
+    const p = new URLSearchParams(location.search).get('vt');
+    if (p) { sessionStorage.setItem('tw_admin_viewas', p); history.replaceState(null, '', location.pathname + location.hash); }
+    return sessionStorage.getItem('tw_admin_viewas');
+  } catch { return null; }
+})();
+const api = createApi('admin', viewTok ? { temp: { token: viewTok } } : {});
 const root = $('#root');
 const st = { me: null, meta: null, badges: {}, collapsed: localStorage.getItem('tw_a_col') === '1' };
 let routeCtl = new AbortController();
 const can = (p) => st.me?.permissions.includes(p);
 const isGM = () => st.me?.role === 'super_admin';
+const isBoss = () => isGM() || (!!st.me?.execDirector && !st.me?.readOnly); // «مكاتبنا»: the owner + the executive director
 const cityName = (id) => st.meta.cities.find((c) => c.id === id)?.name_ar || '—';
 const visibleCities = () => st.meta.cities.filter((c) => isGM() || !st.me.cityIds.length || st.me.cityIds.includes(c.id));
 const PERM_AR = {
@@ -30,6 +40,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 // Seven sections; each one is a page with tabs. Everyone sees only the sections and tabs their permissions allow.
 const HUBS = [
   ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
+  ['offices', '🏢', 'مكاتبنا', [['offices', 'المكاتب', () => isBoss()], ['offices-rank', 'ترتيب المكاتب', () => isBoss()]]],
   ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['reg-fees', 'رسوم التسجيل والأكواد', ['finance.view', 'merchants.view'], 'regFees'], ['wallet-topups', 'محافظ العملاء', 'finance.view', 'walletTopups'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
@@ -41,32 +52,36 @@ const HUBS = [
 const HUB_EXTRA = { 'finance': 'money', 'finance-summary': 'money', 'settlements': 'money', 'ledger': 'money', 'payables': 'money', 'customers': 'partners' };
 const allowed = (perm) => !perm || (typeof perm === 'function' ? perm() : Array.isArray(perm) ? perm.some(can) : can(perm));
 // A staff member given one section sees that section only (the general manager sees everything).
-const myHubs = () => (st.me?.section ? HUBS.filter((h) => h[0] === st.me.section) : HUBS);
+const mySections = () => (st.me?.section ? [st.me.section, ...(st.me.extraSections || [])] : null); // + a colleague's section while standing in for them
+const myHubs = () => (st.me?.section ? HUBS.filter((h) => mySections().includes(h[0])) : HUBS);
 const homeOf = () => { const h = myHubs().find((x) => hubTabs(x).length); return h ? `#/${hubTabs(h)[0][0]}` : '#/account'; };
 const hubTabs = (hub) => hub[3].filter(([, , perm]) => allowed(perm));
 const hubOf = (key) => (key === 'assistant' ? HUBS.find((h) => h[0] === st.me?.section) : null) || HUBS.find((h) => h[3].some(([k]) => k === key)) || HUBS.find((h) => h[0] === HUB_EXTRA[key]) || null;
 const hubBadge = (hub) => hubTabs(hub).reduce((n, [, , , b]) => n + (b ? Number(st.badges[b] || 0) : 0), 0);
 function shell(active, title, actions = '') {
   const hub = hubOf(active);
-  if (st.me.section && hub && hub[0] !== st.me.section) queueMicrotask(() => router.go(homeOf())); // outside their section
+  if (st.me.section && hub && !mySections().includes(hub[0])) queueMicrotask(() => router.go(homeOf())); // outside their section
   const tabs = hub ? hubTabs(hub) : [];
   mount(root, html`<div class="shell ${st.collapsed ? 'collapsed' : ''}" id="shell">
     <aside class="sidebar">${brand(true)}
       <div class="grp">الأقسام</div>
       ${myHubs().map((h) => { const t = hubTabs(h); if (!t.length) return ''; const n = hubBadge(h);
         return html`<a class="nav ${hub?.[0] === h[0] ? 'active' : ''}" href="#/${t[0][0]}" title="${h[2]}" data-hub="${h[0]}"><span class="i">${h[1]}</span><span class="lbl">${h[2]}</span>${n ? html`<span class="cnt num">${n}</span>` : ''}</a>`; })}
-      <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `موظف · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
+      <div class="me-box"><b style="color:#fff">${st.me.name}</b><div>${isGM() ? 'المدير العام — صلاحيات كاملة' : `${st.me.execDirector ? '⭐ المدير التنفيذي' : 'موظف'} · ${st.me.cityIds.length ? st.me.cityIds.map(cityName).join('، ') : 'كل المدن'}`}</div>
+        ${st.me.role === 'staff' ? html`<a class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,122,0,.25);color:#fff" href="#/my-work">📌 شغلي ومهامي${st.badges.myTasks ? html` <span class="num">(${st.badges.myTasks})</span>` : ''}</a>` : ''}
+        ${st.me.coveringFor?.length ? html`<div class="tiny" style="margin-top:.4rem;color:#ffd8b0">🔁 بديل لـ ${st.me.coveringFor.map((x) => x.name).join('، ')} اليوم</div>` : ''}
         ${st.me.section ? html`<a class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" href="#/account">👤 حسابي والإشعارات</a>` : ''}
         <button class="btn btn-sm" style="margin-top:.6rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="pw">🔑 تغيير كلمة المرور</button>
         <button class="btn btn-sm" style="margin-top:.4rem;width:100%;background:rgba(255,255,255,.08);color:#fff" data-act="logout">تسجيل الخروج</button></div>
     </aside>
-    <div class="main"><div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
+    <div class="main">${st.me.readOnly ? html`<div class="viewas-bar">👁 انت بتشوف شاشة <b>${st.me.name}</b> زي ما هو شايفها — للقراءة بس، وما بتقدر تغيّر حاجة · الجلسة بتنتهي خلال 30 دقيقة <button class="btn btn-sm" data-act="endview">قفل</button></div>` : ''}<div class="topbar"><button class="icon-btn mobile-only" data-act="menu" aria-label="القائمة">☰</button><button class="icon-btn" data-act="collapse" aria-label="طي القائمة" style="display:${innerWidth > 1000 ? 'inline-grid' : 'none'}">⇆</button>
       <div class="grow tb-title">${hub ? html`<span class="crumb">${hub[1]} ${hub[2]}</span>` : ''}<h1>${title}</h1></div>${actions}${raw(prefButtons())}</div>
       ${tabs.length > 1 ? html`<nav class="hubtabs" aria-label="${hub[2]}">${tabs.map(([k, t, , b]) => html`<a href="#/${k}" class="${active === k ? 'active' : ''}">${t}${b && st.badges[b] ? html`<span class="n num" data-badge="${b}">${st.badges[b]}</span>` : ''}</a>`)}</nav>` : ''}
       <div class="content" id="content"><div class="center"><div class="spinner"></div></div></div></div></div>`);
   root.querySelector('.hubtabs a.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   bindActions(root, {
-    logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; location.hash = '#/login'; },
+    logout: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; if (viewTok) { window.close(); return; } location.hash = '#/login'; },
+    endview: async () => { await api.post('/api/auth/logout').catch(() => {}); api.setSession(null); st.me = null; window.close(); document.body.innerHTML = '<p style="padding:3rem;text-align:center;font-family:sans-serif">اتقفلت شاشة المشاهدة — تقدر تقفل التبويب ده.</p>'; },
     pw: () => (st.me.role === 'super_admin' ? router.go('#/security') : changePasswordDialog(api)),
     menu: () => $('#shell').classList.toggle('open'),
     collapse: () => { st.collapsed = !st.collapsed; localStorage.setItem('tw_a_col', st.collapsed ? '1' : '0'); $('#shell').classList.toggle('collapsed', st.collapsed); },
@@ -2012,7 +2027,7 @@ async function pageStaff() {
   const d = await api.get('/api/admin/staff');
   mount(c, html`<div class="alert info" style="margin-bottom:1rem">🛡️ لوحة الإدارة لك وحدك: لا يدخلها أي موظف أو مشرف إلا إذا أنشأته أنت أو اعتمدته بنفسك (يتطلب تأكيد هويتك). سحب الاعتماد يُخرجه فوراً من كل الأجهزة. صلاحية <b>staff.manage</b> للمدير العام فقط، وكل إجراء يُسجل في سجل النشاط.</div>
     <div class="table-wrap"><table class="table"><thead><tr><th>الاسم</th><th>الدور</th><th>المدن</th><th>الصلاحيات</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${d.staff.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}${u.email ? ` · ${u.email}` : ''}</div></td><td>${u.role === 'super_admin' ? html`<span class="badge solid">المدير العام</span>` : html`<span class="badge dark">موظف</span>`}</td>
+    ${d.staff.map((u) => html`<tr><td><b>${u.name}</b><div class="tiny muted num">${u.phone}${u.email ? ` · ${u.email}` : ''}</div></td><td>${u.role === 'super_admin' ? html`<span class="badge solid">المدير العام</span>` : u.execDirector ? html`<span class="badge solid">⭐ المدير التنفيذي</span>` : html`<span class="badge dark">موظف</span>`}${u.officeId ? html`<div class="tiny muted">🏢 ${(d.offices || []).find((o) => o.id === u.officeId)?.name || ''}</div>` : ''}</td>
       <td class="small">${u.role === 'super_admin' || !u.cityIds.length ? 'كل المدن (29)' : u.cityIds.map(cityName).join('، ')}</td>
       <td>${u.role === 'super_admin' ? html`<span class="badge orange">كل الصلاحيات + الإدارة في المحادثات</span>` : html`<div class="row wrap gap-xs">${u.section && d.sections?.[u.section] ? html`<span class="badge dark">🗂️ قسم ${d.sections[u.section].title}</span>` : ''}${u.permissions.map((p) => html`<span class="badge">${PERM_AR[p] || p}</span>`)}${(u.chatDesks || []).map((k) => { const x = (d.desks || []).find((y) => y.key === k); return x ? html`<span class="badge blue">💬 ${x.title}</span>` : ''; })}</div>`}</td>
       <td>${u.status === 'active' ? html`<span class="badge green">نشط</span>` : html`<span class="badge red">موقوف</span>`}${u.role === 'staff' ? (u.owner_approved_at ? html` <span class="badge blue">معتمد للدخول</span>` : html` <span class="badge red">غير معتمد — لا يدخل</span>`) : ''}</td>
@@ -2038,6 +2053,10 @@ function staffForm(d, u = null) {
       <hr><div class="field"><label>🗂️ القسم المخصص للموظف</label>
         <select class="input" name="section" id="ssec"><option value="">بدون قسم محدد — يشوف كل ما تسمح به صلاحياته</option>${Object.entries(d.sections || {}).map(([k, x]) => html`<option value="${k}" ${v.section === k ? 'selected' : ''}>${x.title} — زميله الإلكتروني: ${x.ai.map((a) => `${a.avatar} ${a.name}`).join(' و')}</option>`)}</select>
         <p class="tiny muted">الموظف بيشوف القسم ده بس في لوحة الإدارة، وبيقدر يتكلم مع الموظف الإلكتروني في نفس المجال. اختيار القسم بيعبّي الصلاحيات المناسبة تلقائياً وتقدر تعدّلها.</p></div>
+      <div class="grid grid-2"><div class="field"><label>🏢 المكتب (مكاتبنا)</label><select class="input" name="officeId" id="soff"><option value="">بدون مكتب</option>${(d.offices || []).map((o) => html`<option value="${o.id}" data-city="${o.city_id || ''}" ${String(v.officeId || '') === String(o.id) ? 'selected' : ''}>${o.name}${o.status === 'planned' ? ' (قريباً)' : ''}</option>`)}</select>
+        <p class="tiny muted">مكتب مدينة بيحدد مدينة الموظف تلقائياً. المالية والتسويق مكانهم المكتب الرئيسي.</p></div>
+        <div class="field"><label>⭐ المدير التنفيذي</label><label class="check"><input type="checkbox" name="execDirector" value="1" ${v.execDirector ? 'checked' : ''}> المدير التنفيذي — يشوف «مكاتبنا» وملفات كل الموظفين معاك</label>
+        <p class="tiny muted">واحد بس في نفس الوقت. ما بيقدر يضيف موظفين، ولا يغيّر الحساب البنكي، ولا يعمل مكاتب جديدة.</p></div></div>
       <hr><div class="row between"><h4>مصفوفة الصلاحيات</h4><div class="chips">${Object.keys(d.templates).map((k) => html`<button type="button" class="chip" data-tpl="${k}">${{ supervisor: 'مشرف عام', finance: 'المالية', onboarding: 'الاعتمادات', operations: 'العمليات', content: 'المحتوى' }[k]}</button>`)}</div></div>
       <table class="matrix" style="margin-top:.5rem"><thead><tr><th>القسم</th><th>عرض</th><th>إدارة / تنفيذ</th></tr></thead><tbody>
         ${groups.map(([g, [view, manage]]) => html`<tr><td><b>${g}</b></td><td><label class="check" style="justify-content:center" title="${view}"><input type="checkbox" name="permissions" data-multi="1" value="${view}" ${v.permissions.includes(view) ? 'checked' : ''}> <span class="tiny muted">${PERM_AR[view]}</span></label></td>
@@ -2056,6 +2075,11 @@ function staffForm(d, u = null) {
     f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = x.perms.includes(i.value); });
     f.querySelectorAll('[name=chatDesks]').forEach((i) => { i.checked = (x.desks || []).includes(i.value); });
   });
+  m.el.querySelector('#soff')?.addEventListener('change', (e) => {
+    const city = e.target.selectedOptions[0]?.dataset.city; if (!city) return;
+    m.el.querySelector('#allc').checked = false; const box = m.el.querySelector('#cities'); box.style.opacity = '1'; box.style.pointerEvents = '';
+    f.querySelectorAll('[name=cityIds]').forEach((i) => { i.checked = i.value === city; });
+  });
   m.el.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => { const set = d.templates[b.dataset.tpl]; f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = set.includes(i.value); }); }));
   m.el.querySelector('#allc').addEventListener('change', (e) => { const box = m.el.querySelector('#cities'); box.style.opacity = e.target.checked ? '.4' : '1'; box.style.pointerEvents = e.target.checked ? 'none' : ''; });
   // "manage" implies "view"
@@ -2063,7 +2087,7 @@ function staffForm(d, u = null) {
   m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (!f.reportValidity()) return;
     const b = formData(f);
-    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, ownerApproved: u ? b.ownerApproved === '1' : undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []), chatDesks: b.chatDesks || [], section: b.section || '' };
+    const body = { name: b.name, phone: b.phone, email: b.email, password: b.password, status: b.status || undefined, ownerApproved: u ? b.ownerApproved === '1' : undefined, permissions: b.permissions || [], cityIds: m.el.querySelector('#allc').checked ? [] : (b.cityIds || []), chatDesks: b.chatDesks || [], section: b.section || '', officeId: b.officeId ? Number(b.officeId) : undefined, execDirector: !!b.execDirector };
     if (!body.permissions.length) throw new Error('يرجى اختيار صلاحية واحدة على الأقل');
     if (!m.el.querySelector('#allc').checked && !body.cityIds.length) throw new Error('اختر مدينة واحدة على الأقل أو "كل المدن"');
     if (u) await api.put(`/api/admin/staff/${u.id}`, body); else await api.post('/api/admin/staff', body);
@@ -2485,9 +2509,11 @@ const router = createRouter([
   ['/payouts', authed((ctx) => pagePayouts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile, isGM }))],
   ['/store-accounts', authed((ctx) => pageStoreAccounts(ctx, { shell, can, denied, api, router, statementDrawer, viewFile }))],
   ['/finance-summary', authed(() => router.go('#/fin'))], ['/statements', authed(pageStatements)], ['/review', authed(pageReview)], ['/adjustments', authed(pageAdjustments)], ['/fraud', authed(pageFraud)], ['/ledger', authed(({ query }) => router.go(`#/fin?${qs({ tab: 'ledger', account: query.account })}`))], ['/orders', authed(pageOrders)], ['/customers', authed(({ query }) => router.go(`#/phones?${qs({ tab: 'customer', q: query.q })}`))], ['/phones', authed(pagePhones)],
+  ['/offices', authed((ctx) => offices.list(ctx))], ['/offices-rank', authed((ctx) => offices.rank(ctx))], ['/offices/staff/:uid', authed((ctx) => offices.staff(ctx))], ['/offices/:id', authed((ctx) => offices.office(ctx))], ['/my-work', authed((ctx) => offices.myWork(ctx))],
   ['/banners', authed(pageBanners)], ['/products', authed(pageProducts)], ['/promos', authed(pagePromos)], ['/ads', authed(pageAds)], ['/settings', authed(pageSettings)], ['/staff', authed(pageStaff)], ['/audit', authed(pageAudit)], ['/backups', authed(pageBackups)], ['/account', authed(pageAccount)], ['/security', authed(pageSecurity)], ['/complaints', authed(pageComplaints)], ['/chats', authed(pageChats)], ['/chats/:id', authed(pageChatThread)], ['/ai', authed((ctx) => aiOffice.page({ ...ctx, params: { tab: 'overview' } }))], ['/ai/:tab', authed((ctx) => aiOffice.page(ctx))], ['/login', pageLogin], ['/setup', pageSetup], ['/reset/:token', pageReset],
 ], { onRoute: () => { routeCtl.abort(); routeCtl = new AbortController(); scrollTo(0, 0); document.querySelectorAll('.overlay').forEach((o) => o.remove()); document.body.style.overflow = ''; } });
 
+const offices = createOffices({ api, st, shell, denied, router, isGM, isBoss, html, mount, bind: (el, a) => bind(el, a), refreshBadges });
 let booted = false;
 async function boot(fromAuth = false) {
   st.meta ||= await api.cached('/api/meta', 300_000, { persist: true });

@@ -2,6 +2,7 @@
 // owner gave that employee's «desk» on the staff page. A case that needs a human (in-app chat or WhatsApp) goes to the
 // least busy of them within their cities; with none, or when the person asks for the management again, to the owner.
 import { q } from '../db.js';
+import { activeCovers } from './offices.js';
 
 export const DESK_TITLE = { sarah: 'خدمة العملاء', omar: 'قسم الشكاوى وحل النزاعات', maryam: 'القسم المالي', noura: 'علاقات وانضمام المتاجر', khalid: 'عمليات المناديب', lian: 'التسويق والإعلانات' };
 export const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'الموظف';
@@ -24,6 +25,18 @@ export function pickDeskFor(emp, cityId) {
       (SELECT GROUP_CONCAT(city_id) FROM staff_cities sc WHERE sc.user_id = u.id) AS cities
     FROM users u WHERE u.role = 'staff' AND u.status = 'active' AND u.deleted_at IS NULL AND u.owner_approved_at IS NOT NULL AND u.chat_desks LIKE ?`, `%"${emp}"%`)
     .filter((u) => desksOf(u).includes(emp) && (!u.cities || !cityId || String(u.cities).split(',').map(Number).includes(Number(cityId))));
+  // «مكاتبنا»: a desk employee on leave hands their cases to the stand-in for the days of the leave
+  const covers = activeCovers();
+  if (covers.length) {
+    const away = new Set(covers.map((c) => c.user_id));
+    for (const c of covers) {
+      if (!rows.some((r) => r.id === c.user_id)) continue;
+      const s = q.get(`SELECT u.id, u.name, u.chat_desks, (SELECT COUNT(*) FROM chat_threads c WHERE c.desk_staff_id = u.id AND c.stage = 'manager' AND c.human_level = 'desk') AS load
+        FROM users u WHERE u.id = ? AND u.role = 'staff' AND u.status = 'active' AND u.owner_approved_at IS NOT NULL`, c.cover_id);
+      if (s && !away.has(s.id) && !rows.some((r) => r.id === s.id)) rows.push(s);
+    }
+    for (let i = rows.length - 1; i >= 0; i--) if (away.has(rows[i].id)) rows.splice(i, 1);
+  }
   rows.sort((a, b) => a.load - b.load || a.id - b.id);
   return rows[0] || null;
 }

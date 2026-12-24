@@ -13,6 +13,14 @@ import { runDispatch } from './dispatch.js';
 import { weeklyStatementJob } from './statements.js';
 import { dailyCloseJob } from './dailyclose.js';
 import { adsHousekeeping } from './ads.js';
+import { dailyOfficeReports } from './offices.js';
+
+/** «مكاتبنا»: Ahmed's daily report per office after the working day (17:00 Khartoum). */
+export function officeReportsJob() {
+  const h = new Date(Date.now() + config.timezoneOffsetHours * 3600e3).getUTCHours();
+  if (h < 17) return;
+  dailyOfficeReports().catch((e) => console.error('[jobs] office reports:', e.message));
+}
 
 function notifyStaff(perm, title, body, link) {
   const staff = q.all(`SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'super_admin'
@@ -136,7 +144,7 @@ export function dailyBackup() {
 
 export function startJobs() {
   const tick = () => {
-    for (const fn of [expireUnacceptedOrders, chaseUnconfirmedPayments, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping, refundsJob]) {
+    for (const fn of [expireUnacceptedOrders, chaseUnconfirmedPayments, alertUnassignedOrders, dailyBackup, weeklyStatementJob, dailyCloseJob, storageHousekeeping, weeklyOffsite, adsHousekeeping, refundsJob, officeReportsJob]) {
       try { fn(); } catch (e) { console.error(`[jobs] ${fn.name}:`, e.message); }
     }
   };

@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { q } from '../db.js';
 import { HttpError, forbidden } from './http.js';
 import { randomToken, sha256, err } from './security.js';
+import { applyCover } from './offices.js';
 
 export const PERMISSIONS = [
   'cities.view', 'cities.manage',
@@ -57,6 +58,14 @@ export function createSession(user, { ip = null, ua = null, kind = 'admin' } = {
     sha256(token), user.id, kind, ip, ua, sqlTime(new Date(now.getTime() + sessionPolicy().absoluteHours * 3600e3)), sqlTime(now), sqlTime(now), sqlTime(now));
   return token;
 }
+/** «شوف بعينه»: a short read-only session on a staff member's account for the owner / executive director (30 minutes). */
+export function createViewSession(target, viewer, { ip = null, ua = null } = {}) {
+  const token = `sess_${randomToken(32)}`;
+  const now = new Date();
+  q.run("INSERT INTO sessions(token_hash, user_id, kind, ip, user_agent, expires_at, reauth_at, created_at, last_seen_at, viewer_id) VALUES (?,?, 'viewas', ?,?,?, NULL, ?,?,?)",
+    sha256(token), target.id, ip, ua, sqlTime(new Date(now.getTime() + 30 * 60e3)), sqlTime(now), sqlTime(now), viewer.id);
+  return token;
+}
 export function revokeSessions(userId, reason, { exceptId = null } = {}) {
   const r = q.run("UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = ? WHERE user_id = ? AND revoked_at IS NULL AND id IS NOT ?", reason, userId, exceptId);
   closeUserStreams(userId, exceptId);
@@ -102,7 +111,7 @@ export function loadUser(token) {
     tv = t.tv || 0;
     dv = t.dv || null;
   }
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section, avatar FROM users WHERE id = ?', uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section, avatar, office_id, exec_director FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
@@ -117,6 +126,15 @@ export function loadUser(token) {
   // Staff sessions die immediately if the owner's approval is missing or withdrawn.
   if (u.role === 'staff' && !u.owner_approved_at) return null;
   u.session = session ? { id: session.id, reauthAt: session.reauth_at } : null;
+  // «شوف بعينه»: the owner / executive director looking at a staff member's screen — reading only, never acting.
+  if (session?.kind === 'viewas') {
+    if (u.role !== 'staff') return null;
+    const v = q.get("SELECT id, name, role, status, exec_director FROM users WHERE id = ?", session.viewer_id);
+    if (!v || v.status !== 'active' || !(v.role === 'super_admin' || v.exec_director)) return null;
+    u.readOnly = true; u.viewer = { id: v.id, name: v.name };
+    u.session.reauthAt = null; // never counts as a fresh sign-in
+  }
+  u.execDirector = u.role === 'staff' && !!u.exec_director;
   u.permissions = u.role === 'super_admin' ? [...PERMISSIONS]
     : u.role === 'staff' ? q.all('SELECT permission FROM staff_permissions WHERE user_id = ?', u.id).map((r) => r.permission) : [];
   u.cityIds = u.role === 'staff' ? q.all('SELECT city_id FROM staff_cities WHERE user_id = ?', u.id).map((r) => r.city_id) : [];
@@ -124,7 +142,7 @@ export function loadUser(token) {
   u.section = u.role === 'staff' ? u.admin_section || null : null;
   u.chatDesks = u.role === 'staff' ? (() => { try { return JSON.parse(u.chat_desks || '[]'); } catch { return []; } })() : [];
   if (u.chatDesks.length) u.permissions.push('chats.desk');
-  return u;
+  return applyCover(u); // a stand-in also does the work of colleagues on leave today
 }
 
 export const requireAuth = (ctx) => {

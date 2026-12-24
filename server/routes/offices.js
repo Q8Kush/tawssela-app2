@@ -1,0 +1,160 @@
+// «مكاتبنا» — offices, departments and employee files. Only the general manager and the executive director.
+import { q, tx } from '../db.js';
+import { v, parse } from '../lib/validate.js';
+import { requireAuth, requireRole, requireFreshAuth, audit, createViewSession } from '../lib/auth.js';
+import { forbidden, notFound, bad } from '../lib/http.js';
+import { notify } from '../lib/events.js';
+import { DEPTS, DEPT_KEYS, isOfficeBoss, officeCard, officeDetail, staffFile, activity, ranking, officeReport, sdDay, attendance } from '../lib/offices.js';
+
+const boss = (ctx) => { requireAuth(ctx); if (!isOfficeBoss(ctx.user)) throw forbidden('قسم «مكاتبنا» للمدير العام والمدير التنفيذي فقط'); };
+const ownerOnly = requireRole('super_admin');
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const officeShape = {
+  name: v.str({ min: 2, max: 60 }), cityId: v.int({ min: 1, optional: true }), depts: v.arr(v.oneOf(DEPT_KEYS), { min: 1, max: 5 }),
+  managerId: v.int({ min: 1, optional: true }), address: v.str({ max: 200, optional: true }), phone: v.str({ max: 30, optional: true }),
+  workStart: v.str({ pattern: TIME, optional: true }), workEnd: v.str({ pattern: TIME, optional: true }), workDays: v.arr(v.int({ min: 0, max: 6 }), { max: 7, optional: true }),
+  status: v.oneOf(['active', 'planned', 'closed'], { optional: true }),
+};
+const getOffice = (id) => { const o = q.get('SELECT * FROM offices WHERE id = ?', Number(id)); if (!o) throw notFound('المكتب غير موجود'); return o; };
+const getStaff = (id) => { const u = q.get("SELECT id, name, role, status, exec_director FROM users WHERE id = ? AND role = 'staff' AND deleted_at IS NULL", Number(id)); if (!u) throw notFound('الموظف غير موجود'); return u; };
+// the executive director works on the other employees, not on himself (the owner does that)
+const notSelf = (ctx, u) => { if (ctx.user.role !== 'super_admin' && ctx.user.id === u.id) throw forbidden('ملفك بيتابعه المدير العام'); };
+const viewLog = new Map();
+
+export function registerOffices(r) {
+  r.get('/api/offices', boss, ({ user }) => ({
+    offices: q.all("SELECT * FROM offices WHERE status != 'closed' ORDER BY sort, id").map(officeCard),
+    closed: q.all("SELECT id, name FROM offices WHERE status = 'closed' ORDER BY sort, id"),
+    depts: Object.fromEntries(Object.entries(DEPTS).map(([k, d]) => [k, { title: d.title, icon: d.icon, ai: d.ai }])),
+    cities: q.all('SELECT id, name_ar, active FROM cities ORDER BY sort, id'),
+    staff: q.all("SELECT id, name, office_id, admin_section, exec_director FROM users WHERE role = 'staff' AND deleted_at IS NULL AND status = 'active' ORDER BY name"),
+    isOwner: user.role === 'super_admin', today: sdDay(),
+  }));
+  r.get('/api/offices/rank', boss, ({ query }) => ({ days: Number(query.days) || 30, rows: ranking(Math.min(90, Math.max(7, Number(query.days) || 30))) }));
+  r.get('/api/offices/:id', boss, ({ params }) => ({ office: officeDetail(getOffice(params.id)) }));
+
+  r.post('/api/offices', ownerOnly, requireFreshAuth, ({ user, body }) => {
+    const b = parse(officeShape, body);
+    if (b.cityId && q.get('SELECT 1 FROM offices WHERE city_id = ?', b.cityId)) throw bad('المدينة دي عندها مكتب أصلاً');
+    if (b.cityId && !q.get('SELECT 1 FROM cities WHERE id = ?', b.cityId)) throw bad('مدينة غير صالحة');
+    const id = Number(q.run(`INSERT INTO offices(name, kind, city_id, depts, manager_id, address, phone, work_start, work_end, work_days, status, sort, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM offices), ?)`, b.name, b.cityId ? 'city' : 'hq', b.cityId || null, JSON.stringify(b.depts), b.managerId || null,
+    b.address || '', b.phone || '', b.workStart || '08:00', b.workEnd || '16:00', (b.workDays || [6, 0, 1, 2, 3, 4]).join(','), b.status || 'active', user.id).lastInsertRowid);
+    audit(user, 'office.created', 'office', id, { name: b.name, cityId: b.cityId || null, depts: b.depts });
+    return { id };
+  });
+  r.put('/api/offices/:id', ownerOnly, requireFreshAuth, ({ user, params, body }) => {
+    const o = getOffice(params.id);
+    const b = parse(officeShape, body);
+    if (b.cityId && b.cityId !== o.city_id && q.get('SELECT 1 FROM offices WHERE city_id = ? AND id != ?', b.cityId, o.id)) throw bad('المدينة دي عندها مكتب أصلاً');
+    if (b.managerId && !q.get("SELECT 1 FROM users WHERE id = ? AND role = 'staff'", b.managerId)) throw bad('مدير المكتب لازم يكون موظف');
+    q.run(`UPDATE offices SET name = ?, kind = ?, city_id = ?, depts = ?, manager_id = ?, address = ?, phone = ?, work_start = ?, work_end = ?, work_days = ?, status = COALESCE(?, status) WHERE id = ?`,
+      b.name, b.cityId ? 'city' : 'hq', b.cityId || null, JSON.stringify(b.depts), b.managerId || null, b.address || '', b.phone || '',
+      b.workStart || o.work_start, b.workEnd || o.work_end, (b.workDays || String(o.work_days).split(',').map(Number)).join(','), b.status || null, o.id);
+    audit(user, 'office.updated', 'office', o.id, { name: b.name, depts: b.depts, status: b.status, managerId: b.managerId || null });
+    return { ok: true };
+  });
+  r.post('/api/offices/:id/report', boss, ({ params }) => ({ report: officeReport(getOffice(params.id), { force: true }) }));
+
+  // ---------- employee file ----------
+  r.get('/api/offices/staff/:uid', boss, ({ user, params }) => {
+    const f = staffFile(Number(params.uid));
+    if (!f) throw notFound('الموظف غير موجود');
+    const key = `${user.id}:${f.id}`;
+    if (Date.now() - (viewLog.get(key) || 0) > 10 * 60e3) { viewLog.set(key, Date.now()); audit(user, 'office.view_staff', 'user', f.id, { name: f.name }); }
+    return { staff: f };
+  });
+  r.get('/api/offices/staff/:uid/activity', boss, ({ params, query }) => ({ activity: activity(getStaff(params.uid).id, { limit: 100, before: query.before || null }) }));
+  r.get('/api/offices/staff/:uid/attendance', boss, ({ params, query }) => ({ attendance: attendance(getStaff(params.uid).id, Math.min(90, Math.max(7, Number(query.days) || 30))) }));
+
+  r.post('/api/offices/staff/:uid/tasks', boss, (ctx) => {
+    const u = getStaff(ctx.params.uid); notSelf(ctx, u);
+    const b = parse({ title: v.str({ min: 3, max: 120 }), details: v.str({ max: 1500, optional: true }), priority: v.oneOf(['low', 'normal', 'high'], { optional: true }), dueAt: v.str({ max: 25, optional: true }) }, ctx.body);
+    const due = b.dueAt ? new Date(b.dueAt) : null;
+    if (due && Number.isNaN(due.getTime())) throw bad('موعد التسليم غير صالح');
+    const office = q.get('SELECT office_id FROM users WHERE id = ?', u.id)?.office_id || null;
+    const id = Number(q.run('INSERT INTO staff_tasks(user_id, office_id, title, details, priority, due_at, created_by) VALUES (?,?,?,?,?,?,?)', u.id, office, b.title, b.details || '', b.priority || 'normal',
+      due ? due.toISOString().replace('T', ' ').slice(0, 19) : null, ctx.user.id).lastInsertRowid);
+    audit(ctx.user, 'office.task_created', 'staff_task', id, { to: u.name, title: b.title });
+    notify(u.id, `📌 تكليف جديد: ${b.title}`, `من ${ctx.user.name}${due ? ` — التسليم ${b.dueAt.replace('T', ' ')}` : ''}`, '#/my-work');
+    return { id };
+  });
+  r.put('/api/offices/tasks/:id', boss, (ctx) => {
+    const t = q.get('SELECT * FROM staff_tasks WHERE id = ?', Number(ctx.params.id));
+    if (!t) throw notFound('التكليف غير موجود');
+    const b = parse({ status: v.oneOf(['open', 'cancelled']) }, ctx.body);
+    q.run('UPDATE staff_tasks SET status = ?, done_at = NULL WHERE id = ?', b.status, t.id);
+    audit(ctx.user, b.status === 'cancelled' ? 'office.task_cancelled' : 'office.task_reopened', 'staff_task', t.id, { title: t.title });
+    if (b.status === 'open') notify(t.user_id, `📌 التكليف اتفتح تاني: ${t.title}`, `من ${ctx.user.name}`, '#/my-work');
+    return { ok: true };
+  });
+
+  r.post('/api/offices/staff/:uid/reviews', boss, (ctx) => {
+    const u = getStaff(ctx.params.uid); notSelf(ctx, u);
+    const b = parse({ kind: v.oneOf(['review', 'warning', 'bonus', 'note']), score: v.int({ min: 1, max: 5, optional: true }), period: v.str({ pattern: /^\d{4}-\d{2}$/, optional: true }),
+      amount: v.int({ min: 0, max: 1e9, optional: true }), note: v.str({ max: 1500, optional: true }) }, ctx.body);
+    if (b.kind === 'review' && !b.score) throw bad('التقييم محتاج درجة من 1 لـ 5');
+    if (b.kind !== 'review' && !b.note) throw bad('اكتب السبب أو الملاحظة');
+    const id = Number(q.run('INSERT INTO staff_reviews(user_id, kind, period, score, amount, note, created_by) VALUES (?,?,?,?,?,?,?)', u.id, b.kind, b.period || sdDay().slice(0, 7),
+      b.kind === 'review' ? b.score : null, b.kind === 'bonus' ? b.amount || null : null, b.note || '', ctx.user.id).lastInsertRowid);
+    audit(ctx.user, `office.${b.kind}`, 'staff_review', id, { to: u.name, score: b.score || null, amount: b.amount || null });
+    const msg = { review: `⭐ تقييمك لشهر ${b.period || sdDay().slice(0, 7)}: ${b.score}/5`, warning: '⚠️ وصلك إنذار من الإدارة', bonus: '🎁 وصلتك مكافأة من الإدارة' }[b.kind];
+    if (msg) notify(u.id, msg, b.note || '', '#/my-work'); // private notes stay with the management
+    return { id };
+  });
+
+  r.post('/api/offices/staff/:uid/covers', boss, (ctx) => {
+    const u = getStaff(ctx.params.uid);
+    const b = parse({ coverId: v.int({ min: 1 }), fromDay: v.str({ pattern: DAY }), toDay: v.str({ pattern: DAY }), reason: v.str({ max: 200, optional: true }) }, ctx.body);
+    const c = getStaff(b.coverId);
+    if (c.id === u.id) throw bad('البديل لازم يكون موظف تاني');
+    if (b.toDay < b.fromDay) throw bad('تاريخ النهاية قبل البداية');
+    if (b.toDay < sdDay()) throw bad('الفترة دي انتهت');
+    if (q.get('SELECT 1 FROM staff_covers WHERE user_id = ? AND cancelled_at IS NULL AND from_day <= ? AND to_day >= ?', c.id, b.toDay, b.fromDay)) throw bad(`${c.name} نفسه في إجازة في الفترة دي`);
+    if (q.get('SELECT 1 FROM staff_covers WHERE user_id = ? AND cancelled_at IS NULL AND from_day <= ? AND to_day >= ?', u.id, b.toDay, b.fromDay)) throw bad('في إجازة مسجّلة للموظف في نفس الفترة');
+    const id = Number(q.run('INSERT INTO staff_covers(user_id, cover_id, from_day, to_day, reason, created_by) VALUES (?,?,?,?,?,?)', u.id, c.id, b.fromDay, b.toDay, b.reason || '', ctx.user.id).lastInsertRowid);
+    audit(ctx.user, 'office.cover_set', 'staff_cover', id, { absent: u.name, cover: c.name, from: b.fromDay, to: b.toDay });
+    notify(c.id, `🔁 انت البديل لـ ${u.name}`, `من ${b.fromDay} لحد ${b.toDay} — شغل قسمه بيظهر ليك في نفس الفترة`, '#/my-work');
+    notify(u.id, '🌴 إجازتك اتسجّلت', `من ${b.fromDay} لحد ${b.toDay} — البديل: ${c.name}`, '#/my-work');
+    return { id };
+  });
+  r.delete('/api/offices/covers/:id', boss, (ctx) => {
+    const c = q.get('SELECT * FROM staff_covers WHERE id = ? AND cancelled_at IS NULL', Number(ctx.params.id));
+    if (!c) throw notFound('غير موجود');
+    q.run("UPDATE staff_covers SET cancelled_at = datetime('now') WHERE id = ?", c.id);
+    audit(ctx.user, 'office.cover_cancelled', 'staff_cover', c.id, {});
+    return { ok: true };
+  });
+
+  // «شوف بعينه»: a 30-minute read-only session on the employee's account, opened in its own tab
+  r.post('/api/offices/staff/:uid/viewas', boss, requireFreshAuth, (ctx) => {
+    const u = getStaff(ctx.params.uid); notSelf(ctx, u);
+    if (u.status !== 'active') throw bad('حساب الموظف موقوف');
+    if (u.exec_director && ctx.user.role !== 'super_admin') throw forbidden();
+    const token = createViewSession(u, ctx.user, { ip: ctx.ip, ua: ctx.ua });
+    audit(ctx.user, 'office.viewas', 'user', u.id, { name: u.name });
+    return { token, name: u.name, minutes: 30 };
+  });
+
+  // ---------- the employee's own side: assignments, reviews, leave ----------
+  r.get('/api/me/work', requireAuth, ({ user }) => {
+    if (user.role !== 'staff') throw forbidden();
+    return {
+      tasks: q.all("SELECT t.id, t.title, t.details, t.priority, t.due_at, t.status, t.done_note, t.done_at, t.created_at, x.name AS by_name FROM staff_tasks t LEFT JOIN users x ON x.id = t.created_by WHERE t.user_id = ? AND t.status != 'cancelled' ORDER BY (t.status = 'open') DESC, t.id DESC LIMIT 40", user.id),
+      reviews: q.all("SELECT r.id, r.kind, r.period, r.score, r.amount, r.note, r.created_at, x.name AS by_name FROM staff_reviews r LEFT JOIN users x ON x.id = r.created_by WHERE r.user_id = ? AND r.kind != 'note' ORDER BY r.id DESC LIMIT 30", user.id),
+      leave: q.all('SELECT c.from_day, c.to_day, x.name AS cover FROM staff_covers c JOIN users x ON x.id = c.cover_id WHERE c.user_id = ? AND c.cancelled_at IS NULL AND c.to_day >= ? ORDER BY c.from_day', user.id, sdDay()),
+      covering: q.all('SELECT c.from_day, c.to_day, x.name AS for_name FROM staff_covers c JOIN users x ON x.id = c.user_id WHERE c.cover_id = ? AND c.cancelled_at IS NULL AND c.to_day >= ? ORDER BY c.from_day', user.id, sdDay()),
+      today: attendance(user.id, 1).days[0],
+    };
+  });
+  r.post('/api/me/tasks/:id/done', requireAuth, ({ user, params, body }) => {
+    const t = q.get("SELECT * FROM staff_tasks WHERE id = ? AND user_id = ? AND status = 'open'", Number(params.id), user.id);
+    if (!t) throw notFound('التكليف غير موجود');
+    const b = parse({ note: v.str({ max: 1000, optional: true }) }, body);
+    tx(() => q.run("UPDATE staff_tasks SET status = 'done', done_note = ?, done_at = datetime('now') WHERE id = ?", b.note || '', t.id));
+    audit(user, 'office.task_done', 'staff_task', t.id, { title: t.title });
+    notify(t.created_by, `✅ ${user.name} أنجز التكليف: ${t.title}`, b.note || '', `#/offices/staff/${user.id}`);
+    return { ok: true };
+  });
+}
