@@ -11,6 +11,7 @@ import { ensureWabaSubscription } from './lib/whatsapp.js';
 import { startAiWorker } from './ai/worker.js';
 import fs from 'node:fs';
 import { startMigrationWait } from './migrate-wait.js';
+import { ensureShowcaseStores } from './lib/showcase.js';
 
 // A background promise that fails must never take the whole app down: log it and keep serving.
 process.on('unhandledRejection', (e) => console.error('[error] unhandled rejection:', e?.stack || e));
@@ -45,6 +46,8 @@ if (process.env.OPS_RESET_ID && getSetting('ops_reset_done', '') !== process.env
 }
 // One-time banner change requested by the owner (18 Dec 2026): the breakfast banner searches «فطور» instead of opening
 // a demo store, and the old «خصم 20% على أول طلب» banner is removed. Only rows that still match exactly are touched.
+// Test stores for the new sections (owner, 24 Dec 2026): men's fashion, women's fashion, health & beauty — in Atbara, once.
+try { const n = ensureShowcaseStores(); if (n) console.log(`[showcase] added ${n} test store(s) in Atbara`); } catch (e) { console.error('[showcase]', e.message); }
 if (!getSetting('fix_banners_20261218', false)) {
   try {
     const b1 = q.run("UPDATE banners SET target_type = 'search', target_value = 'فطور' WHERE title = 'فطور سوداني على كيفك' AND target_type = 'store'").changes;

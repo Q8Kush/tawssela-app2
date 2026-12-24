@@ -9,15 +9,19 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { q, tx, getDb, setSetting } from '../db.js';
 import { createBackup } from './backup.js';
+import { showcaseUserIds } from './showcase.js';
 
 const DEMO_PHONE = /^(0911000\d{3}|09220000\d{2}|0922100\d{3}|0912000\d{3}|0933000\d{3})$/;
 const list = (ids) => (ids.length ? ids.join(',') : 'NULL');
 
 export function demoSets() {
   const first = q.get("SELECT MIN(created_at) AS t FROM users WHERE role <> 'super_admin'")?.t;
-  if (!first) return { users: [], stores: [], orders: [] };
+  if (!first && !showcaseUserIds().length) return { users: [], stores: [], orders: [] };
   const users = q.all(`SELECT id, phone FROM users WHERE role IN ('staff','merchant','customer','courier')
     AND julianday(created_at) <= julianday(?) + 10.0 / 1440`, first).filter((u) => DEMO_PHONE.test(u.phone || '')).map((u) => u.id);
+  // the test stores added later for the new sections (showcase.js): only the accounts it created, still on a demo phone
+  const extra = showcaseUserIds();
+  if (extra.length) for (const u of q.all(`SELECT id, phone FROM users WHERE id IN (${list(extra)})`)) if (DEMO_PHONE.test(u.phone || '') && !users.includes(u.id)) users.push(u.id);
   const U = list(users);
   const stores = q.all(`SELECT id FROM stores WHERE owner_id IN (${U})`).map((r) => r.id);
   const S = list(stores);
