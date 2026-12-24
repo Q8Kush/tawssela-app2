@@ -9,7 +9,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "seed": "node --disable-warning=ExperimentalWarning scripts/reset-db.js",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js",
+    "test": "STAFF_DEVICE_LOCK=off node --disable-warning=ExperimentalWarning --test tests/*.test.js",
     "check": "node scripts/check-syntax.js"
   }
 }

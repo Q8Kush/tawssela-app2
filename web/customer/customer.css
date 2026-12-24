@@ -105,6 +105,7 @@
 /* Footer (compact) */
 .site-footer { margin: 1.5rem -1rem -1rem; background: #0f0f11; color: #d6d6db; padding: .9rem 1rem .8rem; border-radius: 16px 16px 0 0; }
 .f-contact { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.f-office { margin-top: .55rem; font-size: .8rem; color: inherit; opacity: .9; } .f-office a { color: inherit; font-weight: 700; text-decoration: none; }
 .f-txt { display: flex; flex-direction: column; min-width: 0; } .f-txt b { color: #fff; font-size: .86rem; } .f-txt span { font-size: .7rem; color: #8e8e97; }
 .wa-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .3rem; background: #25D366; color: #fff; font-weight: 800; font-size: .8rem; padding: .42rem .8rem; border-radius: 999px; text-decoration: none; }
 .f-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem .8rem; margin: .7rem 0 .4rem; padding-top: .6rem; border-top: 1px solid #26262c; }

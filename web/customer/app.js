@@ -108,6 +108,7 @@ function siteFooter() {
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Zm4 3.5a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 8 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 12 9Zm4 0a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 16 9Z"/></svg><span>واتساب</span></a>`
       : html`<a class="wa-btn" href="tel:${state.meta?.support || ''}">📞 <span>اتصل بنا</span></a>`}
     </div>
+    ${(() => { const oc = state.meta?.officeContacts?.[state.cityId]; const tel = oc?.support || oc?.phone; return tel ? html`<div class="f-office">🏢 ${oc.office}: <a href="tel:${tel}" dir="ltr">📞 ${tel}</a>${oc.whatsapp ? html` · <a href="https://wa.me/${oc.whatsapp.replace(/^0/, '249').replace(/[^0-9]/g, '')}" target="_blank" rel="noopener" dir="ltr">💬 ${oc.whatsapp}</a>` : ''}</div>` : ''; })()}
     <div class="f-links"><a href="#/chat">💬 محادثة الموظفين</a>${canOfferInstall() ? html`<a href="#" data-act="install">📲 تحميل التطبيق</a>` : ''}<a href="/merchant/#/register">سجّل متجرك</a><a href="/courier/#/register">انضم كمندوب</a><a href="/merchant/#/promote">أعلن معنا</a><a href="/legal/terms.html">الشروط</a><a href="/legal/privacy.html">الخصوصية</a></div>
     <div class="f-bottom">© ${year} زول فود — جميع الحقوق محفوظة</div>
   </footer>`;

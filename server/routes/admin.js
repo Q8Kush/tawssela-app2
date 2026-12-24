@@ -213,6 +213,7 @@ export function registerAdmin(r) {
       chats: managerWaiting(user),
       aiApprovals: user.role === 'super_admin' ? q.get("SELECT COUNT(*) AS n FROM ai_approvals WHERE status = 'pending'").n + q.get("SELECT COUNT(*) AS n FROM ai_tasks WHERE status = 'escalated'").n : 0,
       myTasks: user.role === 'staff' ? q.get("SELECT COUNT(*) AS n FROM staff_tasks WHERE user_id = ? AND status = 'open'", user.id).n : 0,
+      staffDevices: user.role === 'super_admin' || user.execDirector ? q.get(`SELECT COUNT(*) AS n FROM staff_device_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND u.status = 'active' AND r.user_id != ? ${user.role === 'super_admin' ? '' : 'AND u.exec_director = 0'}`, user.id).n : 0,
     };
   });
 
@@ -1052,7 +1053,7 @@ export function registerAdmin(r) {
       chatDesks: (() => { try { return JSON.parse(u.chat_desks || '[]'); } catch { return []; } })(),
       section: u.admin_section || '', officeId: u.office_id || null, execDirector: !!u.exec_director,
     })),
-    offices: q.all("SELECT id, name, kind, status, city_id FROM offices WHERE status != 'closed' ORDER BY sort, id"),
+    offices: q.all("SELECT id, name, kind, status, city_id FROM offices WHERE status != 'closed' ORDER BY sort, id").map((o) => ({ ...o, cityIds: q.all('SELECT city_id FROM office_cities WHERE office_id = ?', o.id).map((x) => x.city_id) })),
     sections: Object.fromEntries(Object.entries(SECTIONS).map(([k, x]) => [k, { title: x.title, perms: x.perms, desks: x.desks || [], ai: x.ai.map((e) => ({ key: e, name: EMP[e].name, title: EMP[e].title, avatar: EMP[e].avatar })) }])),
     desks: Object.entries(EMP).map(([key, e]) => ({ key, name: e.name, title: e.title, avatar: e.avatar })),
     permissions: ASSIGNABLE_PERMISSIONS,

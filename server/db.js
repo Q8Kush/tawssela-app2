@@ -1162,7 +1162,11 @@ const MIGRATIONS = [
   ['users', 'admin_section', 'TEXT'],
   ['users', 'office_id', 'INTEGER'], // «مكاتبنا»: the office (HQ or a city) a staff member works in; their department is admin_section
   ['users', 'exec_director', 'INTEGER NOT NULL DEFAULT 0'],
-  ['users', 'base_salary', 'INTEGER'], // «الرواتب»: monthly base salary of a staff member (NULL: the default in payroll settings) // the executive director: sees «مكاتبنا» with the owner
+  ['users', 'base_salary', 'INTEGER'],
+  ['users', 'staff_device', 'TEXT'], // the one computer (one-way hash) a staff member may sign in from — the office computer
+  ['users', 'staff_device_label', 'TEXT'],
+  ['users', 'staff_device_at', 'TEXT'],
+  ['sessions', 'device', 'TEXT'], // the device a staff session was opened on (it dies when the account moves to another device) // «الرواتب»: monthly base salary of a staff member (NULL: the default in payroll settings) // the executive director: sees «مكاتبنا» with the owner
   ['sessions', 'viewer_id', 'INTEGER'], // a read-only «شوف بعينه» session: the owner/executive watching this staff member's screen // the one admin section a staff member works in (ops, partners, money, support, content) // which AI employees' conversations this human staff member takes over (e.g. ["sarah","omar"])
   ['chat_threads', 'desk_staff_id', 'INTEGER'], // the human desk employee the conversation was handed to
   ['chat_threads', 'human_level', 'TEXT'], // 'desk' (specialist human) | 'management' (the general manager)
@@ -1297,7 +1301,8 @@ export function openDb(file = config.dbFile) {
     CREATE TABLE IF NOT EXISTS offices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'city' CHECK (kind IN ('hq','city')),
       city_id INTEGER REFERENCES cities(id), manager_id INTEGER REFERENCES users(id), depts TEXT NOT NULL DEFAULT '[]', address TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
       work_start TEXT NOT NULL DEFAULT '08:00', work_end TEXT NOT NULL DEFAULT '16:00', work_days TEXT NOT NULL DEFAULT '6,0,1,2,3,4',
-      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','planned','closed')), sort INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','planned','closed')), sort INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      support_phone TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS idx_offices_city ON offices(city_id) WHERE city_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS staff_presence (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
       active_min INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day));
@@ -1316,10 +1321,16 @@ export function openDb(file = config.dbFile) {
     CREATE TABLE IF NOT EXISTS staff_day_marks (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('present','excused','sick','leave','absent','late_ok')), note TEXT NOT NULL DEFAULT '', by_id INTEGER NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, day));
+    CREATE TABLE IF NOT EXISTS office_cities (office_id INTEGER NOT NULL REFERENCES offices(id) ON DELETE CASCADE, city_id INTEGER NOT NULL UNIQUE REFERENCES cities(id), PRIMARY KEY (office_id, city_id));
+    CREATE TABLE IF NOT EXISTS staff_device_requests (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, device TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+      ip TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), decided_by INTEGER, decided_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_staff_device_req ON staff_device_requests(status, user_id);
     CREATE TABLE IF NOT EXISTS payroll_runs (month TEXT PRIMARY KEY, data TEXT NOT NULL, total INTEGER NOT NULL, approved_by INTEGER NOT NULL, approved_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS idem_keys (user_id INTEGER NOT NULL, key TEXT NOT NULL, route TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, key, route));`);
   // automatic warnings (lateness) are written once per key — the column came after the table (Dec 2026)
   if (!db.prepare('PRAGMA table_info(staff_reviews)').all().some((c) => c.name === 'auto_key')) db.exec('ALTER TABLE staff_reviews ADD COLUMN auto_key TEXT');
+  // the office's customer-service and WhatsApp numbers (shown to customers of its cities) — added after the table
+  for (const col of ['support_phone', 'whatsapp']) if (!db.prepare('PRAGMA table_info(offices)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE offices ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_reviews_auto ON staff_reviews(auto_key) WHERE auto_key IS NOT NULL');
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.function('ar_norm', { deterministic: true }, (v) => arNorm(v));

@@ -7,7 +7,7 @@ import { q, tx, getSetting } from '../db.js';
 import { bad, forbidden, HttpError, notFound, mimeFor } from '../lib/http.js';
 import { v, parse, phone, password } from '../lib/validate.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, loadUser, hasPerm, canAccessCity, audit, createSession, revokeSessions, trackStream, closeUserStreams, sessionPolicy } from '../lib/auth.js';
-import { err, needsRehash, burnPasswordCheck, limit } from '../lib/security.js';
+import { err, needsRehash, burnPasswordCheck, limit, deviceLabel } from '../lib/security.js';
 import { consumePhoneTicket } from './otp.js';
 import { logAuth } from '../lib/authlog.js';
 import { saveDataUrl, privatePath } from '../lib/files.js';
@@ -86,6 +86,31 @@ function courierDevice(u, deviceId, { ip, ua }) {
   throw err(403, 'الجهاز ده جديد على حسابك. حساب المندوب يشتغل في جهاز واحد بس، وطلبك وصل الإدارة — أول ما يوافقوا سجّل دخولك من هنا', 'This is a new phone for your account. Your request was sent to the admins; sign in again once they approve it.', { code: 'DEVICE_PENDING' });
 }
 
+/**
+ * «مكاتبنا»: staff sign in from one computer only — the office computer — so attendance is measured in one place.
+ * Any device that is not the approved one (the very first one too) waits for the management (the owner, or the
+ * executive director for other staff) to approve it; approving a new one signs the old device out.
+ */
+function staffDevice(u, deviceId, { ip, ua }) {
+  // on unless the owner turns it off (the automated tests run with STAFF_DEVICE_LOCK=off, except the device tests)
+  if (getSetting('staff_device_lock', process.env.STAFF_DEVICE_LOCK !== 'off') === false) return null;
+  if (!deviceId) throw err(400, 'حدّث الصفحة (اقفلها وافتحها) وبعدها سجّل دخولك', 'Please reload the page, then sign in.');
+  const dv = crypto.createHash('sha256').update(`staff-device:${deviceId}`).digest('hex').slice(0, 40);
+  if (u.staff_device === dv) return dv;
+  const label = deviceLabel(String(ua || ''));
+  if (!q.get("SELECT 1 FROM staff_device_requests WHERE user_id = ? AND device = ? AND status = 'pending'", u.id, dv)) {
+    q.run('INSERT INTO staff_device_requests(user_id, device, label, ip) VALUES (?,?,?,?)', u.id, dv, label, ip || null);
+    logAuth(u.id, 'device_requested', { ip, ua });
+    const bosses = q.all("SELECT id FROM users WHERE status = 'active' AND (role = 'super_admin' OR (role = 'staff' AND exec_director = 1 AND ? = 0)) AND id != ?", u.exec_director ? 1 : 0, u.id);
+    for (const b of bosses) notify(b.id, `💻 ${u.name} يطلب الدخول من ${u.staff_device ? 'جهاز جديد' : 'جهاز لأول مرة'}`, `${label}${ip ? ` · ${ip}` : ''} — وافق لو ده كمبيوتر المكتب`, `#/offices/staff/${u.id}`);
+    publish('admin', 'badges', {});
+  }
+  throw err(403, u.staff_device
+    ? 'الجهاز ده ما معتمد لحسابك. الدخول بيكون من كمبيوتر المكتب بس — طلبك وصل الإدارة، وأول ما يوافقوا سجّل دخولك من هنا.'
+    : 'أول دخول لحسابك محتاج موافقة الإدارة على الجهاز (كمبيوتر المكتب). طلبك وصل — أول ما يوافقوا سجّل دخولك من هنا.',
+  'This device is not approved for your account. Your request was sent to the management; sign in again once they approve it.', { code: 'DEVICE_PENDING' });
+}
+
 export function registerAuth(r) {
   r.post('/api/auth/login', ({ body, ip, ua }) => {
     const b = parse({ phone, password: v.str({ min: 1, max: 72, trim: false }), portal: v.oneOf(Object.keys(PORTAL_ROLES)), deviceId: deviceIdField }, body);
@@ -107,7 +132,8 @@ export function registerAuth(r) {
         logAuth(u.id, 'login_blocked_unapproved', { ip, ua });
         throw err(403, 'هذا الحساب غير معتمد من المدير العام للدخول إلى لوحة الإدارة', 'This account is not approved by the owner for the admin portal.');
       }
-      const token = createSession(u, { ip, ua });
+      const device = staffDevice(u, b.deviceId, { ip, ua });
+      const token = createSession(u, { ip, ua, device });
       logAuth(u.id, 'login_success', { ip, ua });
       return { token, user: publicUser(loadUser(token)), session: { idleMin: sessionPolicy().idleMin } };
     }

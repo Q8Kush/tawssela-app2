@@ -28,44 +28,59 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
     const hq = d.offices.filter((o) => o.kind === 'hq'), cities = d.offices.filter((o) => o.kind === 'city');
     const card = (o) => html`<a class="card of-card ${o.status}" href="#/offices/${o.id}">
       <div class="row between"><h3>${o.kind === 'hq' ? '🏛️' : '🏢'} ${o.name}</h3>${o.status === 'planned' ? html`<span class="badge">قريباً</span>` : html`<span class="badge green">شغّال</span>`}</div>
+      ${o.cities?.length > 1 ? html`<div class="small">📍 ${o.city}</div>` : ''}
       <div class="tiny muted">${o.manager ? `مدير المكتب: ${o.manager.name}` : 'ما في مدير مكتب لسه'} · ${o.workStart}–${o.workEnd}</div>
+      ${o.phone || o.supportPhone || o.whatsapp ? html`<div class="tiny" dir="auto">${o.phone ? `☎️ ${o.phone}` : ''}${o.supportPhone ? ` · 🎧 ${o.supportPhone}` : ''}${o.whatsapp ? ` · 💬 ${o.whatsapp}` : ''}</div>` : html`<div class="tiny muted">ما في أرقام تواصل لسه</div>`}
       <div class="of-chips">${o.depts.map((k) => html`<span class="chip sm">${d.depts[k]?.icon} ${d.depts[k]?.title}</span>`)}</div>
       <div class="of-stats"><div><b class="num">${o.staff}</b><span>موظف</span></div><div><b class="num" style="color:var(--green)">${o.online}</b><span>شغّال هسة</span></div><div><b class="num">${nf.format(o.numbers.orders)}</b><span>طلب اليوم</span></div><div><b class="num">${nf.format(o.numbers.delivered)}</b><span>اتوصّل</span></div></div>
       ${o.onLeave ? html`<div class="tiny" style="color:var(--blue)">🌴 ${o.onLeave} في إجازة اليوم</div>` : ''}</a>`;
     mount(c, html`<div class="alert info" style="margin-bottom:1rem">🔒 القسم ده بتشوفه انت والمدير التنفيذي بس. المكتب الرئيسي فيه الأقسام المركزية (المالية والتسويق) لكل المدن، ومكتب كل مدينة فيه شغل الأرض (العمليات، خدمة العملاء، الشركاء). أي فتح لملف موظف بيتسجّل في سجل النشاط.</div>
+      ${d.devices?.length ? html`<section class="card" style="border:1px solid var(--orange);margin-bottom:1rem"><h3 style="margin:0 0 .5rem">💻 طلبات دخول من جهاز جديد (${d.devices.length})</h3>
+        <p class="tiny muted" style="margin:0 0 .5rem">الموظفين بيدخلوا من كمبيوتر المكتب بس. وافق بس لو ده كمبيوتر المكتب — الموافقة بتطلّع الموظف من جهازه القديم.</p>
+        ${d.devices.map((r) => html`<div class="of-log"><b>${r.name}</b><span class="small grow">${r.has_device ? `جهاز جديد بدل «${r.current_label}»` : 'أول جهاز'} — ${r.label}${r.ip ? html` · <span dir="ltr">${r.ip}</span>` : ''} · ${timeAgo(r.created_at)}</span>
+          <button class="btn btn-sm btn-primary" data-act="devok" data-id="${r.id}">✅ وافق</button><button class="btn btn-sm btn-ghost" data-act="devno" data-id="${r.id}">رفض</button></div>`)}</section>` : ''}
       ${hq.length ? html`<h3 class="of-h">المكتب الرئيسي</h3><div class="of-grid">${hq.map(card)}</div>` : ''}
       <h3 class="of-h">مكاتب المدن</h3><div class="of-grid">${cities.length ? cities.map(card) : html`<div class="empty">ما في مكاتب مدن لسه</div>`}</div>
       ${d.closed.length ? html`<p class="tiny muted" style="margin-top:1rem">مكاتب مقفولة: ${d.closed.map((o) => o.name).join('، ')}</p>` : ''}`);
     document.querySelector('#newoff')?.addEventListener('click', () => officeForm());
+    bind(c, {
+      devok: (el) => busy(el, async () => { await api.post(`/api/offices/devices/${el.dataset.id}/decide`, { approve: true }); toast('اتعتمد الجهاز', 'success'); router.run(); }),
+      devno: (el) => busy(el, async () => { await api.post(`/api/offices/devices/${el.dataset.id}/decide`, { approve: false }); toast('اترفض الطلب', 'success'); router.run(); }),
+    });
   }
 
   function officeForm(o = null) {
     const d = meta;
-    const taken = new Set(d.offices.filter((x) => x.cityId && x.id !== o?.id).map((x) => x.cityId));
-    const v = { name: '', cityId: null, depts: ['ops', 'support', 'partners'], workStart: '08:00', workEnd: '16:00', workDays: [6, 0, 1, 2, 3, 4], address: '', phone: '', status: 'active', manager: null, ...o };
+    const takenBy = new Map(); for (const x of d.offices) if (x.id !== o?.id) for (const c of x.cityIds || []) takenBy.set(c, x.name);
+    const v = { name: '', cityIds: [], supportPhone: '', whatsapp: '', depts: ['ops', 'support', 'partners'], workStart: '08:00', workEnd: '16:00', workDays: [6, 0, 1, 2, 3, 4], address: '', phone: '', status: 'active', manager: null, ...o };
     const m = modal({ title: o ? `تعديل ${o.name}` : 'مكتب جديد', wide: true, body: html`<form id="of"><div class="grid grid-2">
       <div class="field"><label>اسم المكتب</label><input class="input" name="name" required minlength="2" value="${v.name}" placeholder="مثلاً: مكتب كسلا"></div>
-      <div class="field"><label>المدينة</label><select class="input" name="cityId" id="ofcity"><option value="">بدون مدينة — مكتب رئيسي / مركزي لكل المدن</option>${d.cities.filter((c) => !taken.has(c.id)).map((c) => html`<option value="${c.id}" ${v.cityId === c.id ? 'selected' : ''}>${c.name_ar}${c.active ? '' : ' (قريباً)'}</option>`)}</select></div>
+      <div class="field"><label>هاتف المكتب</label><input class="input" name="phone" dir="ltr" inputmode="tel" value="${v.phone || ''}" placeholder="0912345678"></div>
       <div class="field"><label>بداية الدوام</label><input class="input" type="time" name="workStart" value="${v.workStart}"></div>
       <div class="field"><label>نهاية الدوام</label><input class="input" type="time" name="workEnd" value="${v.workEnd}"></div>
       <div class="field"><label>العنوان</label><input class="input" name="address" value="${v.address || ''}"></div>
-      <div class="field"><label>هاتف المكتب</label><input class="input" name="phone" dir="ltr" value="${v.phone || ''}"></div>
+      <div class="field"><label>رقم خدمة العملاء</label><input class="input" name="supportPhone" dir="ltr" inputmode="tel" value="${v.supportPhone || ''}"></div>
+      <div class="field"><label>واتساب المكتب</label><input class="input" name="whatsapp" dir="ltr" inputmode="tel" value="${v.whatsapp || ''}"></div>
       <div class="field"><label>مدير المكتب</label><select class="input" name="managerId"><option value="">— ما في —</option>${d.staff.map((s) => html`<option value="${s.id}" ${v.manager?.id === s.id ? 'selected' : ''}>${s.name}</option>`)}</select></div>
       <div class="field"><label>الحالة</label><select class="input" name="status"><option value="active" ${v.status === 'active' ? 'selected' : ''}>شغّال</option><option value="planned" ${v.status === 'planned' ? 'selected' : ''}>قريباً</option>${o ? html`<option value="closed">مقفول</option>` : ''}</select></div></div>
+      <div class="field"><label>المدن اللي بيخدمها المكتب <span class="tiny muted">(فاضي = مكتب رئيسي / مركزي لكل المدن)</span></label><div class="grid grid-4" style="gap:.2rem" id="ofcities">${d.cities.map((c) => html`<label class="check small" ${takenBy.has(c.id) ? html`title="تابعة لـ ${takenBy.get(c.id)}" style="opacity:.45"` : ''}><input type="checkbox" name="cityIds" data-multi="1" data-type="number" value="${c.id}" ${v.cityIds.includes(c.id) ? 'checked' : ''} ${takenBy.has(c.id) ? 'disabled' : ''}> ${c.name_ar}${c.active ? '' : ' (قريباً)'}</label>`)}</div>
+        <p class="tiny muted">الأرقام بتظهر للعملاء في المدن دي في «تواصل معنا».</p></div>
       <div class="field"><label>أقسام المكتب</label><div class="grid grid-3" style="gap:.3rem">${Object.entries(d.depts).map(([k, x]) => html`<label class="check small"><input type="checkbox" name="depts" data-multi="1" value="${k}" ${v.depts.includes(k) ? 'checked' : ''}> ${x.icon} ${x.title}</label>`)}</div></div>
       <div class="field"><label>أيام الدوام</label><div class="row wrap" style="gap:.3rem">${[6, 0, 1, 2, 3, 4, 5].map((i) => html`<label class="check small"><input type="checkbox" name="workDays" data-multi="1" data-type="number" value="${i}" ${v.workDays.includes(i) ? 'checked' : ''}> ${DAYS_AR[i]}</label>`)}</div></div></form>`,
     foot: html`<button class="btn btn-primary" id="ok">حفظ</button><button class="btn btn-ghost" data-close>إلغاء</button>` });
     const f = m.el.querySelector('#of');
-    m.el.querySelector('#ofcity').addEventListener('change', (e) => {
+    m.el.querySelector('#ofcities').addEventListener('change', (e) => {
+      if (o) return;
+      const checked = [...f.querySelectorAll('[name=cityIds]:checked')];
       const name = f.querySelector('[name=name]'); const c = d.cities.find((x) => String(x.id) === e.target.value);
-      if (c && !name.value) name.value = `مكتب ${c.name_ar}`;
-      f.querySelectorAll('[name=depts]').forEach((i) => { i.checked = (c ? ['ops', 'support', 'partners'] : ['money', 'content']).includes(i.value); });
+      if (c && e.target.checked && !name.value) name.value = `مكتب ${c.name_ar}`;
+      f.querySelectorAll('[name=depts]').forEach((i) => { i.checked = (checked.length ? ['ops', 'support', 'partners'] : ['money', 'content']).includes(i.value); });
     });
     m.el.querySelector('#ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
       if (!f.reportValidity()) return;
       const b = formData(f);
       if (!b.depts?.length) throw new Error('اختر قسم واحد على الأقل');
-      const body = { name: b.name, cityId: b.cityId ? Number(b.cityId) : undefined, depts: b.depts, managerId: b.managerId ? Number(b.managerId) : undefined, address: b.address || '', phone: b.phone || '', workStart: b.workStart || undefined, workEnd: b.workEnd || undefined, workDays: b.workDays, status: b.status };
+      const body = { name: b.name, cityIds: b.cityIds || [], depts: b.depts, managerId: b.managerId ? Number(b.managerId) : undefined, address: b.address || '', phone: b.phone || '', supportPhone: b.supportPhone || '', whatsapp: b.whatsapp || '', workStart: b.workStart || undefined, workEnd: b.workEnd || undefined, workDays: b.workDays, status: b.status };
       if (o) await api.put(`/api/offices/${o.id}`, body); else await api.post('/api/offices', body);
       m.close(); toast('اتحفظ المكتب', 'success'); meta = null; router.run();
     }));
@@ -81,7 +96,8 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
     const n = o.numbers;
     mount(c, html`<div class="row between wrap" style="gap:.5rem;margin-bottom:.8rem"><a class="btn btn-sm btn-ghost" href="#/offices">→ كل المكاتب</a>
         <div class="row" style="gap:.4rem">${isGM() ? html`<button class="btn btn-sm btn-outline" data-act="edit">✏️ تعديل المكتب</button><a class="btn btn-sm btn-outline" href="#/staff">👥 إضافة موظف</a>` : ''}</div></div>
-      <p class="small muted" style="margin:0 0 .8rem">${o.manager ? `مدير المكتب: ${o.manager.name}` : 'ما في مدير مكتب'} · الدوام ${o.workStart}–${o.workEnd} (${o.workDays.map((i) => DAYS_AR[i]).join('، ')})${o.address ? ` · ${o.address}` : ''}${o.phone ? ` · ${o.phone}` : ''}</p>
+      <p class="small muted" style="margin:0 0 .3rem">${o.city ? `📍 ${o.city} · ` : ''}${o.manager ? `مدير المكتب: ${o.manager.name}` : 'ما في مدير مكتب'} · الدوام ${o.workStart}–${o.workEnd} (${o.workDays.map((i) => DAYS_AR[i]).join('، ')})${o.address ? ` · ${o.address}` : ''}</p>
+      <p class="small" style="margin:0 0 .8rem">${o.phone ? html`☎️ المكتب <a href="tel:${o.phone}" dir="ltr">${o.phone}</a> ` : ''}${o.supportPhone ? html`· 🎧 خدمة العملاء <a href="tel:${o.supportPhone}" dir="ltr">${o.supportPhone}</a> ` : ''}${o.whatsapp ? html`· 💬 واتساب <span dir="ltr">${o.whatsapp}</span>` : ''}${!o.phone && !o.supportPhone && !o.whatsapp ? html`<span class="muted">ما في أرقام تواصل — ${isGM() ? 'أضفها من «تعديل المكتب»' : 'المدير العام بيضيفها'}</span>` : ''}</p>
       <div class="kpi-grid">${kpi('🧾', o.kind === 'hq' ? 'طلبات اليوم (كل المدن)' : 'طلبات اليوم', nf.format(n.orders), `اتوصّل ${nf.format(n.delivered)} · اتلغى ${nf.format(n.cancelled)}`)}
         ${kpi('💵', 'رسوم التوصيل المكتملة', money(n.fees))}${kpi('🛵', 'المناديب', nf.format(n.couriers), `متصل هسة ${nf.format(n.couriersOnline)}`)}
         ${kpi('🏪', 'المتاجر المعتمدة', nf.format(n.stores), n.pendingStores ? html`<span class="red bold">${n.pendingStores} منتظر الاعتماد</span>` : 'ما في متجر منتظر', n.pendingStores || n.complaints ? 'alert' : '')}</div>
@@ -137,12 +153,17 @@ export function createOffices({ api, st, shell, denied, router, isGM, isBoss, mo
       <section class="card of-head"><span class="of-av big">${initial(s.name)}</span><div class="grow"><h2 style="margin:0">${s.name} ${dot(s.today)}</h2>
         <div class="small muted">${s.deptTitle ? `قسم ${s.deptTitle}` : 'بدون قسم'}${s.office ? ` · ${s.office.name}` : ''}${s.execDirector ? ' · ⭐ المدير التنفيذي' : ''} · ${s.cities.length ? s.cities.map((x) => x.name_ar).join('، ') : 'كل المدن'}</div>
         <div class="tiny muted">${s.today.onLeave ? `🌴 في إجازة لحد ${s.today.onLeave.until} — البديل ${s.today.onLeave.cover}` : s.today.firstAt ? `دخل اليوم ${localTime(s.today.firstAt)} · شغّال ${hrs(s.today.activeMin)}${s.today.online ? ' · 🟢 شغّال هسة' : ''}` : 'ما دخل اليوم'}${s.status !== 'active' ? ' · ⛔ الحساب موقوف' : ''}</div>
+        <div class="tiny" style="margin-top:.3rem">💻 ${s.device ? html`الجهاز المعتمد: <b>${s.device.label}</b> (من ${fmtDateTime(s.device.at)}) ${self ? '' : html`<button class="linkbtn" data-act="devreset">إلغاء الربط</button>`}` : html`<span class="red">ما في جهاز معتمد — ما بيقدر يدخل لحدي ما توافق على جهاز</span>`}</div>
+        ${s.deviceReqs?.length && !self ? html`<div style="margin-top:.4rem">${s.deviceReqs.map((r) => html`<div class="alert warn" style="padding:.4rem .6rem;margin-top:.3rem">💻 طلب دخول من ${r.label}${r.ip ? html` · <span dir="ltr">${r.ip}</span>` : ''} · ${timeAgo(r.created_at)} <button class="btn btn-sm btn-primary" data-act="devok" data-id="${r.id}">وافق</button> <button class="btn btn-sm btn-ghost" data-act="devno" data-id="${r.id}">رفض</button></div>`)}</div>` : ''}
         ${s.covers.length ? html`<div class="tiny" style="margin-top:.3rem">${s.covers.map((x) => html`<span class="badge blue">🔁 ${x.user_id === s.id ? `إجازة ${x.from_day} → ${x.to_day} · البديل ${x.cover_name}` : `بديل لـ ${x.user_name} ${x.from_day} → ${x.to_day}`} ${self ? '' : html`<button class="linkbtn" data-act="cancelcover" data-id="${x.id}">إلغاء</button>`}</span> `)}</div>` : ''}</div></section>
       <nav class="hubtabs" style="margin:1rem 0">${tabs.map(([k, l]) => html`<a href="#/offices/staff/${s.id}?tab=${k}" class="${tab === k ? 'active' : ''}">${l}</a>`)}</nav>
       ${body[tab] || body.perf}`);
     let oldest = s.activity.at(-1)?.id;
     bind(c, {
       task: () => taskForm(s),
+      devok: (el) => busy(el, async () => { await api.post(`/api/offices/devices/${el.dataset.id}/decide`, { approve: true }); toast('اتعتمد الجهاز', 'success'); router.run(); }),
+      devno: (el) => busy(el, async () => { await api.post(`/api/offices/devices/${el.dataset.id}/decide`, { approve: false }); router.run(); }),
+      devreset: async () => { if (await confirmDialog({ title: 'إلغاء ربط الجهاز', message: `${s.name} بيطلع من الجهاز فوراً، وأول دخول بعدها محتاج موافقتك على جهاز.`, danger: true, confirmText: 'إلغاء الربط' })) { try { await api.post(`/api/offices/staff/${s.id}/device/reset`); router.run(); } catch (e) { errorToast(e); } } },
       review: (el) => reviewForm(s, el.dataset.kind),
       cover: () => coverForm(s),
       cancelcover: async (el) => { if (await confirmDialog({ title: 'إلغاء الإجازة / البديل', message: 'متأكد؟', confirmText: 'إلغاء' })) { try { await api.del(`/api/offices/covers/${el.dataset.id}`); router.run(); } catch (e) { errorToast(e); } } },

@@ -1,4 +1,5 @@
 // Public catalog & discovery endpoints (no auth required).
+import { cityContacts } from '../lib/offices.js';
 import { handoverPayload, handoverCode, handoverVisible, handoverRequired } from '../lib/handover.js';
 import { q, getSetting, arNorm } from '../db.js';
 import { bad, notFound } from '../lib/http.js';
@@ -75,6 +76,7 @@ export function registerPublic(r) {
     demo: getSetting('demo_mode', false),
     currency: 'ج.س',
     support: supportPhone(),
+    officeContacts: cityContacts(), // «مكاتبنا»: each city's office numbers (office, customer service, WhatsApp)
     whatsapp: waConfigured() ? businessNumber() : '',
     googleMapsKey: process.env.GOOGLE_MAPS_BROWSER_KEY || '',
     errands: errandConfig().enabled && !!platformBank()?.accountNo, // «وصّل لي» shown only when on and ZOL FOOD's account is set // browser key (restricted to our site) → Google map in the location picker

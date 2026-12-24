@@ -26,6 +26,14 @@ const st = { me: null, meta: null, badges: {}, collapsed: localStorage.getItem('
 let routeCtl = new AbortController();
 const can = (p) => st.me?.permissions.includes(p);
 const isGM = () => st.me?.role === 'super_admin';
+/** This computer's id for the one-computer rule (random, kept in this browser only; the server keeps a one-way hash of it). */
+function deviceId() {
+  try {
+    let d = localStorage.getItem('tw_admin_device');
+    if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40); localStorage.setItem('tw_admin_device', d); }
+    return d;
+  } catch { return ''; }
+}
 const isBoss = () => isGM() || (!!st.me?.execDirector && !st.me?.readOnly); // «مكاتبنا»: the owner + the executive director
 const cityName = (id) => st.meta.cities.find((c) => c.id === id)?.name_ar || '—';
 const visibleCities = () => st.meta.cities.filter((c) => isGM() || !st.me.cityIds.length || st.me.cityIds.includes(c.id));
@@ -40,7 +48,7 @@ const METHOD_AR = { cash_office: 'تسليم نقدي بالمكتب', bank_tran
 // Seven sections; each one is a page with tabs. Everyone sees only the sections and tabs their permissions allow.
 const HUBS = [
   ['home', '🏠', 'الرئيسية', [['overview', 'لوحة المؤشرات', null], ['reports', 'التقرير الشهري', ['orders.view', 'finance.view']], ['stats', 'الإحصاء والزيارات', 'staff.manage'], ['ai', 'المكتب الإلكتروني', 'staff.manage', 'aiApprovals']]],
-  ['offices', '🏢', 'مكاتبنا', [['offices', 'المكاتب', () => isBoss()], ['offices-rank', 'ترتيب المكاتب', () => isBoss()], ['offices-payroll', 'الرواتب', () => isBoss()]]],
+  ['offices', '🏢', 'مكاتبنا', [['offices', 'المكاتب', () => isBoss(), 'staffDevices'], ['offices-rank', 'ترتيب المكاتب', () => isBoss()], ['offices-payroll', 'الرواتب', () => isBoss()]]],
   ['ops', '🧾', 'العمليات', [['orders', 'الطلبات', 'orders.view', 'liveOrders'], ['errands', 'مشاوير وصّل لي', 'finance.view', 'errands'], ['review', 'مراجعة الإلغاء والتعثّر', 'orders.view', 'review'], ['cities', 'المدن والتسعير', 'cities.view'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['partners', '🤝', 'الشركاء والعملاء', [['merchants', 'التجار والمنشآت', 'merchants.view', 'merchants'], ['couriers', 'المناديب', 'couriers.view', 'couriersNav'], ['phones', 'العملاء وأرقام الهواتف', ['orders.view', 'couriers.view', 'merchants.view']], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
   ['money', '💰', 'المالية', [['fin', 'المركز المالي', 'finance.view'], ['reg-fees', 'رسوم التسجيل والأكواد', ['finance.view', 'merchants.view'], 'regFees'], ['wallet-topups', 'محافظ العملاء', 'finance.view', 'walletTopups'], ['payouts', 'الصرف اليومي', 'finance.view', 'payoutsNav'], ['statements', 'كشوف التسوية', 'finance.view', 'statements'], ['store-accounts', 'حسابات المنشآت', 'finance.view'], ['adjustments', 'التعديلات المالية', 'finance.view', 'adjustments'], ['fraud', 'الدرع المالي', 'finance.view', 'fraud'], ['assistant', '🤖 زميلك الإلكتروني', () => !!st.me?.section]]],
@@ -2053,7 +2061,7 @@ function staffForm(d, u = null) {
       <hr><div class="field"><label>🗂️ القسم المخصص للموظف</label>
         <select class="input" name="section" id="ssec"><option value="">بدون قسم محدد — يشوف كل ما تسمح به صلاحياته</option>${Object.entries(d.sections || {}).map(([k, x]) => html`<option value="${k}" ${v.section === k ? 'selected' : ''}>${x.title} — زميله الإلكتروني: ${x.ai.map((a) => `${a.avatar} ${a.name}`).join(' و')}</option>`)}</select>
         <p class="tiny muted">الموظف بيشوف القسم ده بس في لوحة الإدارة، وبيقدر يتكلم مع الموظف الإلكتروني في نفس المجال. اختيار القسم بيعبّي الصلاحيات المناسبة تلقائياً وتقدر تعدّلها.</p></div>
-      <div class="grid grid-2"><div class="field"><label>🏢 المكتب (مكاتبنا)</label><select class="input" name="officeId" id="soff"><option value="">بدون مكتب</option>${(d.offices || []).map((o) => html`<option value="${o.id}" data-city="${o.city_id || ''}" ${String(v.officeId || '') === String(o.id) ? 'selected' : ''}>${o.name}${o.status === 'planned' ? ' (قريباً)' : ''}</option>`)}</select>
+      <div class="grid grid-2"><div class="field"><label>🏢 المكتب (مكاتبنا)</label><select class="input" name="officeId" id="soff"><option value="">بدون مكتب</option>${(d.offices || []).map((o) => html`<option value="${o.id}" data-city="${(o.cityIds?.length ? o.cityIds : o.city_id ? [o.city_id] : []).join(',')}" ${String(v.officeId || '') === String(o.id) ? 'selected' : ''}>${o.name}${o.status === 'planned' ? ' (قريباً)' : ''}</option>`)}</select>
         <p class="tiny muted">مكتب مدينة بيحدد مدينة الموظف تلقائياً. المالية والتسويق مكانهم المكتب الرئيسي.</p></div>
         <div class="field"><label>⭐ المدير التنفيذي</label><label class="check"><input type="checkbox" name="execDirector" value="1" ${v.execDirector ? 'checked' : ''}> المدير التنفيذي — يشوف «مكاتبنا» وملفات كل الموظفين معاك</label>
         <p class="tiny muted">واحد بس في نفس الوقت. ما بيقدر يضيف موظفين، ولا يغيّر الحساب البنكي، ولا يعمل مكاتب جديدة.</p></div></div>
@@ -2078,7 +2086,8 @@ function staffForm(d, u = null) {
   m.el.querySelector('#soff')?.addEventListener('change', (e) => {
     const city = e.target.selectedOptions[0]?.dataset.city; if (!city) return;
     m.el.querySelector('#allc').checked = false; const box = m.el.querySelector('#cities'); box.style.opacity = '1'; box.style.pointerEvents = '';
-    f.querySelectorAll('[name=cityIds]').forEach((i) => { i.checked = i.value === city; });
+    const set = city.split(',');
+    f.querySelectorAll('[name=cityIds]').forEach((i) => { i.checked = set.includes(i.value); });
   });
   m.el.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => { const set = d.templates[b.dataset.tpl]; f.querySelectorAll('[name=permissions]').forEach((i) => { i.checked = set.includes(i.value); }); }));
   m.el.querySelector('#allc').addEventListener('change', (e) => { const box = m.el.querySelector('#cities'); box.style.opacity = e.target.checked ? '.4' : '1'; box.style.pointerEvents = e.target.checked ? 'none' : ''; });
@@ -2190,7 +2199,7 @@ function pageLogin({ query } = {}) {
       <p style="text-align:center;margin-top:.8rem"><a class="small orange bold" href="#" id="forgot">نسيت كلمة المرور؟</a></p>
 `);
     $('#forgot').addEventListener('click', (e) => { e.preventDefault(); modal({ title: 'نسيت كلمة المرور؟', body: html`<p>تواصل مع مالك المنصة ليصدر لك كلمة مرور مؤقتة من صفحة «الموظفون والصلاحيات».</p>` }); });
-    $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin' })); await boot(true); }); });
+    $('#lf').addEventListener('submit', (e) => { e.preventDefault(); busy($('#go'), async () => { api.setSession(await api.post('/api/auth/login', { ...formData($('#lf')), portal: 'admin', deviceId: deviceId() })); await boot(true); }); });
     return;
   }
   const passwordStep = () => {

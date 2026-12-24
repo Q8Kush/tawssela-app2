@@ -31,18 +31,68 @@ const parseJson = (s, d) => { try { return JSON.parse(s); } catch { return d; } 
 // ---------------- who may see «مكاتبنا» ----------------
 export const isOfficeBoss = (u) => !!u && (u.role === 'super_admin' || (u.role === 'staff' && !!u.execDirector && !u.readOnly));
 
+// ---------------- cities of an office ----------------
+// An office can serve several cities (owner, 24 Dec 2026: Khartoum, Bahri and Omdurman are one office — «مكتب الخرطوم الكبرى»).
+export const CAPITAL = ['khartoum', 'bahri', 'omdurman'];
+export const CAPITAL_NAME = 'مكتب الخرطوم الكبرى';
+export function officeCityIds(o) {
+  if (!o || o.kind !== 'city') return [];
+  const ids = q.all('SELECT city_id FROM office_cities WHERE office_id = ? ORDER BY city_id', o.id).map((r) => r.city_id);
+  return ids.length ? ids : o.city_id ? [o.city_id] : [];
+}
+export function setOfficeCities(officeId, ids) {
+  q.run('DELETE FROM office_cities WHERE office_id = ?', officeId);
+  for (const c of ids) q.run('INSERT INTO office_cities(office_id, city_id) VALUES (?,?)', officeId, c);
+  q.run('UPDATE offices SET city_id = ?, kind = ? WHERE id = ?', ids[0] || null, ids.length ? 'city' : 'hq', officeId);
+}
+const capitalCities = () => q.all(`SELECT id, active FROM cities WHERE slug IN (${CAPITAL.map(() => '?').join(',')}) ORDER BY sort, id`, ...CAPITAL);
+
 // ---------------- the offices made on first start ----------------
-/** Head office + one office per working city (and Khartoum / Bahri as «قريباً»). Once. */
+/** Head office + one office per working city, with Khartoum, Bahri and Omdurman together in one office. Once. */
 export function ensureOffices() {
-  if (q.get('SELECT 1 FROM offices LIMIT 1')) return 0;
+  if (q.get('SELECT 1 FROM offices LIMIT 1')) { mergeCapitalOnce(); return 0; }
   return tx(() => {
-    let n = 0;
+    let n = 0, sort = 1;
     q.run("INSERT INTO offices(name, kind, depts, sort) VALUES ('المكتب الرئيسي', 'hq', ?, 0)", JSON.stringify(HQ_DEPTS)); n++;
-    const cities = q.all("SELECT id, name_ar, slug, active FROM cities WHERE active = 1 OR slug IN ('khartoum','bahri') ORDER BY sort, id");
-    cities.forEach((c, i) => {
-      q.run("INSERT INTO offices(name, kind, city_id, depts, status, sort) VALUES (?, 'city', ?, ?, ?, ?)", `مكتب ${c.name_ar}`, c.id, JSON.stringify(CITY_DEPTS), c.active ? 'active' : 'planned', i + 1); n++;
-    });
+    const cap = capitalCities();
+    if (cap.length) {
+      const id = Number(q.run("INSERT INTO offices(name, kind, depts, status, sort) VALUES (?, 'city', ?, ?, ?)", CAPITAL_NAME, JSON.stringify(CITY_DEPTS), cap.some((c) => c.active) ? 'active' : 'planned', sort++).lastInsertRowid);
+      setOfficeCities(id, cap.map((c) => c.id)); n++;
+    }
+    const cities = q.all(`SELECT id, name_ar, active FROM cities WHERE active = 1 AND slug NOT IN (${CAPITAL.map(() => '?').join(',')}) ORDER BY sort, id`, ...CAPITAL);
+    for (const c of cities) {
+      const id = Number(q.run("INSERT INTO offices(name, kind, depts, status, sort) VALUES (?, 'city', ?, ?, ?)", `مكتب ${c.name_ar}`, JSON.stringify(CITY_DEPTS), 'active', sort++).lastInsertRowid);
+      setOfficeCities(id, [c.id]); n++;
+    }
+    q.run("INSERT OR IGNORE INTO settings(key, value) VALUES ('offices_capital_merged', 'true')");
     return n;
+  });
+}
+/** Offices made before the change: one office per city → Khartoum, Bahri and Omdurman become one office (their staff move with it). */
+export function mergeCapitalOnce() {
+  if (q.get("SELECT 1 FROM settings WHERE key = 'offices_capital_merged'")) return 0;
+  return tx(() => {
+    // every office's own city goes into office_cities
+    for (const o of q.all('SELECT id, city_id FROM offices WHERE city_id IS NOT NULL')) q.run('INSERT OR IGNORE INTO office_cities(office_id, city_id) VALUES (?,?)', o.id, o.city_id);
+    const cap = capitalCities();
+    const offices = q.all(`SELECT DISTINCT o.* FROM offices o JOIN office_cities oc ON oc.office_id = o.id WHERE oc.city_id IN (${cap.map(() => '?').join(',') || 'NULL'}) ORDER BY o.sort, o.id`, ...cap.map((c) => c.id));
+    let moved = 0;
+    if (offices.length) {
+      const keep = offices.find((o) => o.city_id === cap[0]?.id) || offices[0];
+      for (const o of offices) {
+        if (o.id === keep.id) continue;
+        q.run('UPDATE users SET office_id = ? WHERE office_id = ?', keep.id, o.id);
+        q.run('UPDATE staff_tasks SET office_id = ? WHERE office_id = ?', keep.id, o.id);
+        if (!keep.manager_id && o.manager_id) q.run('UPDATE offices SET manager_id = ? WHERE id = ?', o.manager_id, keep.id);
+        q.run('DELETE FROM office_cities WHERE office_id = ?', o.id);
+        q.run('DELETE FROM offices WHERE id = ?', o.id);
+        moved++;
+      }
+      setOfficeCities(keep.id, cap.map((c) => c.id));
+      q.run("UPDATE offices SET name = ?, status = CASE WHEN ? THEN 'active' ELSE status END WHERE id = ?", CAPITAL_NAME, cap.some((c) => c.active) ? 1 : 0, keep.id);
+    }
+    q.run("INSERT OR IGNORE INTO settings(key, value) VALUES ('offices_capital_merged', 'true')");
+    return moved;
   });
 }
 
@@ -193,16 +243,18 @@ const openTasks = (uid) => q.get("SELECT COUNT(*) AS n, SUM(CASE WHEN due_at IS 
 
 /** Numbers of an office's city (or all cities for the head office) for a Khartoum day. */
 export function officeNumbers(o, day = sdDay()) {
-  const city = o.kind === 'city' && o.city_id ? o.city_id : null;
-  const cw = city ? 'AND city_id = ?' : '';
-  const cp = city ? [city] : [];
+  const ids = officeCityIds(o);
+  const city = ids.length ? ids : null;
+  const inList = city ? `(${ids.map(() => '?').join(',')})` : '';
+  const cw = city ? `AND city_id IN ${inList}` : '';
+  const cp = city ? ids : [];
   const orders = q.get(`SELECT COUNT(*) AS total, SUM(status = 'DELIVERED') AS delivered, SUM(status IN ('CANCELLED','REJECTED')) AS cancelled,
       SUM(CASE WHEN status = 'DELIVERED' THEN delivery_fee ELSE 0 END) AS fees, SUM(CASE WHEN status = 'DELIVERED' THEN subtotal ELSE 0 END) AS gmv
     FROM orders WHERE ${LD('created_at')} = ? ${cw}`, day, ...cp);
   const stores = q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status = 'approved' ${cw}`, ...cp).n;
   const pendingStores = q.get(`SELECT COUNT(*) AS n FROM stores WHERE approval_status = 'pending' ${cw}`, ...cp).n;
-  const couriers = q.get(`SELECT COUNT(*) AS n, SUM(online) AS online FROM courier_profiles WHERE approval_status = 'approved' ${city ? 'AND city_id = ?' : ''}`, ...cp);
-  const complaints = q.get(`SELECT COUNT(*) AS n FROM complaints c WHERE c.status IN ('open','investigating','waiting_info') ${city ? 'AND EXISTS (SELECT 1 FROM orders o WHERE o.id = c.order_id AND o.city_id = ?)' : ''}`, ...cp).n;
+  const couriers = q.get(`SELECT COUNT(*) AS n, SUM(online) AS online FROM courier_profiles WHERE approval_status = 'approved' ${cw}`, ...cp);
+  const complaints = q.get(`SELECT COUNT(*) AS n FROM complaints c WHERE c.status IN ('open','investigating','waiting_info') ${city ? `AND EXISTS (SELECT 1 FROM orders o WHERE o.id = c.order_id AND o.city_id IN ${inList})` : ''}`, ...cp).n;
   return { orders: orders.total || 0, delivered: orders.delivered || 0, cancelled: orders.cancelled || 0, fees: orders.fees || 0, gmv: orders.gmv || 0,
     stores, pendingStores, couriers: couriers.n || 0, couriersOnline: couriers.online || 0, complaints };
 }
@@ -214,9 +266,10 @@ export function officeMembers(o) {
 export function officeCard(o) {
   const members = officeMembers(o);
   const manager = o.manager_id ? q.get('SELECT id, name FROM users WHERE id = ?', o.manager_id) : null;
-  const city = o.city_id ? q.get('SELECT name_ar, active FROM cities WHERE id = ?', o.city_id) : null;
-  return { id: o.id, name: o.name, kind: o.kind, cityId: o.city_id, city: city?.name_ar || null, status: o.status, depts: parseJson(o.depts, []), manager,
-    address: o.address, phone: o.phone, workStart: o.work_start, workEnd: o.work_end, workDays: workDays(o),
+  const ids = officeCityIds(o);
+  const cities = ids.map((id) => q.get('SELECT id, name_ar, active FROM cities WHERE id = ?', id)).filter(Boolean);
+  return { id: o.id, name: o.name, kind: o.kind, cityId: o.city_id, cityIds: ids, city: cities.map((c) => c.name_ar).join('، ') || null, cities, status: o.status, depts: parseJson(o.depts, []), manager,
+    address: o.address, phone: o.phone, supportPhone: o.support_phone || '', whatsapp: o.whatsapp || '', workStart: o.work_start, workEnd: o.work_end, workDays: workDays(o),
     staff: members.length, online: members.filter((m) => m.today.online).length, onLeave: members.filter((m) => m.today.onLeave).length, numbers: officeNumbers(o) };
 }
 export function officeDetail(o) {
@@ -240,9 +293,12 @@ export function staffFile(userId) {
   const covers = q.all(`SELECT c.*, a.name AS user_name, b.name AS cover_name FROM staff_covers c JOIN users a ON a.id = c.user_id JOIN users b ON b.id = c.cover_id
     WHERE (c.user_id = ? OR c.cover_id = ?) AND c.cancelled_at IS NULL AND c.to_day >= ? ORDER BY c.from_day`, u.id, u.id, sdDay());
   const sessions = q.all("SELECT created_at, last_seen_at, user_agent FROM sessions WHERE user_id = ? AND kind = 'admin' ORDER BY id DESC LIMIT 10", u.id);
+  const dev = q.get('SELECT staff_device_label, staff_device_at FROM users WHERE id = ?', u.id);
+  const deviceReqs = q.all("SELECT id, label, ip, created_at FROM staff_device_requests WHERE user_id = ? AND status = 'pending' ORDER BY id DESC", u.id);
   return { ...staffRow(u), email: u.email, office, cities, deptTitle: DEPTS[u.admin_section]?.title || null, ai: DEPTS[u.admin_section]?.ai || [],
     today: todayState(u), performance: performance(u), attendance: attendance(u.id), tasks, reviews, covers, activity: activity(u.id, { limit: 60 }),
-    lastLogins: sessions.map((s) => ({ at: s.created_at, lastSeen: s.last_seen_at })) };
+    lastLogins: sessions.map((s) => ({ at: s.created_at, lastSeen: s.last_seen_at })),
+    device: dev?.staff_device_label ? { label: dev.staff_device_label, at: dev.staff_device_at } : null, deviceReqs };
 }
 
 // ---------------- ranking ----------------
@@ -251,9 +307,9 @@ export function ranking(days = 30) {
   const offices = q.all("SELECT * FROM offices WHERE status = 'active' ORDER BY sort, id");
   const from = addDays(sdDay(), -(days - 1));
   const rows = offices.map((o) => {
-    const city = o.kind === 'city' ? o.city_id : null;
+    const ids = officeCityIds(o);
     const ord = q.get(`SELECT COUNT(*) AS total, SUM(status = 'DELIVERED') AS delivered, SUM(status IN ('CANCELLED','REJECTED')) AS cancelled,
-        SUM(CASE WHEN status = 'DELIVERED' THEN delivery_fee ELSE 0 END) AS fees FROM orders WHERE ${LD('created_at')} >= ? ${city ? 'AND city_id = ?' : ''}`, from, ...(city ? [city] : []));
+        SUM(CASE WHEN status = 'DELIVERED' THEN delivery_fee ELSE 0 END) AS fees FROM orders WHERE ${LD('created_at')} >= ? ${ids.length ? `AND city_id IN (${ids.map(() => '?').join(',')})` : ''}`, from, ...ids);
     const members = listStaff('office_id = ?', o.id);
     const att = members.map((m) => attendance(m.id, days).summary.rate).filter((x) => x !== null);
     const t = members.length ? q.get(`SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'done' AND (due_at IS NULL OR done_at <= due_at) THEN 1 ELSE 0 END) AS ok FROM staff_tasks
@@ -330,4 +386,14 @@ export async function dailyOfficeReports() {
     n++;
   }
   return n;
+}
+
+/** The office that serves a city, with its contact numbers (for the customer, courier and merchant apps). */
+export function cityContacts() {
+  const out = {};
+  for (const o of q.all("SELECT id, name, phone, support_phone, whatsapp FROM offices WHERE kind = 'city' AND status = 'active'")) {
+    if (!o.phone && !o.support_phone && !o.whatsapp) continue;
+    for (const c of officeCityIds({ ...o, kind: 'city' })) out[c] = { office: o.name, phone: o.phone || '', support: o.support_phone || '', whatsapp: o.whatsapp || '' };
+  }
+  return out;
 }

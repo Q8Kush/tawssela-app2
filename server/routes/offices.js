@@ -1,10 +1,12 @@
 // «مكاتبنا» — offices, departments and employee files. Only the general manager and the executive director.
 import { q, tx } from '../db.js';
 import { v, parse } from '../lib/validate.js';
-import { requireAuth, requireRole, requireFreshAuth, audit, createViewSession } from '../lib/auth.js';
+import { requireAuth, requireRole, requireFreshAuth, audit, createViewSession, revokeSessions } from '../lib/auth.js';
+import { publish } from '../lib/events.js';
 import { forbidden, notFound, bad } from '../lib/http.js';
 import { notify } from '../lib/events.js';
 import { payrollConfig, setPayrollConfig, payrollMonth, approveMonth, staffDetail, isMonthApproved, salaryFor } from '../lib/payroll.js';
+import { setOfficeCities, cityContacts } from '../lib/offices.js';
 import { DEPTS, DEPT_KEYS, isOfficeBoss, officeCard, officeDetail, staffFile, activity, ranking, officeReport, sdDay, attendance } from '../lib/offices.js';
 
 const boss = (ctx) => { requireAuth(ctx); if (!isOfficeBoss(ctx.user)) throw forbidden('قسم «مكاتبنا» للمدير العام والمدير التنفيذي فقط'); };
@@ -12,8 +14,9 @@ const ownerOnly = requireRole('super_admin');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const officeShape = {
-  name: v.str({ min: 2, max: 60 }), cityId: v.int({ min: 1, optional: true }), depts: v.arr(v.oneOf(DEPT_KEYS), { min: 1, max: 5 }),
-  managerId: v.int({ min: 1, optional: true }), address: v.str({ max: 200, optional: true }), phone: v.str({ max: 30, optional: true }),
+  name: v.str({ min: 2, max: 60 }), cityIds: v.arr(v.int({ min: 1 }), { max: 29, optional: true }), depts: v.arr(v.oneOf(DEPT_KEYS), { min: 1, max: 5 }),
+  managerId: v.int({ min: 1, optional: true }), address: v.str({ max: 200, optional: true }),
+  phone: v.str({ max: 20, optional: true, pattern: /^\+?[0-9 ]{0,20}$/ }), supportPhone: v.str({ max: 20, optional: true, pattern: /^\+?[0-9 ]{0,20}$/ }), whatsapp: v.str({ max: 20, optional: true, pattern: /^\+?[0-9 ]{0,20}$/ }),
   workStart: v.str({ pattern: TIME, optional: true }), workEnd: v.str({ pattern: TIME, optional: true }), workDays: v.arr(v.int({ min: 0, max: 6 }), { max: 7, optional: true }),
   status: v.oneOf(['active', 'planned', 'closed'], { optional: true }),
 };
@@ -22,6 +25,20 @@ const getStaff = (id) => { const u = q.get("SELECT id, name, role, status, exec_
 // the executive director works on the other employees, not on himself (the owner does that)
 const notSelf = (ctx, u) => { if (ctx.user.role !== 'super_admin' && ctx.user.id === u.id) throw forbidden('ملفك بيتابعه المدير العام'); };
 const viewLog = new Map();
+/** The cities an office serves: real cities, none of them already served by another office. */
+function checkCities(ids, officeId) {
+  const out = [...new Set(ids || [])];
+  for (const c of out) {
+    if (!q.get('SELECT 1 FROM cities WHERE id = ?', c)) throw bad('مدينة غير صالحة');
+    const other = q.get('SELECT o.name FROM office_cities oc JOIN offices o ON o.id = oc.office_id WHERE oc.city_id = ? AND oc.office_id IS NOT ?', c, officeId);
+    if (other) throw bad(`${q.get('SELECT name_ar FROM cities WHERE id = ?', c).name_ar} تابعة لـ ${other.name} — شيلها من هناك أول`);
+  }
+  return out;
+}
+/** Pending «new computer» requests this manager may decide (the executive director's own go to the owner). */
+const deviceRequests = (user) => q.all(`SELECT r.id, r.user_id, r.label, r.ip, r.created_at, u.name, u.staff_device IS NOT NULL AS has_device, u.staff_device_label AS current_label, u.exec_director
+  FROM staff_device_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' AND u.status = 'active' ORDER BY r.id DESC`)
+  .filter((r) => r.user_id !== user.id && (user.role === 'super_admin' || !r.exec_director));
 
 export function registerOffices(r) {
   r.get('/api/offices', boss, ({ user }) => ({
@@ -31,27 +48,34 @@ export function registerOffices(r) {
     cities: q.all('SELECT id, name_ar, active FROM cities ORDER BY sort, id'),
     staff: q.all("SELECT id, name, office_id, admin_section, exec_director FROM users WHERE role = 'staff' AND deleted_at IS NULL AND status = 'active' ORDER BY name"),
     isOwner: user.role === 'super_admin', today: sdDay(),
+    devices: deviceRequests(user),
   }));
   r.get('/api/offices/rank', boss, ({ query }) => ({ days: Number(query.days) || 30, rows: ranking(Math.min(90, Math.max(7, Number(query.days) || 30))) }));
 
   r.post('/api/offices', ownerOnly, requireFreshAuth, ({ user, body }) => {
     const b = parse(officeShape, body);
-    if (b.cityId && q.get('SELECT 1 FROM offices WHERE city_id = ?', b.cityId)) throw bad('المدينة دي عندها مكتب أصلاً');
-    if (b.cityId && !q.get('SELECT 1 FROM cities WHERE id = ?', b.cityId)) throw bad('مدينة غير صالحة');
-    const id = Number(q.run(`INSERT INTO offices(name, kind, city_id, depts, manager_id, address, phone, work_start, work_end, work_days, status, sort, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM offices), ?)`, b.name, b.cityId ? 'city' : 'hq', b.cityId || null, JSON.stringify(b.depts), b.managerId || null,
-    b.address || '', b.phone || '', b.workStart || '08:00', b.workEnd || '16:00', (b.workDays || [6, 0, 1, 2, 3, 4]).join(','), b.status || 'active', user.id).lastInsertRowid);
-    audit(user, 'office.created', 'office', id, { name: b.name, cityId: b.cityId || null, depts: b.depts });
+    const cities = checkCities(b.cityIds, null);
+    const id = tx(() => {
+      const nid = Number(q.run(`INSERT INTO offices(name, kind, depts, manager_id, address, phone, support_phone, whatsapp, work_start, work_end, work_days, status, sort, created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM offices), ?)`, b.name, cities.length ? 'city' : 'hq', JSON.stringify(b.depts), b.managerId || null,
+      b.address || '', b.phone || '', b.supportPhone || '', b.whatsapp || '', b.workStart || '08:00', b.workEnd || '16:00', (b.workDays || [6, 0, 1, 2, 3, 4]).join(','), b.status || 'active', user.id).lastInsertRowid);
+      setOfficeCities(nid, cities);
+      return nid;
+    });
+    audit(user, 'office.created', 'office', id, { name: b.name, cityIds: cities, depts: b.depts });
     return { id };
   });
   r.put('/api/offices/:id', ownerOnly, requireFreshAuth, ({ user, params, body }) => {
     const o = getOffice(params.id);
     const b = parse(officeShape, body);
-    if (b.cityId && b.cityId !== o.city_id && q.get('SELECT 1 FROM offices WHERE city_id = ? AND id != ?', b.cityId, o.id)) throw bad('المدينة دي عندها مكتب أصلاً');
+    const cities = checkCities(b.cityIds, o.id);
     if (b.managerId && !q.get("SELECT 1 FROM users WHERE id = ? AND role = 'staff'", b.managerId)) throw bad('مدير المكتب لازم يكون موظف');
-    q.run(`UPDATE offices SET name = ?, kind = ?, city_id = ?, depts = ?, manager_id = ?, address = ?, phone = ?, work_start = ?, work_end = ?, work_days = ?, status = COALESCE(?, status) WHERE id = ?`,
-      b.name, b.cityId ? 'city' : 'hq', b.cityId || null, JSON.stringify(b.depts), b.managerId || null, b.address || '', b.phone || '',
-      b.workStart || o.work_start, b.workEnd || o.work_end, (b.workDays || String(o.work_days).split(',').map(Number)).join(','), b.status || null, o.id);
+    tx(() => {
+      q.run(`UPDATE offices SET name = ?, depts = ?, manager_id = ?, address = ?, phone = ?, support_phone = ?, whatsapp = ?, work_start = ?, work_end = ?, work_days = ?, status = COALESCE(?, status) WHERE id = ?`,
+        b.name, JSON.stringify(b.depts), b.managerId || null, b.address || '', b.phone || '', b.supportPhone || '', b.whatsapp || '',
+        b.workStart || o.work_start, b.workEnd || o.work_end, (b.workDays || String(o.work_days).split(',').map(Number)).join(','), b.status || null, o.id);
+      setOfficeCities(o.id, cities);
+    });
     audit(user, 'office.updated', 'office', o.id, { name: b.name, depts: b.depts, status: b.status, managerId: b.managerId || null });
     return { ok: true };
   });
@@ -124,6 +148,34 @@ export function registerOffices(r) {
     if (!c) throw notFound('غير موجود');
     q.run("UPDATE staff_covers SET cancelled_at = datetime('now') WHERE id = ?", c.id);
     audit(ctx.user, 'office.cover_cancelled', 'staff_cover', c.id, {});
+    return { ok: true };
+  });
+
+  // ---------- one computer per employee (the office computer) ----------
+  r.post('/api/offices/devices/:id/decide', boss, (ctx) => {
+    const req = q.get("SELECT r.*, u.name, u.exec_director FROM staff_device_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.status = 'pending'", Number(ctx.params.id));
+    if (!req) throw notFound('الطلب غير موجود أو اتقرر');
+    if (req.user_id === ctx.user.id || (req.exec_director && ctx.user.role !== 'super_admin')) throw forbidden('الطلب ده بيقرر فيه المدير العام');
+    const b = parse({ approve: v.bool() }, ctx.body);
+    tx(() => {
+      q.run("UPDATE staff_device_requests SET status = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?", b.approve ? 'approved' : 'rejected', ctx.user.id, req.id);
+      if (b.approve) {
+        q.run("UPDATE users SET staff_device = ?, staff_device_label = ?, staff_device_at = datetime('now') WHERE id = ?", req.device, req.label, req.user_id);
+        q.run("UPDATE staff_device_requests SET status = 'rejected', decided_by = ?, decided_at = datetime('now') WHERE user_id = ? AND status = 'pending'", ctx.user.id, req.user_id);
+      }
+    });
+    if (b.approve) revokeSessions(req.user_id, 'device_changed'); // the old computer is signed out
+    audit(ctx.user, b.approve ? 'office.device_approved' : 'office.device_rejected', 'user', req.user_id, { name: req.name, device: req.label });
+    notify(req.user_id, b.approve ? '💻 جهازك اتعتمد' : '⛔ طلب الدخول من الجهاز الجديد اترفض', b.approve ? `${req.label} — سجّل دخولك من الجهاز ده` : 'الدخول بيكون من كمبيوتر المكتب المعتمد بس', '#/account');
+    publish('admin', 'badges', {});
+    return { ok: true };
+  });
+  r.post('/api/offices/staff/:uid/device/reset', boss, (ctx) => {
+    const u = getStaff(ctx.params.uid); notSelf(ctx, u);
+    if (u.exec_director && ctx.user.role !== 'super_admin') throw forbidden();
+    q.run('UPDATE users SET staff_device = NULL, staff_device_label = NULL, staff_device_at = NULL WHERE id = ?', u.id);
+    revokeSessions(u.id, 'device_reset');
+    audit(ctx.user, 'office.device_reset', 'user', u.id, { name: u.name });
     return { ok: true };
   });
 

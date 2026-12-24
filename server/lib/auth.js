@@ -51,11 +51,11 @@ export const sessionPolicy = () => ({
   reauthMin: Number(process.env.REAUTH_WINDOW_MIN || 10),
 });
 const sqlTime = (d) => d.toISOString().replace('T', ' ').slice(0, 19);
-export function createSession(user, { ip = null, ua = null, kind = 'admin' } = {}) {
+export function createSession(user, { ip = null, ua = null, kind = 'admin', device = null } = {}) {
   const token = `sess_${randomToken(32)}`;
   const now = new Date();
-  q.run('INSERT INTO sessions(token_hash, user_id, kind, ip, user_agent, expires_at, reauth_at, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)',
-    sha256(token), user.id, kind, ip, ua, sqlTime(new Date(now.getTime() + sessionPolicy().absoluteHours * 3600e3)), sqlTime(now), sqlTime(now), sqlTime(now));
+  q.run('INSERT INTO sessions(token_hash, user_id, kind, ip, user_agent, expires_at, reauth_at, created_at, last_seen_at, device) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    sha256(token), user.id, kind, ip, ua, sqlTime(new Date(now.getTime() + sessionPolicy().absoluteHours * 3600e3)), sqlTime(now), sqlTime(now), sqlTime(now), device);
   return token;
 }
 /** «شوف بعينه»: a short read-only session on a staff member's account for the owner / executive director (30 minutes). */
@@ -111,7 +111,7 @@ export function loadUser(token) {
     tv = t.tv || 0;
     dv = t.dv || null;
   }
-  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section, avatar, office_id, exec_director FROM users WHERE id = ?', uid);
+  const u = q.get('SELECT id, role, name, phone, email, status, city_id, must_change_password, token_version, owner_approved_at, fraud_blocked_at, chat_desks, admin_section, avatar, office_id, exec_director, staff_device FROM users WHERE id = ?', uid);
   if (!u || u.status !== 'active') return null;
   // Admin roles are only ever accepted through a server-side session; customer/merchant/courier never through one.
   if (ADMIN_ROLES.includes(u.role) !== !!session) return null;
@@ -125,6 +125,8 @@ export function loadUser(token) {
   if (u.role === 'super_admin' && !q.get('SELECT 1 FROM owner_auth WHERE user_id = ?', u.id)) return null;
   // Staff sessions die immediately if the owner's approval is missing or withdrawn.
   if (u.role === 'staff' && !u.owner_approved_at) return null;
+  // Staff work from the one approved computer: a session opened on another device (or before a device change) is dead.
+  if (u.role === 'staff' && session && session.kind !== 'viewas' && (session.device || null) !== (u.staff_device || null)) return null;
   u.session = session ? { id: session.id, reauthAt: session.reauth_at } : null;
   // «شوف بعينه»: the owner / executive director looking at a staff member's screen — reading only, never acting.
   if (session?.kind === 'viewas') {
